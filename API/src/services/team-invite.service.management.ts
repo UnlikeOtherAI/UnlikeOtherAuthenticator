@@ -200,8 +200,6 @@ export async function createTeamInvites(
       const link = buildTeamInviteLink({
         baseUrl,
         token,
-        configUrl: params.configUrl,
-        redirectUrl,
       });
 
       await sendInviteEmail({

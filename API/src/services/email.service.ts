@@ -145,6 +145,7 @@ export async function sendTeamInviteEmail(params: {
   await dispatchEmail({
     to: params.to,
     from: env.EMAIL_FROM,
+    fromName: template.fromName,
     replyTo: env.EMAIL_REPLY_TO,
     subject: template.subject,
     text: template.text,

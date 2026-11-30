@@ -164,8 +164,6 @@ export async function resendTeamInvite(
     const link = buildTeamInviteLink({
       baseUrl: resolveBaseUrl(env),
       token,
-      configUrl: params.configUrl,
-      redirectUrl: resentInvite.redirectUrl ?? undefined,
     });
 
     await sendInviteEmail({

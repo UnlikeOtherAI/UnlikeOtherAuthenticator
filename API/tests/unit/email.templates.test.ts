@@ -182,6 +182,47 @@ describe('buildTeamInviteTemplate', () => {
     expect(tpl.html).toContain('team-invite-open/invite-1.gif');
   });
 
+  it('shows the invite link only as the button and names the sender and operator', () => {
+    const link = 'https://auth.example.com/i/tok123';
+    const tpl = buildTeamInviteTemplate({
+      link,
+      organisationName: 'Acme',
+      teamName: 'Sundrape',
+      inviterName: 'Ondra',
+      theme: { logoAlt: 'Nessie' },
+    });
+
+    expect(tpl.fromName).toBe('Nessie - join team Sundrape');
+    // The HTML carries the link once, on the button; no copy-paste URL block.
+    expect(tpl.html.split(link)).toHaveLength(2);
+    expect(tpl.html).toContain(`href="${link}"`);
+    expect(tpl.html).not.toContain('copy and paste');
+    expect(tpl.html).toContain('Nessie is an UnlikeOtherAI.com project.');
+    // Plain-text readers have no button, so the text part keeps the link.
+    expect(tpl.text).toContain(link);
+    expect(tpl.text).toContain('Nessie is an UnlikeOtherAI.com project.');
+  });
+
+  it('falls back to a product-less sender name and footer', () => {
+    const tpl = buildTeamInviteTemplate({
+      link: 'https://auth.example.com/i/tok123',
+      organisationName: 'Acme',
+      teamName: 'Core\u202E Team',
+    });
+
+    expect(tpl.fromName).toBe('Join team Core Team');
+    expect(tpl.html).toContain('Sent by UnlikeOtherAI.com.');
+  });
+
+  it('keeps the copy-paste URL block on other emails', () => {
+    const link = 'https://auth.example.com/auth/email/link?token=t';
+    const tpl = buildLoginLinkTemplate({ link });
+
+    expect(tpl.html).toContain('copy and paste');
+    expect(tpl.html).not.toContain('UnlikeOtherAI.com');
+    expect('fromName' in tpl).toBe(false);
+  });
+
   it('names the product from the theme logo alt text', () => {
     const tpl = buildTeamInviteTemplate({
       link: 'https://auth.example.com/auth/email/link?token=t',

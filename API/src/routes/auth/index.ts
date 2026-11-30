@@ -10,6 +10,7 @@ import { registerAuthEmailResetPasswordRoute } from './email-reset-password.js';
 import { registerAuthEmailRegistrationLinkRoute } from './email-registration-link.js';
 import { registerAuthEmailTeamInviteRoute } from './email-team-invite.js';
 import { registerAuthEmailTeamInviteOpenRoute } from './email-team-invite-open.js';
+import { registerTeamInviteShortLinkRoute } from './email-team-invite-short.js';
 import { registerAuthEmailTwoFaResetRoute } from './email-twofa-reset.js';
 import { registerAuthEntrypointRoute } from './entrypoint.js';
 import { registerAuthLoginRoute } from './login.js';
@@ -50,6 +51,7 @@ export function registerAuthRoutes(app: FastifyInstance): void {
   registerAuthEmailTwoFaResetRoute(app);
   registerAuthEmailRegistrationLinkRoute(app);
   registerAuthEmailTeamInviteRoute(app);
+  registerTeamInviteShortLinkRoute(app);
   registerAuthEmailTeamInviteOpenRoute(app);
   registerAuthLoginRoute(app);
   registerAccountRenewalRoute(app);

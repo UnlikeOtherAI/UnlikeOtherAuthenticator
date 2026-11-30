@@ -7,6 +7,7 @@ import {
   sendRawEmail,
   sendVerifyEmailSetPasswordEmail,
 } from '../../src/services/email.service.js';
+import { formatFromHeader } from '../../src/services/email.providers.js';
 import { setAppLogger } from '../../src/utils/app-logger.js';
 
 type SesModule = typeof import('@aws-sdk/client-ses');
@@ -90,6 +91,36 @@ describe('createEmailProvider', () => {
       text: 'Text',
       html: '<p>Text</p>',
     });
+  });
+
+  it('sends a display name beside the address when the message carries one', async () => {
+    const sendMail = vi.fn(async () => ({ messageId: 'm1' }));
+    const nodemailerStub = { createTransport: vi.fn(() => ({ sendMail })) };
+    const provider = createEmailProvider(
+      baseEnv({ EMAIL_PROVIDER: 'smtp', EMAIL_FROM: 'noreply@example.com', SMTP_HOST: 'smtp.example.com' }),
+      { nodemailer: nodemailerStub as unknown as typeof import('nodemailer') },
+    );
+
+    await provider.send({
+      to: 'to@example.com',
+      from: 'noreply@example.com',
+      fromName: 'Nessie - join team Sundrape',
+      subject: 'Subject',
+      text: 'Text',
+    });
+
+    expect(sendMail).toHaveBeenCalledWith(
+      expect.objectContaining({
+        from: { name: 'Nessie - join team Sundrape', address: 'noreply@example.com' },
+      }),
+    );
+  });
+
+  it('encodes a display name into one From header for string-only providers', () => {
+    expect(formatFromHeader('noreply@example.com')).toBe('noreply@example.com');
+    expect(formatFromHeader('noreply@example.com', '"Ná" <x>,\r\nBcc: y')).toBe(
+      `=?UTF-8?B?${Buffer.from('"Ná" <x>, Bcc: y', 'utf8').toString('base64')}?= <noreply@example.com>`,
+    );
   });
 
   it('creates an ses provider that errors when AWS_REGION is missing', async () => {
