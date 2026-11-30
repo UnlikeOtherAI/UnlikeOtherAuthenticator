@@ -142,7 +142,10 @@ product session, so send \`redirect_url\` on the invitation link (\`POST /org/:o
 When it is one of your config's own \`redirect_urls\`, UOA renders a
 "Continue to &lt;product&gt;" button pointing at it, naming the product from
 \`ui_theme.logo.alt\` (falling back to the config domain), and the invitation email names the
-product too. A value that is not in \`redirect_urls\` is dropped, not rejected: the pages read
+product too: its sender reads "&lt;product&gt; - join team &lt;team&gt;" and its footer
+"&lt;product&gt; is an UnlikeOtherAI.com project.". The emailed link is the short
+\`GET /i/:token\`; it restores the invitation's \`config_url\` and \`redirect_url\` and
+redirects to \`GET /auth/email/team-invite\`, so products never build invitation links themselves. A value that is not in \`redirect_urls\` is dropped, not rejected: the pages read
 exactly as they do without the parameter, and never redirect anywhere you did not allow-list.
 
 The invitation registration screen and the public set-password screen both send an optional

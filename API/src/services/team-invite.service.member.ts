@@ -181,8 +181,6 @@ export async function createMemberInvite(
       const link = buildTeamInviteLink({
         baseUrl: resolveBaseUrl(env),
         token,
-        configUrl: params.configUrl,
-        redirectUrl,
       });
 
       await sendInviteEmail({
@@ -333,8 +331,6 @@ export async function approveInvite(
     const link = buildTeamInviteLink({
       baseUrl: resolveBaseUrl(env),
       token,
-      configUrl: params.configUrl,
-      redirectUrl: updated.redirectUrl ?? undefined,
     });
 
     await sendInviteEmail({

@@ -5,6 +5,8 @@ type EmailTemplate = {
   subject: string;
   text: string;
   html: string;
+  /** Sender display name for this message; absent means the bare EMAIL_FROM address. */
+  fromName?: string;
 };
 
 /** Subset of config theme colors used to style emails. */
@@ -107,6 +109,10 @@ function buildEmailHtml(params: {
    * copy-paste URL block, no "ignore if you did not request" footer).
    */
   notification?: boolean;
+  /** Drop the copy-paste URL block, leaving the button as the message's only link. */
+  hideLinkFallback?: boolean;
+  /** A last muted line naming who runs the service, e.g. "Nessie is an UnlikeOtherAI.com project." */
+  footerNote?: string;
 }): string {
   const t = params.theme;
   const escapedLink = escapeHtml(params.buttonUrl);
@@ -124,12 +130,12 @@ function buildEmailHtml(params: {
                 ${escapeHtml(expiryLabel)}
               </td>
             </tr>
-            <tr>
+            ${params.hideLinkFallback ? '' : `<tr>
               <td style="padding:0 24px 16px 24px;font-family:ui-sans-serif,system-ui,-apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif;color:${t.muted};font-size:12px;line-height:18px;">
                 If the button does not work, copy and paste this URL into your browser:
                 <div style="margin-top:8px;word-break:break-all;font-family:ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,monospace;color:${t.text};">${escapedLink}</div>
               </td>
-            </tr>
+            </tr>`}
             <tr>
               <td style="padding:0 24px 24px 24px;font-family:ui-sans-serif,system-ui,-apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif;color:${t.muted};font-size:12px;line-height:18px;">
                 ${escapeHtml(params.ignoreLabel ?? 'If you did not request this, you can ignore this email.')}
@@ -169,6 +175,7 @@ function buildEmailHtml(params: {
             </tr>
             ${footerRows}
           </table>
+          ${params.footerNote ? `<p style="margin:16px 0 0 0;font-family:ui-sans-serif,system-ui,-apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif;color:${t.muted};font-size:12px;line-height:18px;text-align:center;">${escapeHtml(params.footerNote)}</p>` : ''}
         </td>
       </tr>
     </table>
@@ -240,6 +247,14 @@ export function buildTeamInviteTemplate(params: {
   const invitee = cleanInviteDisplayName(params.inviteeName);
   const greeting = invitee ? `Hi ${invitee},` : null;
   const subject = invitation.replace(/\.$/, '');
+  const product = theme.logoAlt?.trim() || null;
+  const team = cleanInviteDisplayName(params.teamName) ?? params.teamName.trim();
+  // Mail filters weigh who a message says it is from: the display name names the product and the
+  // team, and the footer ties the product to the unlikeotherai.com sending domain.
+  const fromName = product ? `${product} - join team ${team}` : `Join team ${team}`;
+  const footerNote = product
+    ? `${product} is an UnlikeOtherAI.com project.`
+    : 'Sent by UnlikeOtherAI.com.';
   const expiryLabel = `The link works once and expires in ${hours} hours.`;
   const ignoreLabel = 'Not expecting this invitation? You can ignore this email.';
   const text = [
@@ -252,6 +267,8 @@ export function buildTeamInviteTemplate(params: {
     expiryLabel,
     '',
     ignoreLabel,
+    '',
+    footerNote,
   ].join('\n');
 
   const bodyHtml = [
@@ -273,9 +290,11 @@ export function buildTeamInviteTemplate(params: {
     minutes: hours * 60,
     expiryLabel,
     ignoreLabel,
+    hideLinkFallback: true,
+    footerNote,
   });
 
-  return { subject, text, html };
+  return { subject, text, html, fromName };
 }
 
 export function buildAccessRequestNotificationTemplate(params: {

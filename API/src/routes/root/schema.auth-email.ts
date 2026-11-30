@@ -67,6 +67,13 @@ export const authEmailEndpoints: EndpointSchema[] = [
   },
   {
     method: 'GET',
+    path: '/i/:token',
+    description:
+      'The link in team invitation emails. Restores the config_url and redirect_url the invitation was created with and redirects (302) to GET /auth/email/team-invite, which decides whether the invitation can still be used. Reading it does not consume the token; a token no invitation owns renders the unavailable page (404).',
+    response: { '302': 'Location: /auth/email/team-invite?token=…&config_url=…[&redirect_url=…]', '404': 'text/html unavailable page' },
+  },
+  {
+    method: 'GET',
     path: '/auth/email/team-invite/decline',
     description: 'Decline a team invitation',
     query: { token: 'string (required)', config_url: 'string (required)' },

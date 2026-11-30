@@ -15,6 +15,8 @@ export type EmailMessage = {
   text: string;
   html?: string;
   from?: string;
+  /** Display name shown beside `from`; the address itself stays the configured EMAIL_FROM. */
+  fromName?: string;
   replyTo?: string;
 };
 
@@ -43,6 +45,16 @@ function parseBoolean(value: string | undefined, fallback: boolean): boolean {
   if (value === 'true') return true;
   if (value === 'false') return false;
   return fallback;
+}
+
+/**
+ * `From` as one header string for providers that take a string: an RFC 2047 encoded-word keeps a
+ * display name with quotes, commas or non-ASCII characters from breaking the address.
+ */
+export function formatFromHeader(address: string, name?: string): string {
+  const cleaned = name?.replace(/[\r\n]+/g, ' ').trim();
+  if (!cleaned) return address;
+  return `=?UTF-8?B?${Buffer.from(cleaned, 'utf8').toString('base64')}?= <${address}>`;
 }
 
 function resolveProviderName(env: Env): EmailProviderName {
@@ -127,7 +139,7 @@ function createSmtpProvider(env: Env, deps?: EmailProviderDeps): EmailProvider {
         throw new Error('EMAIL_FROM is required when EMAIL_PROVIDER=smtp');
       }
       await transporter.sendMail({
-        from: message.from,
+        from: message.fromName ? { name: message.fromName, address: message.from } : message.from,
         to: message.to,
         replyTo: message.replyTo,
         subject: message.subject,
@@ -197,7 +209,7 @@ function createSesProvider(env: Env, deps?: EmailProviderDeps): EmailProvider {
               Subject: { Data: message.subject },
               Body: body,
             },
-            Source: message.from,
+            Source: formatFromHeader(message.from, message.fromName),
             ReplyToAddresses: message.replyTo ? [message.replyTo] : undefined,
           }),
         );
@@ -219,7 +231,7 @@ type SendgridClient = {
   setApiKey: (apiKey: string) => void;
   send: (message: {
     to: string;
-    from: string;
+    from: string | { email: string; name: string };
     replyTo?: string;
     subject: string;
     text: string;
@@ -294,7 +306,7 @@ function createSendgridProvider(env: Env, deps?: EmailProviderDeps): EmailProvid
       try {
         await client.send({
           to: message.to,
-          from: message.from,
+          from: message.fromName ? { email: message.from, name: message.fromName } : message.from,
           replyTo: message.replyTo,
           subject: message.subject,
           text: message.text,

@@ -351,3 +351,26 @@ export async function declineTeamInviteByToken(
     };
   });
 }
+
+/**
+ * `GET /i/:token` — the short emailed link. Returns where the full landing page lives for this
+ * token (its config URL and the invitation's redirect URL), or null when no invitation token
+ * matches. It reads only: whether the invitation can still be used is decided by the landing
+ * page it forwards to, so an expired or revoked invite shows the same message either way.
+ */
+export async function resolveTeamInviteShortLink(
+  params: { token: string },
+  deps?: InviteTokenDeps,
+): Promise<{ configUrl: string; redirectUrl: string | null } | null> {
+  const env = deps?.env ?? getEnv();
+  if (!env.DATABASE_URL) return null;
+
+  const prisma = deps?.prisma ?? getPrisma();
+  const sharedSecret = deps?.sharedSecret ?? requireEnv('SHARED_SECRET').SHARED_SECRET;
+  const row = await prisma.verificationToken.findUnique({
+    where: { tokenHash: hashEmailToken(params.token, sharedSecret) },
+    select: { configUrl: true, teamInvite: { select: { redirectUrl: true } } },
+  });
+  if (!row?.teamInvite || !row.configUrl) return null;
+  return { configUrl: row.configUrl, redirectUrl: row.teamInvite.redirectUrl };
+}

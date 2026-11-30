@@ -3749,6 +3749,32 @@ paths:
         '400':
           description: Invalid or expired invite.
 
+  /i/{token}:
+    get:
+      tags: [Auth]
+      summary: Short team invite email link
+      operationId: openShortTeamInviteLink
+      description: |
+        The link in team invitation emails. Restores the config URL and redirect URL the
+        invitation was created with and redirects to `GET /auth/email/team-invite`, which decides
+        whether the invitation can still be used. Does not consume the token. Rate limited:
+        10/min per IP.
+      parameters:
+        - name: token
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '302':
+          description: Redirect to the team invite landing page.
+        '404':
+          description: No invitation owns this token.
+          content:
+            text/html:
+              schema:
+                type: string
+
   /auth/email/team-invite-open/{inviteId}.gif:
     get:
       tags: [Auth]

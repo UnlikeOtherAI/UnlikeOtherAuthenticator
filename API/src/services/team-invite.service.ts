@@ -22,6 +22,7 @@ export {
   acceptTeamInviteTokenForSocialLogin,
   declineTeamInviteByToken,
   getTeamInviteLandingData,
+  resolveTeamInviteShortLink,
 } from './team-invite.service.token.js';
 export type { InviteTokenDeps } from './team-invite.service.token.js';
 export {

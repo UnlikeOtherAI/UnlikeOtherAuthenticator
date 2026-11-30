@@ -217,19 +217,14 @@ export function toInviteRecord(
   };
 }
 
-export function buildTeamInviteLink(params: {
-  baseUrl: string;
-  token: string;
-  configUrl: string;
-  redirectUrl?: string;
-}): string {
-  const url = new URL(`${normalizeBaseUrl(params.baseUrl)}/auth/email/team-invite`);
-  url.searchParams.set('token', params.token);
-  url.searchParams.set('config_url', params.configUrl);
-  if (params.redirectUrl) {
-    url.searchParams.set('redirect_url', params.redirectUrl);
-  }
-  return url.toString();
+/**
+ * The emailed invitation link: `/i/<token>`. The token row already holds the config URL and the
+ * invitation its redirect URL, so `GET /i/:token` restores both and forwards to the
+ * `/auth/email/team-invite` landing page. A short link with no other addresses packed into its
+ * query reads less like phishing to mail filters.
+ */
+export function buildTeamInviteLink(params: { baseUrl: string; token: string }): string {
+  return `${normalizeBaseUrl(params.baseUrl)}/i/${encodeURIComponent(params.token)}`;
 }
 
 export function buildTeamInviteTrackingPixelUrl(params: {
