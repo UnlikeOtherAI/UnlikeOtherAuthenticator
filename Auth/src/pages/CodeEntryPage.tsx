@@ -30,6 +30,7 @@ export function CodeEntryPage(): React.JSX.Element {
     machineRequestId,
     machineManagement,
     requestAccess,
+    state,
     setView,
     setLoginToken,
     setSessionChoices,
@@ -45,9 +46,11 @@ export function CodeEntryPage(): React.JSX.Element {
   const [resending, setResending] = useState(false);
   const [resent, setResent] = useState(false);
 
+  // Verifying the code begins the login, so it carries the relying party's
+  // `state`; without it the final redirect arrives with no `state` to match.
   const query = useMemo<AuthFlowQuery>(
-    () => ({ configUrl, redirectUrl, codeChallenge, codeChallengeMethod, requestAccess, managementOrgId, machineRequestId, machineManagement }),
-    [configUrl, redirectUrl, codeChallenge, codeChallengeMethod, requestAccess, managementOrgId, machineRequestId, machineManagement],
+    () => ({ configUrl, redirectUrl, codeChallenge, codeChallengeMethod, requestAccess, managementOrgId, machineRequestId, machineManagement, state }),
+    [configUrl, redirectUrl, codeChallenge, codeChallengeMethod, requestAccess, managementOrgId, machineRequestId, machineManagement, state],
   );
 
   // Not reachable directly (no email pending yet) — bounce back to login.

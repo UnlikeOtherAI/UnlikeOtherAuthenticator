@@ -183,8 +183,11 @@ export function LoginForm(): React.JSX.Element {
       codeChallengeMethod,
       requestAccess,
       managementOrgId,
-    machineRequestId,
-    machineManagement,
+      machineRequestId,
+      machineManagement,
+      // The emailed code and link finish the flow, so they carry the relying
+      // party's `state` back like a password sign-in does.
+      state,
     });
     setSendingCode(false);
     setPendingEmail(email);
