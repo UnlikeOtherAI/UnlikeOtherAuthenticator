@@ -6,6 +6,7 @@ import {
   resolveRoleGrants,
   resolveTeamRoleVocabulary,
   roleHoldsCapability,
+  type RoleGrantsConfig,
   type UoaCapability,
 } from './role-grants.js';
 
@@ -300,7 +301,7 @@ export type TeamCapabilityCheck = {
   orgId: string;
   teamId?: string;
   actorUserId: string | undefined;
-  config: ClientConfig;
+  config: RoleGrantsConfig;
 };
 
 /**

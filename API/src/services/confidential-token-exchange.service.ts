@@ -127,6 +127,8 @@ export async function verifyConfidentialSubjectToken(
     audience: string;
     /** Admit an `agent_grant` assertion. Only token exchange and organisation reads opt in. */
     allowAgentGrant?: boolean;
+    /** Exact avatar PUT audience used by grant assertions on that route. */
+    teamAvatarUploadAudience?: string;
   },
   deps: Pick<ExchangeDeps, 'fetchJwks' | 'now' | 'prisma'> = {},
 ): Promise<VerifiedSubjectAssertion> {
@@ -150,7 +152,7 @@ export async function verifyConfidentialSubjectToken(
       return jwtVerify(params.subjectToken, await importClientJwkKey(jwk), {
         algorithms: ['RS256'],
         issuer: sourceDomain,
-        audience: params.audience,
+        audience: params.teamAvatarUploadAudience ? [params.audience, params.teamAvatarUploadAudience] : params.audience,
         clockTolerance: CONFIDENTIAL_ASSERTION_CLOCK_TOLERANCE_SECONDS,
       });
     };
@@ -162,10 +164,12 @@ export async function verifyConfidentialSubjectToken(
       : await verifyWithPartnerJwks(jwksUrl, keyOptions, verifySignature);
     const assertion = SubjectAssertionSchema.parse(payload);
     const now = deps.now?.() ?? Math.floor(Date.now() / 1000);
+    const audience = assertion.agent_grant && params.teamAvatarUploadAudience
+      ? params.teamAvatarUploadAudience : params.audience;
 
     if (
       assertion.iss !== sourceDomain ||
-      assertion.aud !== params.audience ||
+      assertion.aud !== audience ||
       assertion.source_domain !== sourceDomain ||
       assertion.exp <= assertion.iat ||
       assertion.exp - assertion.iat > SUBJECT_ASSERTION_MAX_TTL_SECONDS ||
@@ -175,7 +179,7 @@ export async function verifyConfidentialSubjectToken(
     }
 
     if (assertion.agent_grant !== undefined) {
-      if (!params.allowAgentGrant || assertion.assurance_ref !== undefined || !assertion.active
+      if ((!params.allowAgentGrant && !params.teamAvatarUploadAudience) || assertion.assurance_ref !== undefined || !assertion.active
         || 'assurance_id' in assertion || 'authentication_evidence_id' in assertion
         || 'assurance_version' in assertion) throw invalidSubjectToken();
       const db = deps.prisma ?? getAdminPrisma();
@@ -183,7 +187,7 @@ export async function verifyConfidentialSubjectToken(
       const verifiedAgentGrant = await admitAgentGrantAssertion({ handle: assertion.agent_grant, sourceDomain,
         subjectId: assertion.sub, orgId: assertion.active.orgId, teamId: assertion.active.teamId,
         tokenVersion: assertion.tv }, db, new Date(now * 1000));
-      return { ...assertion, verifiedAgentGrant };
+      return { ...assertion, verifiedAgentGrant, verifiedAssuranceId: undefined };
     }
     const artifact = credentialArtifactSource(assertion, 'reference');
     const assurance = await authorizeCredentialSurfaceWhenAvailable('confidential_subject', {
@@ -191,7 +195,7 @@ export async function verifyConfidentialSubjectToken(
       assuranceReference: assertion.assurance_ref, userId: assertion.sub, credentialEpoch: assertion.tv,
       clientDomain: sourceDomain, orgId: assertion.active?.orgId, teamId: assertion.active?.teamId,
     }, deps.prisma);
-    return { ...assertion, verifiedAssuranceId: assurance?.id };
+    return { ...assertion, verifiedAssuranceId: assurance?.id, verifiedAgentGrant: undefined };
   } catch (error) {
     if (error instanceof PartnerJwksUnavailableError) throw error;
     if (error instanceof AppError && error.statusCode === 503) throw error;

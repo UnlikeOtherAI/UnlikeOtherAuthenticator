@@ -5,8 +5,10 @@ import type { ClientConfig } from '../../services/config.service.js';
 import { configVerifier } from '../../middleware/config-verifier.js';
 import requireDomainHashAuthForDomainQuery from '../../middleware/domain-hash-auth.js';
 import { requireOrgFeatures } from '../../middleware/org-features.js';
-import { requireOrgRole } from '../../middleware/org-role-guard.js';
+import { ORG_TEAM_AVATAR_PATH, requireOrgRole } from '../../middleware/org-role-guard.js';
 import { createRateLimiter } from '../../middleware/rate-limiter.js';
+import { authorizeAgentTeamAvatarUpload } from '../../services/agent-connection-grant.service.js';
+import { AppError } from '../../utils/errors.js';
 import {
   deleteTeamAvatar,
   requireOrgTeamId,
@@ -91,7 +93,7 @@ function mutationContext(request: FastifyRequest): TeamAvatarContext {
 
 export function registerTeamAvatarRoutes(app: FastifyInstance): void {
   app.get(
-    '/org/organisations/:orgId/teams/:teamId/avatar',
+    ORG_TEAM_AVATAR_PATH,
     { preValidation: orgTeamChain },
     async (request, reply) => {
       const query = ImageQuerySchema.parse(request.query);
@@ -122,7 +124,7 @@ export function registerTeamAvatarRoutes(app: FastifyInstance): void {
   );
 
   app.put(
-    '/org/organisations/:orgId/teams/:teamId/avatar',
+    ORG_TEAM_AVATAR_PATH,
     {
       bodyLimit: AVATAR_UPLOAD_BODY_LIMIT,
       preValidation: [...orgTeamChain, mutationRateLimit],
@@ -130,6 +132,19 @@ export function registerTeamAvatarRoutes(app: FastifyInstance): void {
     },
     async (request) => {
       const { domain, orgId, teamId, caller, config } = mutationContext(request);
+      const proof = request.teamAvatarUploadProof;
+      if (proof) {
+        const claims = request.accessTokenClaims;
+        const clientDomainId = request.domainAuthClientDomainId;
+        if (!claims || !clientDomainId) throw new AppError('UNAUTHORIZED', 401, 'INVALID_SUBJECT_TOKEN');
+        const data = await readAvatarUpload(request);
+        const result = await request.adminDb.$transaction(async (tx) => {
+          await authorizeAgentTeamAvatarUpload({ ...proof, orgId, teamId, config,
+            sourceDomain: domain, clientDomainId, subjectId: claims.userId, tokenVersion: claims.tokenVersion }, tx);
+          return uploadTeamAvatar({ teamId, data }, { prisma: tx });
+        });
+        return avatarUploadResponse(result);
+      }
 
       const resolvedTeamId = await requireOrgTeamId(
         { orgId, teamId, domain, ...caller, requireManager: true, config },
@@ -142,7 +157,7 @@ export function registerTeamAvatarRoutes(app: FastifyInstance): void {
   );
 
   app.delete(
-    '/org/organisations/:orgId/teams/:teamId/avatar',
+    ORG_TEAM_AVATAR_PATH,
     {
       preValidation: [...orgTeamChain, mutationRateLimit],
       schema: { response: { 200: uploadResponseSchema } },

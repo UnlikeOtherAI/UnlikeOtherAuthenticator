@@ -462,7 +462,8 @@ the generated style is always the platform default rather than a domain's `avata
 backend, and for the `/org/*` routes only when the caller actually holds a live end-user access
 token (flows inside UOA itself). Consuming products deliberately never retain a spendable UOA
 access token — they keep the bound refresh credential — so the dual-auth `/org/*` mutations
-cannot be driven from a product backend at all.
+cannot be driven from a product backend at all in that access-token-only
+profile. See the Nessie MCP upload contract below for the exact-team grant path.
 
 The `/domain/*` mutations therefore carry **no role check**: per brief §24.10 the domain hash
 token represents full system trust for that domain, and the product backend enforces its own
@@ -485,6 +486,67 @@ entries against the owning domain, like the other `/internal/admin/*` mutations.
 `Cache-Control`, `nosniff`, SVG CSP). `PUT` returns the §5 upload envelope
 (`{ ok, avatar: { source, content_type, size_bytes, updated_at } }`) and `DELETE` returns
 `{ ok: true }` idempotently.
+
+#### Nessie MCP upload consent and proof
+
+For Nessie, this is the user-authorized backend upload path described in
+`/llm` under **Nessie team avatar upload**. At program connection or
+reconnection, Nessie presents a separate, initially unchecked permission.
+Name the program and the selected organisation and team. Explain that the
+permission allows the program to replace that team's icon while the grant is
+active. Bind the confirmed choice to the current person's browser consent
+flow, that connection ID and those exact UOA IDs. An MCP request by itself
+cannot provide this consent.
+
+After approval, call `POST /auth/agent-grants?config_url=…` using Nessie's
+domain-hash bearer and its verified `api.nessie.works` config. Use
+`product: "nessie"`, `resource: "https://api.nessie.works/mcp"`,
+`team_avatar_upload: true`, `all_teams: false` and a new `request_id`.
+The issue assertion uses the usual RS256 subject-token type and a live
+independent or SSO `assurance_ref` for the selected org/team, with audience
+`<PUBLIC_BASE_URL>/auth/agent-grants`. UOA checks current exact-team admission
+and `teams.manage` at issue. Save the returned `grant_handle` encrypted
+against the connection and selected team, along with the issue request ID for
+renewal and revocation. Check that the returned `team_avatar_upload` is true.
+The permission defaults to false on old and new ordinary grants. A response-loss
+retry can recover the same grant with the same binding. Revising the binding
+under an existing request ID returns HTTP 409. Combining upload consent with
+`all_teams: true` returns HTTP 400. An owner or admin at either scope holds
+`teams.manage` under the default role table. Signed custom role grants govern
+it where configured.
+
+For each invocation, authenticate the connected program in Nessie, resolve the
+stored grant for the exact organisation and team, and send a fresh
+`X-UOA-Subject-Assertion` on the avatar PUT with the same domain bearer and
+verified config. Sign with the source config's RS256 key and `kid`. Use
+`iss` and `source_domain` of `api.nessie.works`, the stable UOA subject
+`sub`, current credential epoch `tv`, `active: {orgId, teamId}`, the
+`agent_grant` handle, fresh `jti`, and `iat` and `exp` at most 60 seconds
+apart. The audience is exactly
+`https://authentication.unlikeotherai.com/org/organisations/<orgId>/teams/<teamId>/avatar`
+with URL-encoded IDs and no query. Send the bytes as multipart field `file`.
+This uses the existing `agent.connection` grant with the avatar-specific
+consent field. The upload proof carries neither session assurance nor resource-token
+scopes. UOA saves the image in its existing team avatar store and consumes
+the assertion together with the write.
+
+Present missing or expired permission as a request to reconnect with explicit
+consent. A live manager or membership denial requires resolving the user's
+current access. Keep the existing interactive Settings flow available. Handle
+the UOA responses by HTTP status. The default error body is generic.
+
+| Response | Meaning |
+| --- | --- |
+| `200` | Upload committed. Use the returned content type, size and update time. |
+| `401` | The proof could not be admitted. This includes invalid or wrong-audience signatures, a revoked grant and reuse of the assertion. |
+| `403` | Grant lacks exact-team upload consent or fails live target, membership or `teams.manage` checks. |
+| `400` or `413` | Send PNG, JPEG or WebP bytes up to 1 MiB. |
+| `429` or `503` | Observe rate limits and retry temporary service failures with backoff and a fresh assertion. |
+
+Use the existing grant revoke endpoint when disconnecting or withdrawing the
+permission. The upload audience is for the one avatar PUT. Existing grant
+read routes keep the `/org` audience. Use independent interactive credentials
+for avatar deletion and other management operations.
 
 ### 11.4 Team avatar URLs in payloads
 

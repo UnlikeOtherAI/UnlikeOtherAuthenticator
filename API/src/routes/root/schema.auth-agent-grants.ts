@@ -10,6 +10,7 @@ export const agentConnectionGrantEndpoints: EndpointSchema[] = [
     body: {
       request_id: 'UUID the product generates once per (connection, team) before issue; exact retries recover the same grant.',
       'all_teams?': 'Explicit standing consent for current and future eligible teams. Defaults to false.',
+      'team_avatar_upload?': 'Separate explicit consent for this Nessie connection to upload the avatar of the exact org/team in the live proof. Defaults to false. Requires teams.manage and all_teams=false. Use a new request_id to record new consent.',
       connection_id: 'The product’s own id for the connected program, 1–160 of [A-Za-z0-9._:-].',
       product: 'nessie (first-party, on by default at api.nessie.works), or the product of an enabled confidential delegation mapping that lists agent.connection.',
       resource: 'https://api.nessie.works/mcp for Nessie, or the exact resource of that mapping (the product’s own API).',
@@ -18,6 +19,7 @@ export const agentConnectionGrantEndpoints: EndpointSchema[] = [
     },
     response: {
       all_teams: 'Whether this grant covers current and future eligible teams.',
+      team_avatar_upload: 'Whether this grant records upload consent for its original org/team.',
       grant_handle: 'Opaque UUID; useful only with the same authenticated product domain credential and request_id.',
       idle_expires_at: 'RFC3339; 90 days after issue, slid only by renewals with touch=true.',
       expires_at: 'RFC3339; the earlier of idle_expires_at and the organisation’s agent_connection_max_days ceiling.',
