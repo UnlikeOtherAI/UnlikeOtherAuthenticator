@@ -57,7 +57,7 @@ export function registerRootRoute(app: FastifyInstance): void {
     return {
       name: 'UnlikeOtherAuthenticator',
       description:
-        'Centralized OAuth and authentication service used by multiple products, including one-time first-hop assertions, audience-bound chained confidential exchange, and paged organisation membership rosters.',
+        'Centralized OAuth and authentication service used by multiple products, including one-time first-hop assertions, audience-bound chained confidential exchange, paged organisation membership rosters, and consented Nessie team avatar uploads.',
       version,
       machine_enrollment: machineCapabilities,
       nessie_usage_admission: {

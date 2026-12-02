@@ -47,6 +47,7 @@ export function parseBearerOrRawToken(value: unknown): string | null {
 export const ORG_ACCESS_TOKEN_HEADER = 'x-uoa-access-token';
 export const ORG_SUBJECT_ASSERTION_HEADER = 'x-uoa-subject-assertion';
 export const ORG_SUBJECT_ASSERTION_AUDIENCE = 'https://authentication.unlikeotherai.com/org';
+export const ORG_TEAM_AVATAR_PATH = '/org/organisations/:orgId/teams/:teamId/avatar';
 
 function invalidSubjectAssertion(): AppError {
   return new AppError('UNAUTHORIZED', 401, 'INVALID_SUBJECT_TOKEN');
@@ -104,6 +105,7 @@ function resolveOrgSubjectAssertionHeader(request: FastifyRequest): string | nul
 declare module 'fastify' {
   interface FastifyRequest {
     accessTokenClaims?: AccessTokenClaims;
+    teamAvatarUploadProof?: { grantHandle: string; exp: number; jti: string };
     /**
      * Set by `requireOrgRole` and `requireOrgBackendOnly` — and by nothing else —
      * when the request was accepted on the domain pairing alone, with neither
@@ -155,11 +157,18 @@ async function resolveSubjectAssertionClaims(
   const configJwt = request.configJwt?.trim();
   if (!sourceDomain || !configJwt) throw invalidSubjectAssertion();
 
+  const requestOrgId = resolveOrgIdFromParams(request);
+  const requestTeamId = (request.params as { teamId?: string } | undefined)?.teamId;
+  const teamAvatarUploadAudience = request.method === 'PUT' && request.routeOptions?.url === ORG_TEAM_AVATAR_PATH
+    && request.domainAuthClientDomainId && requestOrgId && requestTeamId
+    ? `${ORG_SUBJECT_ASSERTION_AUDIENCE}/organisations/${encodeURIComponent(requestOrgId)}/teams/${encodeURIComponent(requestTeamId)}/avatar`
+    : undefined;
   const assertion = await verifyConfidentialSubjectToken({
     subjectToken: subjectAssertion,
     configJwt,
     sourceDomain,
     audience: ORG_SUBJECT_ASSERTION_AUDIENCE,
+    ...(teamAvatarUploadAudience ? { teamAvatarUploadAudience } : {}),
     allowAgentGrant: request.method === 'GET' && [
       '/org/me',
       '/org/organisations/:orgId/teams/:teamId',
@@ -168,11 +177,9 @@ async function resolveSubjectAssertionClaims(
   });
   if (!assertion.active) throw invalidSubjectAssertion();
 
-  const requestTeamId = (request.params as { teamId?: string } | undefined)?.teamId;
   if (assertion.verifiedAgentGrant && requestTeamId && requestTeamId !== assertion.active.teamId) {
     throw new AppError('FORBIDDEN', 403, 'INSUFFICIENT_ORG_ROLE');
   }
-  const requestOrgId = resolveOrgIdFromParams(request);
   if (requestOrgId && normalizeOrgId(assertion.active.orgId) !== requestOrgId) {
     throw new AppError('FORBIDDEN', 403, 'INSUFFICIENT_ORG_ROLE');
   }
@@ -221,6 +228,10 @@ async function resolveSubjectAssertionClaims(
     !org.teams.includes(assertion.active.teamId)
   ) {
     throw new AppError('FORBIDDEN', 403, 'INSUFFICIENT_ORG_ROLE');
+  }
+
+  if (teamAvatarUploadAudience && assertion.aud === teamAvatarUploadAudience && assertion.verifiedAgentGrant) {
+    request.teamAvatarUploadProof = { grantHandle: assertion.verifiedAgentGrant.id, exp: assertion.exp, jti: assertion.jti };
   }
 
   return {

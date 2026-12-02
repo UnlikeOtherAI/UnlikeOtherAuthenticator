@@ -190,11 +190,11 @@ export const avatarEndpoints: EndpointSchema[] = [
     path: '/org/organisations/:orgId/teams/:teamId/avatar',
     description:
       "Set a team's uploaded avatar from a multipart upload. Requires the teams.manage capability — the same authorization as PUT /org/organisations/:orgId/teams/:teamId, i.e. an org OR team owner/admin under the default grant table. Rate-limited per org+team (30/hour).",
-    auth: 'domain hash bearer token + access token (X-UOA-Access-Token header) + signed config',
+    auth: 'domain hash bearer and signed config, with the usual interactive access token or subject assertion. A Nessie agent grant with team_avatar_upload=true uses a one-use X-UOA-Subject-Assertion naming this exact endpoint as aud.',
     query: { domain: 'string (required)', config_url: 'string (required)' },
     body: UPLOAD_BODY,
     response: UPLOAD_RESPONSE,
-    notes: TEAM_MANAGEMENT_PATH_NOTE,
+    notes: 'Grant assertions use aud=https://authentication.unlikeotherai.com/org/organisations/<orgId>/teams/<teamId>/avatar, active={orgId,teamId}, and agent_grant in place of assurance_ref. See the Agent connection grants section of /llm for consent and errors. Interactive and existing explicitly opted-in domain backend callers use their usual credentials.',
   },
   {
     method: 'DELETE',

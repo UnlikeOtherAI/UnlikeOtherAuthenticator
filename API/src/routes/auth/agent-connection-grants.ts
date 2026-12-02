@@ -15,6 +15,7 @@ const Uuid = z.string().uuid();
 const IssueBody = z.object({
   request_id: Uuid,
   all_teams: z.boolean().optional(),
+  team_avatar_upload: z.boolean().optional(),
   connection_id: z.string().min(1).max(160),
   product: z.string().min(1).max(100),
   resource: z.string().min(1).max(2048),
@@ -55,11 +56,12 @@ export function registerAgentConnectionGrantRoutes(app: FastifyInstance): void {
     const result = await issueAgentConnectionGrant({
       ...appBinding(request), configJwt: request.configJwt, config: config(request),
       requestId: body.request_id, connectionId: body.connection_id, product: body.product, allTeams: body.all_teams,
-      resource: body.resource, subjectToken: body.subject_token,
+      resource: body.resource, subjectToken: body.subject_token, teamAvatarUpload: body.team_avatar_upload,
     }, { prisma: request.adminDb });
     reply.header('Cache-Control', 'no-store').header('Pragma', 'no-cache');
     reply.code(result.created ? 201 : 200);
-    return { all_teams: result.allTeams, grant_handle: result.grantHandle, idle_expires_at: result.idleExpiresAt,
+    return { all_teams: result.allTeams, team_avatar_upload: result.teamAvatarUpload,
+      grant_handle: result.grantHandle, idle_expires_at: result.idleExpiresAt,
       expires_at: result.expiresAt };
   });
 

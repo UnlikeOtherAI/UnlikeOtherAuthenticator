@@ -244,6 +244,12 @@ describe.skipIf(!enabled)('agent connection grants', () => {
     const admitted = await verify(true);
     expect(admitted.verifiedAgentGrant?.id).toBe(grant.grantHandle);
     expect(admitted.verifiedAssuranceId).toBeUndefined();
+    expect((await verify(true, { verifiedAssuranceId: 'unverified-session' })).verifiedAssuranceId).toBeUndefined();
+    const interactive = await verify(false, {
+      agent_grant: undefined, assurance_ref: assuranceRef, verifiedAgentGrant: { id: grant.grantHandle },
+    });
+    expect(interactive.verifiedAssuranceId).toBeDefined();
+    expect(interactive.verifiedAgentGrant).toBeUndefined();
     await expect(verify(false)).rejects.toThrow('INVALID_SUBJECT_TOKEN');
     await expect(verify(true, { assurance_ref: assuranceRef })).rejects.toThrow('INVALID_SUBJECT_TOKEN');
     await expect(verify(true, { active: { orgId, teamId: 'agent-grant-other-team' } }))

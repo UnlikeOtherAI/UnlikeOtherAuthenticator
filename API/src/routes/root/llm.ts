@@ -37,6 +37,7 @@ function renderLlmMarkdown(): string {
   // llmIntegrationMarkdown owns both confidential subject profiles: one-time
   // source assertions and reusable, audience-bound chained access tokens. llmRostersMarkdown
   // owns the exact-team invitation management and role-write contracts.
+  // llmAgentGrantsMarkdown documents Nessie's exact-team avatar upload consent and proof.
   return `${embeddedKelpieMarkdown}
 ${llmTelephoneMarkdown}
 ## Admin-created expiring users

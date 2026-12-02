@@ -102,6 +102,11 @@ components:
 
         `GET /org/me` and `POST /org/organisations/{orgId}/teams/{teamId}/join`
         are about the acting user and always require this header.
+    subjectAssertion:
+      type: apiKey
+      in: header
+      name: X-UOA-Subject-Assertion
+      description: Source-signed RS256 subject assertion. See /llm for the audience and required evidence for each route.
     configJwt:
       type: apiKey
       in: header
@@ -7427,9 +7432,15 @@ paths:
         authorization as `PUT /org/organisations/{orgId}/teams/{teamId}`, i.e. an org **or** team
         owner/admin under the default grant table. Rate-limited per organisation + team. The team
         `iconUrl` column is untouched.
+
+        A Nessie connection with explicit `team_avatar_upload` consent may use a one-use subject
+        assertion with its grant handle, active org/team, and exact avatar PUT URL as audience.
+        See /llm under "Nessie team avatar upload" for the consent and assertion contract.
       security:
         - domainHashBearer: []
           accessToken: []
+        - domainHashBearer: []
+          subjectAssertion: []
       requestBody:
         required: true
         content:
@@ -7456,7 +7467,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
         '403':
-          description: Caller does not hold the `teams.manage` capability.
+          description: Caller lacks current team authority or the grant lacks upload consent.
           content:
             application/json:
               schema:

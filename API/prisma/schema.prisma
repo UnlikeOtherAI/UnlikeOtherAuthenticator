@@ -3608,6 +3608,7 @@ model BillingJobComputeRenewal {
 // external identity, provisioning and policy generation after the session has ended.
 model AgentConnectionGrant {
   allTeams             Boolean  @default(false) @map("all_teams")
+  teamAvatarUpload     Boolean  @default(false) @map("team_avatar_upload")
   id                   String    @id @default(uuid())
   clientDomainId       String    @map("client_domain_id")
   requestId            String    @map("request_id") @db.Uuid

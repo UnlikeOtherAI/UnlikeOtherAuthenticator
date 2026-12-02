@@ -11,14 +11,21 @@ import {
   DAY_MS, RESOURCE_SCOPES, effectiveExpiry, evidenceOf, isFirstPartyAgentConnection, type Grant,
 } from './agent-connection-grant-policy.service.js';
 import { isAuthenticationEpochMismatchError, lockAndAssertAuthenticationEpoch } from './authentication-epoch.service.js';
-import { consumeConfidentialAssertion } from './confidential-assertion-use.service.js';
+import {
+  CONFIDENTIAL_ASSERTION_CLOCK_TOLERANCE_SECONDS,
+  consumeConfidentialAssertion,
+} from './confidential-assertion-use.service.js';
 import { resolveConfidentialDelegation } from './confidential-delegation.service.js';
 import { verifyConfidentialSubjectToken } from './confidential-token-exchange.service.js';
 import type { PublicRsaJwks } from './client-jwk.service.js';
 import { agentGrantOrgContext, getActiveClientOrgContext, type OrgContext } from './org-context.service.js';
 import { signConfidentialAccessToken } from './oauth/access-token.service.js';
 import { lockProductTeamPolicyShared, lockTokenIssuanceProductPolicy } from './product-team-policy-lock.service.js';
+import { assertProductParticipation } from './product-participation.service.js';
+import type { RoleGrantsConfig } from './role-grants.js';
 import { validateSessionAssurance } from './session-assurance.service.js';
+import { requireTeamCapability } from './team.service.base.js';
+import { lockTeamMembershipRows, lockTeamOrganisationRow } from './team-scope.service.js';
 
 /**
  * A program a person connected to a product, as one person in one organisation team.
@@ -44,7 +51,7 @@ const ConnectionId = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._:-]{0,159}$/u);
 const Product = z.string().regex(/^[a-z][a-z0-9-]{0,99}$/u);
 const Resource = z.string().url().max(2048);
 
-type Config = { org_features?: { enabled?: boolean; groups_enabled?: boolean } };
+type Config = RoleGrantsConfig & { org_features?: { enabled?: boolean; groups_enabled?: boolean } };
 
 function unavailable(): never {
   throw new AppError('FORBIDDEN', 403, 'AGENT_GRANT_UNAVAILABLE');
@@ -98,6 +105,7 @@ type GrantAuthorityInput = {
 
 async function accountAuthority(tx: Prisma.TransactionClient, args: GrantAuthorityInput): Promise<string> {
   const prisma = asPrismaClient(tx);
+  await lockTokenIssuanceProductPolicy({ clientDomainId: args.clientDomainId, domain: args.sourceDomain }, { prisma });
   try {
     await lockAndAssertAuthenticationEpoch({ userId: args.subjectId, domain: args.sourceDomain,
       credentialEpoch: args.tokenVersion }, { prisma: tx });
@@ -105,8 +113,6 @@ async function accountAuthority(tx: Prisma.TransactionClient, args: GrantAuthori
     if (isAuthenticationEpochMismatchError(error)) return unavailable();
     throw error;
   }
-  await lockProductTeamPolicyShared(tx);
-  await lockTokenIssuanceProductPolicy({ clientDomainId: args.clientDomainId, domain: args.sourceDomain }, { prisma });
   if (!isFirstPartyAgentConnection(args.product, args.sourceDomain, args.resource)) {
     await resolveConfidentialDelegation({ authenticatedClientDomainId: args.clientDomainId,
       sourceDomain: args.sourceDomain, product: args.product, resource: args.resource,
@@ -122,25 +128,33 @@ async function accountAuthority(tx: Prisma.TransactionClient, args: GrantAuthori
   return user.email;
 }
 
-async function currentAuthority(tx: Prisma.TransactionClient, args: GrantAuthorityInput) {
-  const email = await accountAuthority(tx, args);
+async function currentTeamContext(tx: Prisma.TransactionClient, args: GrantAuthorityInput) {
   const prisma = asPrismaClient(tx);
   const org = await getActiveClientOrgContext({ userId: args.subjectId, domain: args.sourceDomain, orgId: args.orgId,
       groupsEnabled: args.config.org_features?.groups_enabled, assuranceId: args.assuranceId,
       agentGrant: args.agentGrant }, { crossProductPrisma: prisma, policyPrisma: prisma, prisma });
   if (!org || !org.teams.includes(args.teamId)) unavailable();
-  return { email, org: agentGrantOrgContext(org, args.teamId) };
+  return agentGrantOrgContext(org, args.teamId);
+}
+
+async function currentAuthority(tx: Prisma.TransactionClient, args: GrantAuthorityInput) {
+  const email = await accountAuthority(tx, args);
+  return { email, org: await currentTeamContext(tx, args) };
 }
 
 export async function issueAgentConnectionGrant(
   params: { clientDomainId: string; sourceDomain: string; configJwt: string; config: Config;
-    allTeams?: boolean; requestId: string; connectionId: string; product: string; resource: string; subjectToken: string },
+    allTeams?: boolean; teamAvatarUpload?: boolean; requestId: string; connectionId: string; product: string;
+    resource: string; subjectToken: string },
   deps: { prisma?: PrismaClient; now?: () => number;
     fetchJwks?: (jwksUrl: string, opts: { expectedHost: string }) => Promise<PublicRsaJwks> } = {},
-): Promise<{ grantHandle: string; idleExpiresAt: string; expiresAt: string; allTeams: boolean; created: boolean }> {
+): Promise<{ grantHandle: string; idleExpiresAt: string; expiresAt: string; allTeams: boolean;
+  teamAvatarUpload: boolean; created: boolean }> {
   if (!params.clientDomainId || !Uuid.safeParse(params.requestId).success
     || !ConnectionId.safeParse(params.connectionId).success || !Product.safeParse(params.product).success
     || !Resource.safeParse(params.resource).success) invalidRequest();
+  if (params.teamAvatarUpload && (params.allTeams || params.product !== 'nessie'
+    || !isFirstPartyAgentConnection(params.product, params.sourceDomain, params.resource))) invalidRequest();
   const nowSeconds = deps.now?.() ?? Math.floor(Date.now() / 1000);
   const assertion = await verifyConfidentialSubjectToken({
     subjectToken: params.subjectToken, configJwt: params.configJwt, sourceDomain: params.sourceDomain,
@@ -154,7 +168,8 @@ export async function issueAgentConnectionGrant(
   const assuranceId = assertion.verifiedAssuranceId;
   const now = new Date(nowSeconds * 1000);
   const binding = bindingHash([params.clientDomainId, params.sourceDomain, params.requestId, params.connectionId,
-    assertion.sub, active.orgId, active.teamId, assertion.tv, params.product, params.resource, ...(params.allTeams ? ['all-teams'] : [])]);
+    assertion.sub, active.orgId, active.teamId, assertion.tv, params.product, params.resource,
+    ...(params.allTeams ? ['all-teams'] : []), ...(params.teamAvatarUpload ? ['team-avatar-upload'] : [])]);
   const db = deps.prisma ?? getAdminPrisma();
   const outcome = await serializable(db, async (tx) => {
     const existing = await tx.agentConnectionGrant.findUnique({ where: {
@@ -167,6 +182,11 @@ export async function issueAgentConnectionGrant(
     await currentAuthority(tx, { clientDomainId: params.clientDomainId, sourceDomain: params.sourceDomain,
       config: params.config, product: params.product, resource: params.resource, subjectId: assertion.sub,
       orgId: active.orgId, teamId: active.teamId, tokenVersion: assertion.tv, assuranceId: proof.id });
+    if (params.teamAvatarUpload) {
+      await requireTeamCapability(asPrismaClient(tx), 'teams.manage', {
+        orgId: active.orgId, teamId: active.teamId, actorUserId: assertion.sub, config: params.config,
+      });
+    }
     if (existing) {
       // Lost-response recovery: the same request returns the same handle while it is alive.
       const max = await maxExpiresAt(tx, existing.orgId, existing.createdAt);
@@ -179,7 +199,8 @@ export async function issueAgentConnectionGrant(
       clientDomainId: params.clientDomainId, requestId: params.requestId, connectionId: params.connectionId,
       sourceDomain: params.sourceDomain, subjectId: assertion.sub, orgId: active.orgId, teamId: active.teamId,
       tokenVersion: assertion.tv, originTokenJti: assertion.jti, product: params.product,
-      allTeams: params.allTeams === true, resource: params.resource, bindingHash: binding, sourceAssuranceId: proof.id, method: proof.method,
+      allTeams: params.allTeams === true, teamAvatarUpload: params.teamAvatarUpload === true,
+      resource: params.resource, bindingHash: binding, sourceAssuranceId: proof.id, method: proof.method,
       connectionRef: proof.connectionId, connectionRevision: proof.connectionRevision,
       connectionGeneration: proof.connectionGeneration, externalIdentityId: proof.externalIdentityId,
       mfaSource: proof.mfaSource, amr: proof.amr, policyGeneration: proof.policyGeneration,
@@ -187,8 +208,50 @@ export async function issueAgentConnectionGrant(
     } });
     return { row, max: await maxExpiresAt(tx, row.orgId, row.createdAt), created: true };
   });
-  return { allTeams: outcome.row.allTeams, grantHandle: outcome.row.id, idleExpiresAt: outcome.row.idleExpiresAt.toISOString(),
+  return { allTeams: outcome.row.allTeams, teamAvatarUpload: outcome.row.teamAvatarUpload,
+    grantHandle: outcome.row.id, idleExpiresAt: outcome.row.idleExpiresAt.toISOString(),
     expiresAt: effectiveExpiry(outcome.row.idleExpiresAt, outcome.max).toISOString(), created: outcome.created };
+}
+
+/**
+ * Final authorization for the signed team-avatar PUT. Use the same transaction for
+ * these checks, the one-use assertion receipt and the avatar write.
+ */
+export async function authorizeAgentTeamAvatarUpload(
+  params: { grantHandle: string; clientDomainId: string; sourceDomain: string; orgId: string; teamId: string;
+    subjectId: string; tokenVersion: number; exp: number; jti: string; config: Config },
+  tx: Prisma.TransactionClient,
+): Promise<void> {
+  await lockProductTeamPolicyShared(tx);
+  // Revocation and renewal of this grant take FOR UPDATE on the same row.
+  await tx.$queryRaw(Prisma.sql`SELECT id FROM agent_connection_grants WHERE id = ${params.grantHandle} FOR SHARE`);
+  const row = await tx.agentConnectionGrant.findUnique({ where: { id: params.grantHandle } });
+  if (!row?.teamAvatarUpload || row.allTeams || row.revokedAt || row.product !== 'nessie'
+    || !isFirstPartyAgentConnection(row.product, row.sourceDomain, row.resource)
+    || row.clientDomainId !== params.clientDomainId || row.sourceDomain !== params.sourceDomain
+    || row.subjectId !== params.subjectId || row.tokenVersion !== params.tokenVersion
+    || row.orgId !== params.orgId || row.teamId !== params.teamId) unavailable();
+
+  const args = { ...row, config: params.config, agentGrant: evidenceOf(row) };
+  await accountAuthority(tx, args);
+  // The policy lock fences lifecycle changes. Hold the organisation and the
+  // actor's membership rows to serialize with ownership and role changes.
+  if (!await lockTeamOrganisationRow(row.orgId, { prisma: tx })) unavailable();
+  await lockTeamMembershipRows({ orgId: row.orgId, teamId: row.teamId, userId: row.subjectId }, { prisma: tx });
+  await assertProductParticipation(asPrismaClient(tx), row.subjectId, row.sourceDomain);
+  await currentTeamContext(tx, args);
+  await requireTeamCapability(asPrismaClient(tx), 'teams.manage', {
+    orgId: row.orgId, teamId: row.teamId, actorUserId: row.subjectId, config: params.config,
+  });
+
+  const max = await maxExpiresAt(tx, row.orgId, row.createdAt);
+  const now = new Date();
+  if (effectiveExpiry(row.idleExpiresAt, max) <= now) unavailable();
+  if ((params.exp + CONFIDENTIAL_ASSERTION_CLOCK_TOLERANCE_SECONDS) * 1000 <= now.getTime()) {
+    throw new AppError('UNAUTHORIZED', 401, 'INVALID_SUBJECT_TOKEN');
+  }
+  await consumeConfidentialAssertion({ sourceDomain: params.sourceDomain, jti: params.jti,
+    expiresAtEpochSeconds: params.exp }, { prisma: tx, now: () => now });
 }
 
 async function lockGrant(tx: Prisma.TransactionClient, handle: string, caller: {
@@ -222,6 +285,7 @@ export async function renewAgentConnectionGrant(
   const db = deps.prisma ?? getAdminPrisma();
   const now = deps.now ?? new Date();
   return serializable(db, async (tx) => {
+    await lockProductTeamPolicyShared(tx);
     const row = await lockGrant(tx, params.grantHandle, params);
     const max = await maxExpiresAt(tx, row.orgId, row.createdAt);
     if (row.revokedAt || effectiveExpiry(row.idleExpiresAt, max) <= now) unavailable();
