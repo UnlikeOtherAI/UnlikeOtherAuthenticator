@@ -1,12 +1,13 @@
 import type { BillingSubjectRequest } from './funding-schema-primitives.js';
 
-export const BILLING_VOICE_PROTOCOL_VERSION = '2.0.0';
+export const BILLING_VOICE_PROTOCOL_VERSION = '2.1.0';
 export const BILLING_VOICE_PATHS = {
   grant: '/billing/v1/voice/grants', grantRead: '/billing/v1/voice/grants/read',
   grantRevoke: '/billing/v1/voice/grants/revoke', quote: '/billing/v1/voice/quotes',
   reserve: '/billing/v1/voice/reservations', read: '/billing/v1/voice/reservations/read',
   claim: '/billing/v1/voice/reservations/claim', receipt: '/billing/v1/voice/reservations/receipt',
   release: '/billing/v1/voice/reservations/release',
+  extend: '/billing/v1/voice/reservations/extend',
   stream: '/billing/v1/voice/reservations/stream',
   reconciliation: '/billing/v1/voice/stream-reconciliation',
 } as const;
@@ -49,6 +50,10 @@ export type BillingVoiceReserveRequestV1 = BillingVoiceQuoteRequestV1 & {
 export type BillingVoiceReadRequestV1 = { product: string; dispatch_id: string };
 export type BillingVoiceClaimRequestV1 = BillingVoiceReadRequestV1 & { request_fingerprint: string };
 export type BillingVoiceReceiptRequestV1 = BillingVoiceClaimRequestV1 & { call_sid: string };
+/** Raise a live (dispatching) booking by a fresh quote for the extra seconds. */
+export type BillingVoiceExtendRequestV1 = BillingVoiceClaimRequestV1 & {
+  extension_id: string; additional_seconds: number; quote_id: string;
+};
 export type BillingVoiceReleaseRequestV1 = BillingVoiceClaimRequestV1 & {
   proof: 'no_provider_dispatch'; dispatch_token: string | null;
 };

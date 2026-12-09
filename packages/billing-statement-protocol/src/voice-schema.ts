@@ -38,6 +38,8 @@ export const billingVoiceReserveRequestV1JsonSchema = { ...reserveSchema,
 export const billingVoiceReadRequestV1JsonSchema = exact(read);
 export const billingVoiceClaimRequestV1JsonSchema = exact(claim);
 export const billingVoiceReceiptRequestV1JsonSchema = exact({ ...claim, call_sid: call });
+export const billingVoiceExtendRequestV1JsonSchema = exact({ ...claim,
+  extension_id: id, additional_seconds: seconds, quote_id: id });
 export const billingVoiceReleaseRequestV1JsonSchema = exact({ ...claim,
   proof: { const: 'no_provider_dispatch' }, dispatch_token: nullable(id) });
 export const billingVoiceReservationV1JsonSchema = exact({ reservation_id: id, dispatch_id: id,

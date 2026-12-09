@@ -6209,6 +6209,8 @@ model BillingVoiceReservation {
   maxDurationSeconds Int @map("max_duration_seconds")
   callSid String? @map("call_sid") @db.Char(34)
   reservedMicrocredits BigInt @map("reserved_microcredits")
+  // Sum of live-extension raw cost bounds; the leg's bound is quote + this.
+  extensionRawCostBound Decimal @default(0) @map("extension_raw_cost_bound") @db.Decimal(38,18)
   debitedMicrocredits BigInt? @map("debited_microcredits")
   actualAmount Decimal? @map("actual_amount") @db.Decimal(38,18)
   actualDurationSeconds Int? @map("actual_duration_seconds")
@@ -6219,12 +6221,29 @@ model BillingVoiceReservation {
   billingMonth String @map("billing_month") @db.Char(7)
   createdAt DateTime @default(now()) @map("created_at")
   updatedAt DateTime @updatedAt @map("updated_at")
+  extensions BillingVoiceReservationExtension[]
   @@unique([accountSid, callSid])
   @@unique([serviceId, conversationId, legId])
   @@index([creditAccountId, state])
   @@index([grantId, state])
   @@index([orgId, teamId, billingMonth])
   @@map("billing_voice_reservations")
+}
+
+// One immutable, idempotent extension of a live call leg, funded by its own
+// fresh quote. The leg's duration and hold are the original quote plus these.
+model BillingVoiceReservationExtension {
+  id String @id @default(cuid())
+  reservationId String @map("reservation_id")
+  extensionId String @map("extension_id") @db.VarChar(160)
+  quoteId String @unique @map("quote_id")
+  additionalSeconds Int @map("additional_seconds")
+  rawCostBound Decimal @map("raw_cost_bound") @db.Decimal(38,18)
+  reservedMicrocredits BigInt @map("reserved_microcredits")
+  createdAt DateTime @default(now()) @map("created_at")
+  reservation BillingVoiceReservation @relation(fields: [reservationId], references: [id], onDelete: Restrict)
+  @@unique([reservationId, extensionId])
+  @@map("billing_voice_reservation_extensions")
 }
 
 model BillingVoiceStream {

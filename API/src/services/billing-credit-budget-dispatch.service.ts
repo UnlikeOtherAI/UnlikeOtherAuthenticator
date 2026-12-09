@@ -242,6 +242,50 @@ export async function reserveBudgetDispatch(tx: Prisma.TransactionClient, input:
   return row;
 }
 
+/** Raise an active dispatch's frozen hold to a new total cost bound, under the
+ * same stopping caps that admitted it. The dispatch's scopes never change. */
+export async function extendBudgetDispatch(tx: Prisma.TransactionClient, input: {
+  dispatchId: string; rawCostBound: Prisma.Decimal;
+}, deps?: { fetchProof?: Parameters<typeof budgetScopeTotals>[4] extends
+    { fetchProof?: infer T } ? T : never }) {
+  const existing = await tx.billingCreditBudgetDispatch.findUnique({
+    where: { dispatchId: input.dispatchId } });
+  if (!existing || existing.status !== 'ACTIVE' || existing.reservedMicrocredits === null) {
+    throw new AppError('BAD_REQUEST', 409, 'BUDGET_DISPATCH_CONFLICT');
+  }
+  await lockBudgetOrganisation(tx, existing.orgId);
+  const reserved = existing.tariffMode === BillingTariffMode.FREE ? 0n
+    : maximumRatedMicrocredits(input.rawCostBound, existing.frozenMarkupBps);
+  if (reserved < existing.reservedMicrocredits) {
+    throw new AppError('BAD_REQUEST', 409, 'BUDGET_DISPATCH_CONFLICT');
+  }
+  const added = reserved - existing.reservedMicrocredits;
+  if (added === 0n) return existing;
+  const fetchProof = memoizedBudgetProof(deps?.fetchProof);
+  const scopes = await tx.billingCreditBudgetDispatchScope.findMany({
+    where: { dispatchId: input.dispatchId } });
+  for (const scope of scopes) {
+    const policies = await tx.billingCreditBudgetPolicy.findMany({ where: {
+      product: scope.product, orgId: scope.orgId, scopeType: scope.scopeType,
+      scopeId: scope.scopeId, disabledAt: null, mode: { in: ['enforce', 'degrade'] },
+    } });
+    for (const policy of policies) {
+      // This dispatch's current hold is already counted as held.
+      const totals = await budgetScopeTotals(tx, { ...scope,
+        scopeType: scope.scopeType as Scope['scopeType'] }, policy.period,
+      scope.occurredAt, { fetchProof });
+      if (!totals.historicalComplete || totals.unknown > 0n) {
+        throw new AppError('FORBIDDEN', 403, 'BUDGET_EVIDENCE_INCOMPLETE');
+      }
+      if (totals.spent + totals.held + added > (policy.limitMicrocredits ?? 0n)) {
+        throw new AppError('FORBIDDEN', 402, 'BUDGET_CREDITS_EXHAUSTED');
+      }
+    }
+  }
+  return tx.billingCreditBudgetDispatch.update({ where: { dispatchId: input.dispatchId },
+    data: { reservedMicrocredits: reserved } });
+}
+
 export async function releaseBudgetDispatch(tx: Prisma.TransactionClient,
   dispatchId: string) {
   const existing = await tx.billingCreditBudgetDispatch.findUnique({ where: { dispatchId } });

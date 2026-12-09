@@ -1,7 +1,7 @@
 export const llmBillingVoiceMarkdown = `
 ## Prepaid telephone calls
 
-Voice contract 2.0.0 uses the existing /billing/v1/voice endpoint namespace and is machine-only billing infrastructure.
+Voice contract 2.1.0 uses the existing /billing/v1/voice endpoint namespace and is machine-only billing infrastructure.
 Upgrade the consumer protocol with UOA: grant responses require nullable billing_origin and quote responses
 require nullable stream_tariff. A missing tariff never authorizes streams. Nessie owns number/agent controls and call history.
 Use /billing/v1/voice/grants with a CUSTOMER_LIFECYCLE key and a fresh exact-endpoint X-UOA-Actor
@@ -27,6 +27,14 @@ child leg bound to the parent reservation. Payer/team/allocation come from UOA's
 one-winner dispatch_token; never redial on timeout. /receipt adds call_sid and independently fetches
 Twilio evidence. /release adds proof=no_provider_dispatch and nullable dispatch_token; unknown
 outcomes retain funds. Inbound CallSid reservations resolve through receipts, including rejected calls.
+/reservations/extend raises a live (dispatching) leg. Body: product, dispatch_id,
+request_fingerprint, extension_id, additional_seconds and quote_id. First POST /quotes for the same
+grant/from/to/media_stream with max_duration_seconds=additional_seconds, then extend with that quote
+before it expires. Under the wallet lock UOA adds the quote's hold and seconds to the leg; the total
+must stay within the grant's and the frozen policy's max_duration_seconds and the team's stopping
+budgets. Insufficient credits return 402 BILLING_VOICE_INSUFFICIENT_CREDITS and leave the leg
+unchanged. Repeat an extension_id with the same quote and seconds to retry safely; a different body
+returns 409. Receipts and stream evidence use the extended duration and the summed cost bound.
 Every reservation response contains reservation_id, dispatch_id, state, dispatch_token,
 reserved_credits, consumed_credits, call_sid, max_duration_seconds and claim_expires_at.
 

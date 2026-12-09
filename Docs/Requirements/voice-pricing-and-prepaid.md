@@ -37,7 +37,10 @@ A terminal absent price is unresolved, not zero. Settled receipts cannot change.
 
 ## Financial boundary
 
-One fixed maximum duration is reserved per leg. No rolling extensions are supported.
+Each leg reserves a maximum duration up front. ~~No rolling extensions are
+supported.~~ Superseded 9 December 2026: a live leg can be extended, so a call no
+longer has to book its whole possible length at admission (see *Live extensions*
+below).
 Existing paid number subscriptions are reused; Voice creates no second monthly charge.
 Quotes retain provider pricing plus private accepted policy; only final credit bounds
 leave UOA. Holds share the AI/SMS wallet lock, SQL availability guard and team budgets.
@@ -308,3 +311,36 @@ consumer protocol together; consumers must not treat missing tariff metadata as
 stream authorization. The fixed-stream routes are additions, but the required
 response fields warrant a major contract version rather than silently retaining
 1.0.0. Historical v1 references above describe the initial connectivity tranche.
+
+## Live extensions
+
+`POST /billing/v1/voice/reservations/extend` (VOICE_RUNTIME key, voice contract
+2.1.0) takes `product`, `dispatch_id`, `request_fingerprint`, `extension_id`,
+`additional_seconds` and `quote_id`. The product first requests a normal quote for
+the same grant, `from`, `to` and `media_stream` with
+`max_duration_seconds = additional_seconds`, then extends with it before it
+expires.
+
+- Only a `dispatching` leg (claimed, call live) can be extended.
+- The quote must be unused, unexpired, for the same grant, route, account,
+  stream setting and markup, and carry the same frozen policy as the leg's
+  original quote. Otherwise `409 BILLING_VOICE_QUOTE_INVALID`.
+- The new total duration must stay within the grant's and the frozen policy's
+  `max_duration_seconds` (`403 BILLING_VOICE_EXTENSION_LIMIT`).
+- Under the wallet balance lock, the quote's hold must fit the available
+  credits, and the leg's budget hold is raised under the same stopping caps that
+  admitted it. If either fails the response is `402
+  BILLING_VOICE_INSUFFICIENT_CREDITS` and the leg is unchanged.
+- On success the leg's `max_duration_seconds`, `reserved_credits` and raw cost
+  bound each grow by the quote's amounts, and one immutable extension row is
+  recorded. A database trigger only lets these three fields change to exactly
+  the original quote plus the recorded extensions, and only while the leg is
+  `dispatching`.
+- Retrying the same `extension_id` with the same quote and seconds returns the
+  current leg, even after the call has ended. The same `extension_id` with a
+  different body returns `409 BILLING_VOICE_EXTENSION_CONFLICT`.
+
+Receipts compare the provider duration with the extended `max_duration_seconds`
+and the actual cost with the original quote's bound plus every extension's
+bound. Stream duration evidence uses the extended duration too.
+

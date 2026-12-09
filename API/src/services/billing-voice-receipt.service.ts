@@ -45,7 +45,8 @@ export async function settleVoice(input: { request: BillingVoiceReceiptRequestV1
     const actual = new Prisma.Decimal(receipt.amount).plus(streamAmount);
     const streamSeconds = stream?.stoppedAt ? Math.ceil((stream.stoppedAt.getTime() - stream.startedAt.getTime()) / 1000) : 0;
     if (receipt.currency !== 'USD' || receipt.seconds > row.maxDurationSeconds || streamSeconds > row.maxDurationSeconds ||
-        streamSeconds > receipt.seconds + 1 || actual.greaterThan(quote.rawCostBound) ||
+        // The bound is the original quote plus every live extension of this leg.
+        streamSeconds > receipt.seconds + 1 || actual.greaterThan(quote.rawCostBound.plus(row.extensionRawCostBound)) ||
         (!row.dispatchClaimedAt && actual.greaterThan(0))) {
       return publicVoiceReservation(await tx.billingVoiceReservation.update({ where: { id: row.id }, data: {
         callSid: input.request.call_sid, state: 'reconciliation', actualAmount: actual, actualDurationSeconds: receipt.seconds,

@@ -12,6 +12,7 @@ import { claimVoice, releaseVoice } from '../../src/services/billing-voice-dispa
 import { recordVoiceStream } from '../../src/services/billing-voice-stream.service.js';
 import { reconcileVoiceStreams } from '../../src/services/billing-voice-stream-reconciliation.service.js';
 import { settleVoice } from '../../src/services/billing-voice-receipt.service.js';
+import { extendVoice } from '../../src/services/billing-voice-extension.service.js';
 
 let prisma: PrismaClient;
 let cleanup: () => Promise<void>;
@@ -34,11 +35,12 @@ const policy = { version: 'synthetic', accountSid: smsAccount, region: 'us1' as 
   featureProfile: 'connectivity_only' as const, ancillaryCharges: 'none' as const };
 function deps() { return { prisma, stripe: fixture.stripe, stripeLivemode: false,
   provider: fixture.provider, voice: new SyntheticVoice(fixture.provider.configuration), policy }; }
-async function grant(direction: 'inbound' | 'outbound' = 'outbound', purpose: 'agent_call' | 'human_transfer' = 'agent_call') {
+async function grant(direction: 'inbound' | 'outbound' = 'outbound', purpose: 'agent_call' | 'human_transfer' = 'agent_call',
+  maxDuration = 120) {
   return createVoiceGrant({ credential: fixture.lifecycle, actorToken: await fixture.actor('/billing/v1/voice/grants'),
     request: { product: 'nessie', organisation_id: smsIds.org, team_id: smsIds.team, user_id: smsIds.user,
       idempotency_key: randomUUID(), number_id: smsIds.number, allocation_id: 'voice-allocation', delegate_id: 'nessie-agent',
-      direction, purpose, max_duration_seconds: 120, max_concurrent_calls: 10, destinations: direction === 'inbound' ? [] : [destination] } }, { prisma });
+      direction, purpose, max_duration_seconds: maxDuration, max_concurrent_calls: 10, destinations: direction === 'inbound' ? [] : [destination] } }, { prisma });
 }
 const streamPolicy = { ...policy, featureProfile: 'media_streams_fixed' as const, ancillaryCharges: 'fixed_rate' as const,
   streamPricePerMinute: '0.0044', streamDisclosureVersion: 'stream-fixed-v1', streamBillingBasis: 'nessie_duration_rounded_minute' as const };
@@ -177,6 +179,48 @@ describe.skipIf(!process.env.DATABASE_URL)('prepaid Voice call legs', () => {
     expect(await prisma.billingCreditEntry.count({ where: { voiceReservationId: settled.reservation_id } })).toBe(1);
     await expect(prisma.billingVoiceReservation.update({ where: { id: settled.reservation_id }, data: { allocationId: 'other' } })).rejects.toThrow();
     await expect(finish(value.body.dispatch_id, sid, '0.02')).rejects.toMatchObject({ statusCode: 409 });
+  });
+  it('extends a live leg idempotently within grant, policy and wallet limits', async () => {
+    const consent = await grant('outbound', 'agent_call', 300);
+    const route = { product: 'nessie', grant_id: consent.id, delegate_id: consent.delegate_id,
+      from: smsPhone, to: destination };
+    const quote = (seconds: number) => issueVoiceQuote({ credential,
+      request: { ...route, max_duration_seconds: seconds } }, deps());
+    const first = await quote(60);
+    const body = { ...route, max_duration_seconds: 60, dispatch_id: randomUUID(), request_fingerprint: fingerprint,
+      quote_id: first.id, conversation_id: randomUUID(), leg_id: randomUUID(), call_sid: null, parent_reservation_id: null };
+    const reserved = await reserveVoice({ credential, request: body }, deps());
+    const extend = (extensionId: string, quoteId: string, seconds: number) => extendVoice({ credential, request: {
+      ...claimBody(body.dispatch_id), extension_id: extensionId, additional_seconds: seconds, quote_id: quoteId } }, { prisma });
+    const more = await quote(120);
+    await expect(extend('ext-1', more.id, 120)).rejects.toMatchObject({ message: 'BILLING_VOICE_EXTENSION_NOT_LIVE' });
+    await claim(body.dispatch_id);
+    const extended = await extend('ext-1', more.id, 120);
+    expect(extended).toMatchObject({ state: 'dispatching', max_duration_seconds: 180,
+      reserved_credits: (Number(reserved.reserved_credits) + Number(more.reserved_credits)).toFixed(6) });
+    expect(await extend('ext-1', more.id, 120)).toEqual(extended);
+    await expect(extend('ext-1', more.id, 60)).rejects.toMatchObject({ message: 'BILLING_VOICE_EXTENSION_CONFLICT' });
+    await expect(extend('ext-2', more.id, 120)).rejects.toMatchObject({ message: 'BILLING_VOICE_QUOTE_INVALID' });
+    await expect(extend('ext-2', (await quote(180)).id, 180))
+      .rejects.toMatchObject({ message: 'BILLING_VOICE_EXTENSION_LIMIT' });
+    priceAmount = '100';
+    const costly = await quote(60);
+    priceAmount = '0.01';
+    await expect(extend('ext-3', costly.id, 60)).rejects.toMatchObject({ statusCode: 402,
+      message: 'BILLING_VOICE_INSUFFICIENT_CREDITS' });
+    const row = await prisma.billingVoiceReservation.findUniqueOrThrow({ where: { id: reserved.reservation_id } });
+    expect(row.maxDurationSeconds).toBe(180);
+    expect(await prisma.billingVoiceReservationExtension.count({ where: { reservationId: row.id } })).toBe(1);
+    expect((await prisma.billingCreditBudgetDispatch.findUniqueOrThrow({ where: { dispatchId: body.dispatch_id } }))
+      .reservedMicrocredits).toBe(38_100_000n);
+    await expect(prisma.billingVoiceReservation.update({ where: { id: row.id },
+      data: { maxDurationSeconds: 240 } })).rejects.toThrow();
+    // 170 seconds and $0.025 exceed the original 60-second, $0.01 bound but fit the extended leg.
+    const settled = await finish(body.dispatch_id, `CA${randomUUID().replaceAll('-', '')}`, '0.025', 170);
+    expect(settled).toMatchObject({ state: 'settled', consumed_credits: '31.750000', max_duration_seconds: 180 });
+    expect(await extend('ext-1', more.id, 120)).toEqual(settled);
+    await expect(extend('ext-4', (await quote(60)).id, 60))
+      .rejects.toMatchObject({ message: 'BILLING_VOICE_EXTENSION_NOT_LIVE' });
   });
   it('keeps over-bound liability for reconciliation and refuses unproven release', async () => {
     const value = await reservation(); const token = (await claim(value.body.dispatch_id)).dispatch_token;
