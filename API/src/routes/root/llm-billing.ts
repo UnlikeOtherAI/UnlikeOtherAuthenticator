@@ -25,6 +25,19 @@ usage against credit budgets. PREPAID wallet debits only the collectible part.
 Unknown actual cost, missing historical rating or a changed selected receipt
 remain held for further evidence; no operator can turn unknown into zero.
 
+### Credit budgets that warn
+
+\`PUT /billing/v1/credit-budgets\` accepts \`mode: "warn"\` with a finite
+\`limit_credits\` at every scope for billing managers. A run's owner may write
+\`scope_type: "run"\`, \`period: "per_run"\`, \`mode: "warn"\` on their own run,
+but cannot replace a manager's stopping cap with advice. A warn policy never
+refuses or degrades a dispatch and never requires run or project context;
+funding admission, no-credit refusal and free tariffs are unchanged. When usage
+crosses \`warn_threshold_percent\` or the limit, UOA sends one signed
+\`billing.budget_alert\` per policy version, window and level to the product's
+directory receiver host at the sibling \`/budget-alerts\` path, signed like
+directory events. See \`Docs/Billing/credit-budget-alerts.md\` for the payload.
+
 ### Platform credit grants
 
 Platform superusers can give an organisation prepaid credits without a payment

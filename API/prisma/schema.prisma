@@ -3846,6 +3846,8 @@ model BillingCreditBudgetPolicy {
   degradeModel String? @map("degrade_model") @db.VarChar(256)
   degradeProvider String? @map("degrade_provider") @db.VarChar(256)
   ownerUserId String? @map("owner_user_id")
+  // Subject who last wrote the policy; a warn alert names them as its recipient.
+  updatedByUserId String? @map("updated_by_user_id")
   version Int @default(1)
   disabledAt DateTime? @map("disabled_at")
   createdAt DateTime @default(now()) @map("created_at")
@@ -3854,6 +3856,51 @@ model BillingCreditBudgetPolicy {
   @@unique([product, orgId, scopeType, scopeId, period])
   @@index([orgId, teamId, disabledAt])
   @@map("billing_credit_budget_policies")
+}
+
+// Signed delivery obligation for a warn policy crossing its threshold or
+// limit. One row per policy version, window and level; never a stop.
+model BillingCreditBudgetAlert {
+  id String @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  policyId String @map("policy_id")
+  policyVersion Int @map("policy_version")
+  windowStart DateTime @map("window_start")
+  windowEnd DateTime? @map("window_end")
+  level String @db.VarChar(16)
+  domain String
+  product String @db.VarChar(100)
+  orgId String @map("org_id")
+  teamId String @map("team_id")
+  dispatchId String @map("dispatch_id") @db.VarChar(160)
+  scopeType String @map("scope_type") @db.VarChar(24)
+  scopeId String @map("scope_id") @db.VarChar(256)
+  period String @db.VarChar(24)
+  limitMicrocredits BigInt @map("limit_microcredits")
+  warnThresholdPercent Int @map("warn_threshold_percent")
+  usedMicrocredits BigInt @map("used_microcredits")
+  ownerUserId String? @map("owner_user_id")
+  setByUserId String? @map("set_by_user_id")
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz
+  deliveredAt DateTime? @map("delivered_at") @db.Timestamptz
+  leaseUntil DateTime? @map("lease_until") @db.Timestamptz
+  attempts Int @default(0)
+  nextAttemptAt DateTime @default(now()) @map("next_attempt_at") @db.Timestamptz
+
+  @@unique([policyId, policyVersion, windowStart, level])
+  @@map("billing_credit_budget_alerts")
+}
+
+// Previous mode of each policy a data migration changed, so it can be reverted.
+model BillingCreditBudgetModeMigration {
+  policyId String @map("policy_id")
+  migration String @db.VarChar(64)
+  previousMode String @map("previous_mode") @db.VarChar(24)
+  previousVersion Int @map("previous_version")
+  migratedVersion Int @map("migrated_version")
+  migratedAt DateTime @default(now()) @map("migrated_at")
+
+  @@id([policyId, migration])
+  @@map("billing_credit_budget_mode_migrations")
 }
 
 // Product-native project and run identity is attested by a short-lived signed

@@ -1,4 +1,5 @@
 import { startDirectoryWebhookDelivery } from './services/directory-webhook.service.js';
+import { startBudgetAlertDelivery } from './services/billing-credit-budget-alert.service.js';
 import { randomBytes } from 'node:crypto';
 
 import cookie from '@fastify/cookie';
@@ -322,6 +323,8 @@ export async function createApp(): Promise<FastifyInstance> {
       });
       const directoryWebhooks = startDirectoryWebhookDelivery({ log: app.log });
       app.addHook('onClose', async () => { await directoryWebhooks.stop(); });
+      const budgetAlerts = startBudgetAlertDelivery({ log: app.log });
+      app.addHook('onClose', async () => { await budgetAlerts.stop(); });
       const seatTransitionScheduler = startSeatTransitionScheduler({ log: app.log });
       app.addHook('onClose', async () => {
         seatTransitionScheduler.stop();

@@ -1,11 +1,13 @@
 import { createHash } from 'node:crypto';
-import { BillingTariffMode, Prisma } from '@prisma/client';
+import { BillingTariffMode, Prisma, type BillingCreditBudgetPolicy } from '@prisma/client';
 
 import { AppError } from '../utils/errors.js';
 import { maximumRatedMicrocredits } from './billing-paid-liability.service.js';
 import { captureOrganisationFinancialSource } from './billing-financial-source-binding.service.js';
 import { memoizedBudgetProof, proveHistoricalBudgetScope } from
   './billing-credit-budget-baseline.service.js';
+import { type BudgetAlertCrossing, crossedBudgetLevels, enqueueBudgetAlerts } from
+  './billing-credit-budget-alert.service.js';
 
 export type VerifiedBudgetContext = {
   contextId: string;
@@ -127,10 +129,47 @@ export async function budgetScopeTotals(tx: Prisma.TransactionClient,
     unknown: rows[0]?.unknown ?? 0n, historicalComplete };
 }
 
+/** Warn policies are advice. Their evaluation runs inside a savepoint and any
+ * failure is discarded, so a warn policy can never refuse or degrade dispatch. */
+async function recordWarnAlerts(tx: Prisma.TransactionClient, candidates: Array<{
+  scope: Scope; policy: BillingCreditBudgetPolicy }>, reserved: bigint,
+measure: (scope: Scope, period: string) => ReturnType<typeof budgetScopeTotals>,
+dispatch: { orgId: string; teamId: string; dispatchId: string }) {
+  const crossings: BudgetAlertCrossing[] = [];
+  if (!candidates.length) return;
+  await tx.$executeRawUnsafe('SAVEPOINT uoa_budget_warn');
+  try {
+    for (const { scope, policy } of candidates) {
+      if (policy.limitMicrocredits === null) continue;
+      const sent = await tx.billingCreditBudgetAlert.findMany({ where: {
+        policyId: policy.id, policyVersion: policy.version,
+      }, select: { level: true, windowStart: true } });
+      const totals = await measure(scope, policy.period);
+      // Known spend plus holds is a lower bound even when evidence is
+      // incomplete, so a crossing judged on it is certain.
+      const used = totals.spent + totals.held + reserved;
+      for (const level of crossedBudgetLevels(used, policy.limitMicrocredits,
+        policy.warnThresholdPercent)) {
+        if (sent.some((row) => row.level === level
+          && row.windowStart.getTime() === totals.start.getTime())) continue;
+        crossings.push({ level, windowStart: totals.start, windowEnd: totals.end,
+          usedMicrocredits: used, policy: { ...policy,
+            limitMicrocredits: policy.limitMicrocredits } });
+      }
+    }
+    await enqueueBudgetAlerts(tx, { ...dispatch, crossings });
+    await tx.$executeRawUnsafe('RELEASE SAVEPOINT uoa_budget_warn');
+  } catch {
+    await tx.$executeRawUnsafe('ROLLBACK TO SAVEPOINT uoa_budget_warn');
+    await tx.$executeRawUnsafe('RELEASE SAVEPOINT uoa_budget_warn');
+  }
+}
+
 async function assertCompleteBudgetContext(tx: Prisma.TransactionClient, input: {
   product: string; orgId: string; teamId: string; context: VerifiedBudgetContext | null;
 }) {
   const origin = input.context?.originProduct ?? input.product;
+  // Only stopping caps demand run/project context; a warn policy never refuses.
   const candidates = await tx.billingCreditBudgetPolicy.findMany({ where: {
     product: origin, orgId: input.orgId, teamId: input.teamId, disabledAt: null,
     mode: { in: ['enforce', 'degrade'] }, scopeType: { in: ['project', 'run'] },
@@ -205,18 +244,21 @@ export async function reserveBudgetDispatch(tx: Prisma.TransactionClient, input:
     return prior;
   }
   const fetchProof = memoizedBudgetProof(deps?.fetchProof);
+  const measure = (scope: Scope, period: string) => budgetScopeTotals(tx, scope, period,
+    input.startedAt, { fetchProof, excludeDispatchId: input.dispatchId,
+      excludeRequestFingerprint: input.requestFingerprint, excludedAt: input.startedAt });
+  const warn: Array<{ scope: Scope; policy: BillingCreditBudgetPolicy }> = [];
   for (const scope of scopes) {
     const policies = await tx.billingCreditBudgetPolicy.findMany({ where: {
       product: scope.product, orgId: scope.orgId, scopeType: scope.scopeType,
-      scopeId: scope.scopeId, disabledAt: null, mode: { in: ['enforce', 'degrade'] },
+      scopeId: scope.scopeId, disabledAt: null, mode: { in: ['warn', 'enforce', 'degrade'] },
     } });
     for (const policy of policies) {
-      const totals = await budgetScopeTotals(tx, scope, policy.period, input.startedAt, {
-        fetchProof,
-        excludeDispatchId: input.dispatchId,
-        excludeRequestFingerprint: input.requestFingerprint,
-        excludedAt: input.startedAt,
-      });
+      if (policy.mode === 'warn') {
+        warn.push({ scope, policy });
+        continue;
+      }
+      const totals = await measure(scope, policy.period);
       if (!totals.historicalComplete || totals.unknown > 0n) {
         throw new AppError('FORBIDDEN', 403, 'BUDGET_EVIDENCE_INCOMPLETE');
       }
@@ -226,6 +268,10 @@ export async function reserveBudgetDispatch(tx: Prisma.TransactionClient, input:
       }
     }
   }
+  // Crossings are measured before this dispatch's own hold exists, exactly as
+  // the enforce check above, and committed with the dispatch.
+  await recordWarnAlerts(tx, warn, reserved ?? 0n, measure, { orgId: input.orgId,
+    teamId: input.teamId, dispatchId: input.dispatchId });
   const row = await tx.billingCreditBudgetDispatch.create({ data: {
     ...(input.tariffMode===BillingTariffMode.FREE?{}:await captureOrganisationFinancialSource(tx,input.orgId)),
     dispatchId: input.dispatchId, contextDigest,

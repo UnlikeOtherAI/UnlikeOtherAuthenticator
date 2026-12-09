@@ -140,7 +140,8 @@ export async function registerNativeBudgetScope(auth: Auth, input: NativeBudgetS
 
 function validatePolicy(input: BillingCreditBudgetWriteV1) {
   const limit = parseCredits(input.limit_credits);
-  if ((input.mode === 'enforce' || input.mode === 'degrade') && limit === null) {
+  if ((input.mode === 'warn' || input.mode === 'enforce' || input.mode === 'degrade')
+    && limit === null) {
     throw new AppError('BAD_REQUEST', 400, 'BUDGET_LIMIT_REQUIRED');
   }
   if ((input.scope_type === 'run') !== (input.period === 'per_run')
@@ -223,7 +224,9 @@ export async function putCreditBudget(auth: Auth, input: BillingCreditBudgetWrit
     || input.team_id !== auth.request.teamId) {
     throw new AppError('FORBIDDEN', 403, 'BUDGET_SCOPE_MISMATCH');
   }
-  if (input.mode === 'warn' || input.mode === 'degrade') {
+  // A warn policy is advice: it never refuses or degrades dispatch and only
+  // emits a signed alert when usage crosses its threshold or limit.
+  if (input.mode === 'degrade') {
     throw new AppError('BAD_REQUEST', 400, 'BUDGET_MODE_UNSUPPORTED');
   }
   const limit = validatePolicy(input);
@@ -260,12 +263,17 @@ export async function putCreditBudget(auth: Auth, input: BillingCreditBudgetWrit
       throw new AppError('BAD_REQUEST', 409, 'BUDGET_RUN_OWNER_CONFLICT');
     }
     if (!manager) {
-      if (input.scope_type !== 'run' || input.mode !== 'enforce') {
+      if (input.scope_type !== 'run' || (input.mode !== 'enforce' && input.mode !== 'warn')) {
         throw new AppError('FORBIDDEN', 403, 'BUDGET_MANAGER_REQUIRED');
       }
-      if (source?.ownerUserId !== auth.request.userId ||
-        (existing && (existing.ownerUserId !== auth.request.userId ||
-          (existing.limitMicrocredits !== null && (limit === null || limit > existing.limitMicrocredits))))) {
+      if (source?.ownerUserId !== auth.request.userId
+        || (existing && existing.ownerUserId !== auth.request.userId)) {
+        throw new AppError('FORBIDDEN', 403, 'BUDGET_RUN_OWNER_REQUIRED');
+      }
+      // A run owner may only tighten an existing stopping cap; replacing one
+      // with advice, or raising it, needs a billing manager.
+      if (existing && existing.mode !== 'warn' && existing.limitMicrocredits !== null
+        && (input.mode === 'warn' || limit === null || limit > existing.limitMicrocredits)) {
         throw new AppError('FORBIDDEN', 403, 'BUDGET_RUN_OWNER_REQUIRED');
       }
     }
@@ -281,7 +289,7 @@ export async function putCreditBudget(auth: Auth, input: BillingCreditBudgetWrit
       blockHumansWhenOver: input.block_humans_when_over,
       degradeModel: input.degrade_model, degradeProvider: input.degrade_provider,
       ownerUserId: input.scope_type === 'run' ? source?.ownerUserId : null,
-      disabledAt: null };
+      updatedByUserId: auth.request.userId, disabledAt: null };
     const row = existing
       ? await tx.billingCreditBudgetPolicy.update({ where: { id: existing.id },
         data: { ...data, version: { increment: 1 } } })

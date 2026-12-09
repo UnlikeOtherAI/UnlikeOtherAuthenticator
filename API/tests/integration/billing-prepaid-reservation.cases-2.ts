@@ -143,10 +143,8 @@ export function registerCases2() {
         period: 'per_run' as const, mode: 'enforce' as const,
         limit_credits: '0.000001', warn_threshold_percent: 80,
         block_humans_when_over: false, degrade_model: null, degrade_provider: null };
-      for (const mode of ['warn', 'degrade'] as const) {
-        await expect(putCreditBudget(await makeAuth('/billing/v1/credit-budgets'),
-          { ...write, mode }, { prisma })).rejects.toThrow('BUDGET_MODE_UNSUPPORTED');
-      }
+      await expect(putCreditBudget(await makeAuth('/billing/v1/credit-budgets'),
+        { ...write, mode: 'degrade' }, { prisma })).rejects.toThrow('BUDGET_MODE_UNSUPPORTED');
       expect(await prisma.billingCreditBudgetPolicy.count({ where: {
         product: scope.product, orgId: ids.org, scopeId: scope.scope_id,
       } })).toBe(0);

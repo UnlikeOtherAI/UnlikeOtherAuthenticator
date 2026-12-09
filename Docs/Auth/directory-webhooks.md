@@ -79,3 +79,7 @@ existing selected-subject authorization and renders the target's current picture
 requiring a domain-role row on the product. This covers newly added people who
 have never signed into that product. Products relay these authenticated bytes;
 browsers do not receive a domain credential.
+
+The same target also receives signed credit-budget warn alerts at the sibling
+`/budget-alerts` path, with this secret and signature scheme. See
+[credit budgets that warn](../Billing/credit-budget-alerts.md).
