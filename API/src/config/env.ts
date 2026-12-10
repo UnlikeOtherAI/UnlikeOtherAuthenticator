@@ -38,7 +38,11 @@ const EnvSchema = z
     // Optional access-status diagnostics; never enabled by client config or DEBUG_ENABLED.
     AUTH_ACCESS_STATUS_ENABLED: z.preprocess(normalizeBoolean, z.boolean().default(false)),
     ENTERPRISE_SSO_KEYRING: z.string().min(1).optional(),
-    ENTERPRISE_SSO_CUSTODY_PROVIDER: z.enum(['local', 'gcp_kms']).optional(),
+    ENTERPRISE_SSO_CUSTODY_PROVIDER: z.enum(['local', 'gcp_kms', 'scaleway_kms']).optional(),
+    ENTERPRISE_SSO_SCALEWAY_KEY_ID: z.uuid().optional(),
+    SCW_REGION: z.enum(['fr-par', 'nl-ams', 'pl-waw']).optional(),
+    SCW_ACCESS_KEY_ID: z.string().min(1).optional(),
+    SCW_SECRET_ACCESS_KEY: z.string().min(1).optional(),
     ENTERPRISE_SSO_KMS_KEY: z.string().min(1).optional(),
     DEBUG_ENABLED: z.preprocess(normalizeBoolean, z.boolean().default(false)),
     // Single global shared secret used for domain hashing and client-domain access tokens.
@@ -248,16 +252,18 @@ const EnvSchema = z
     BILLING_ACTOR_AUDIENCE_MODE: z.enum(['warn', 'enforce']).default('warn'),
     // Private immutable PDFs for manually issued contract invoices. Contract
     // calculation remains available when disabled, but issuance fails closed.
-    BILLING_INVOICE_STORAGE_PROVIDER: z.enum(['disabled', 'filesystem', 'gcs']).default('disabled'),
+    BILLING_INVOICE_STORAGE_PROVIDER: z.enum(['disabled', 'filesystem', 'gcs', 'scaleway_s3']).default('disabled'),
     BILLING_INVOICE_FILESYSTEM_ROOT: z.string().min(1).optional(),
     BILLING_INVOICE_GCS_BUCKET: z.string().min(1).optional(),
     BILLING_INVOICE_GCS_PROJECT_ID: z.string().min(1).optional(),
+    BILLING_INVOICE_SCALEWAY_BUCKET: z.string().min(1).optional(),
     // Optional agreement-signature module. Disabled is the process default; a domain cannot be
     // enabled until storage, retention, and the dedicated evidence key are configured.
-    SIGNATURE_STORAGE_PROVIDER: z.enum(['disabled', 'filesystem', 'gcs']).default('disabled'),
+    SIGNATURE_STORAGE_PROVIDER: z.enum(['disabled', 'filesystem', 'gcs', 'scaleway_s3']).default('disabled'),
     SIGNATURE_FILESYSTEM_ROOT: z.string().min(1).optional(),
     SIGNATURE_GCS_BUCKET: z.string().min(1).optional(),
     SIGNATURE_GCS_PROJECT_ID: z.string().min(1).optional(),
+    SIGNATURE_SCALEWAY_BUCKET: z.string().min(1).optional(),
     SIGNATURE_MALWARE_SCANNER: z.enum(['disabled', 'clamav']).default('disabled'),
     SIGNATURE_CLAMDSCAN_PATH: z.string().min(1).default('clamdscan'),
     SIGNATURE_MALWARE_SCAN_TIMEOUT_MS: z.coerce
@@ -293,6 +299,30 @@ const EnvSchema = z
   .superRefine((env, ctx) => {
     addOAuthEnvironmentIssues(env, ctx);
     addBillingEnvironmentIssues(env, ctx);
+    const requiredScalewayFields = new Set<keyof typeof env>();
+    if (env.ENTERPRISE_SSO_CUSTODY_PROVIDER === 'scaleway_kms') {
+      requiredScalewayFields.add('SCW_REGION');
+      requiredScalewayFields.add('SCW_SECRET_ACCESS_KEY');
+      requiredScalewayFields.add('ENTERPRISE_SSO_SCALEWAY_KEY_ID');
+    }
+    if (env.BILLING_INVOICE_STORAGE_PROVIDER === 'scaleway_s3') {
+      requiredScalewayFields.add('BILLING_INVOICE_SCALEWAY_BUCKET');
+    }
+    if (env.SIGNATURE_STORAGE_PROVIDER === 'scaleway_s3') {
+      requiredScalewayFields.add('SIGNATURE_SCALEWAY_BUCKET');
+    }
+    if (env.BILLING_INVOICE_STORAGE_PROVIDER === 'scaleway_s3' || env.SIGNATURE_STORAGE_PROVIDER === 'scaleway_s3') {
+      requiredScalewayFields.add('SCW_REGION');
+      requiredScalewayFields.add('SCW_ACCESS_KEY_ID');
+      requiredScalewayFields.add('SCW_SECRET_ACCESS_KEY');
+    }
+    for (const field of requiredScalewayFields) {
+      if (!env[field]) ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: [field],
+        message: 'Required by the selected Scaleway provider',
+      });
+    }
 
     if (
       env.BILLING_INVOICE_STORAGE_PROVIDER === 'filesystem' &&

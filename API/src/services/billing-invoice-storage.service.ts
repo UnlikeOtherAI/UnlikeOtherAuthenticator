@@ -5,6 +5,7 @@ import { Storage } from '@google-cloud/storage';
 
 import { getEnv, type Env } from '../config/env.js';
 import { AppError } from '../utils/errors.js';
+import { ScalewayPrivateObjectStorage, scalewayObjectStorageClient } from './scaleway-object-storage.js';
 
 export interface BillingInvoicePdfStorage {
   putImmutable(key: string, value: Uint8Array, contentType?: 'application/pdf' | 'text/csv'): Promise<void>;
@@ -122,7 +123,8 @@ export function billingInvoicePdfStorageConfigured(env: Env = getEnv()): boolean
   return (
     (env.BILLING_INVOICE_STORAGE_PROVIDER === 'filesystem' &&
       Boolean(env.BILLING_INVOICE_FILESYSTEM_ROOT)) ||
-    (env.BILLING_INVOICE_STORAGE_PROVIDER === 'gcs' && Boolean(env.BILLING_INVOICE_GCS_BUCKET))
+    (env.BILLING_INVOICE_STORAGE_PROVIDER === 'gcs' && Boolean(env.BILLING_INVOICE_GCS_BUCKET)) ||
+    (env.BILLING_INVOICE_STORAGE_PROVIDER === 'scaleway_s3' && Boolean(env.BILLING_INVOICE_SCALEWAY_BUCKET))
   );
 }
 
@@ -137,6 +139,16 @@ export function createBillingInvoicePdfStorage(env: Env = getEnv()): BillingInvo
     return new GcsBillingInvoicePdfStorage(
       env.BILLING_INVOICE_GCS_BUCKET,
       new Storage({ projectId: env.BILLING_INVOICE_GCS_PROJECT_ID }),
+    );
+  }
+  if (env.BILLING_INVOICE_STORAGE_PROVIDER === 'scaleway_s3' && env.BILLING_INVOICE_SCALEWAY_BUCKET) {
+    return new ScalewayPrivateObjectStorage(
+      env.BILLING_INVOICE_SCALEWAY_BUCKET, scalewayObjectStorageClient(env), validateBillingInvoiceStorageKey, {
+        duplicate: 'BILLING_INVOICE_PDF_ALREADY_EXISTS',
+        missing: 'BILLING_INVOICE_PDF_NOT_FOUND',
+        put: 'BILLING_INVOICE_PDF_WRITE_FAILED',
+        get: 'BILLING_INVOICE_PDF_READ_FAILED',
+      },
     );
   }
   throw new AppError('INTERNAL', 503, 'BILLING_INVOICE_PDF_STORAGE_DISABLED');
