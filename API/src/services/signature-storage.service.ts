@@ -6,6 +6,7 @@ import { Storage } from '@google-cloud/storage';
 
 import { getEnv, type Env } from '../config/env.js';
 import { AppError } from '../utils/errors.js';
+import { ScalewayPrivateObjectStorage, scalewayObjectStorageClient } from './scaleway-object-storage.js';
 
 export interface SignatureObjectStorage {
   putImmutable(key: string, value: Uint8Array, contentType: 'application/pdf'): Promise<void>;
@@ -165,6 +166,17 @@ export function createSignatureObjectStorage(env: Env = getEnv()): SignatureObje
     return new GcsSignatureObjectStorage(
       env.SIGNATURE_GCS_BUCKET,
       new Storage({ projectId: env.SIGNATURE_GCS_PROJECT_ID }),
+    );
+  }
+  if (env.SIGNATURE_STORAGE_PROVIDER === 'scaleway_s3' && env.SIGNATURE_SCALEWAY_BUCKET) {
+    return new ScalewayPrivateObjectStorage(
+      env.SIGNATURE_SCALEWAY_BUCKET, scalewayObjectStorageClient(env), validateSignatureStorageKey, {
+        duplicate: 'SIGNATURE_OBJECT_ALREADY_EXISTS',
+        missing: 'SIGNATURE_OBJECT_NOT_FOUND',
+        put: 'SIGNATURE_STORAGE_WRITE_FAILED',
+        get: 'SIGNATURE_STORAGE_READ_FAILED',
+        delete: 'SIGNATURE_STORAGE_DELETE_FAILED',
+      },
     );
   }
   throw new AppError('INTERNAL', 500, 'SIGNATURE_STORAGE_DISABLED');

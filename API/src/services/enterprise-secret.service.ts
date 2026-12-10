@@ -3,8 +3,9 @@ import { KeyManagementServiceClient } from '@google-cloud/kms';
 import { z } from 'zod';
 import { getEnv } from '../config/env.js';
 import { AppError } from '../utils/errors.js';
+import { scalewayEnterpriseKeyManager } from './scaleway-key-manager.js';
 
-const Envelope = z.object({ version: z.literal(2), provider: z.enum(['local', 'gcp_kms']),
+const Envelope = z.object({ version: z.literal(2), provider: z.enum(['local', 'gcp_kms', 'scaleway_kms']),
   key_id: z.string().min(1), wrapped_key: z.string().min(1), nonce: z.string(), tag: z.string(),
   ciphertext: z.string() }).strict();
 let kms: KeyManagementServiceClient | undefined;
@@ -44,6 +45,14 @@ export async function sealEnterpriseSecret(value: string, context: string): Prom
       const ring = localKeyring(); keyId = ring.current;
       wrapped = Buffer.from(JSON.stringify(encrypt(Buffer.from(ring.keys[keyId], 'base64'), dataKey,
         `wrap:${context}`))).toString('base64url');
+    } else if (selected === 'scaleway_kms') {
+      try {
+        const manager = scalewayEnterpriseKeyManager();
+        keyId = manager.keyId;
+        wrapped = await manager.wrap(dataKey, 'wrap:' + context);
+      } catch {
+        throw new AppError('SERVICE_UNAVAILABLE', 503, 'SSO_CUSTODY_UNAVAILABLE');
+      }
     } else {
       const key = getEnv().ENTERPRISE_SSO_KMS_KEY;
       if (!key) throw new AppError('SERVICE_UNAVAILABLE', 503, 'SSO_CUSTODY_KEY_REQUIRED');
@@ -68,6 +77,10 @@ export async function openEnterpriseSecret(value: string, context: string): Prom
       const wrapped = z.object({ nonce: z.string(), tag: z.string(), ciphertext: z.string() }).strict().parse(
         JSON.parse(Buffer.from(envelope.wrapped_key, 'base64url').toString('utf8')));
       dataKey = decrypt(Buffer.from(key, 'base64'), wrapped, `wrap:${context}`);
+    } else if (envelope.provider === 'scaleway_kms') {
+      const manager = scalewayEnterpriseKeyManager();
+      if (envelope.key_id !== manager.keyId) throw new Error('foreign wrapping key');
+      dataKey = await manager.unwrap(envelope.wrapped_key, 'wrap:' + context);
     } else {
       const key = getEnv().ENTERPRISE_SSO_KMS_KEY;
       if (!key || !envelope.key_id.startsWith(`${key}/cryptoKeyVersions/`)) throw new Error('foreign wrapping key');
