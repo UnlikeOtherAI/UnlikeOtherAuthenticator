@@ -1,3 +1,5 @@
+import { decodeJwt } from 'jose';
+import { validateConfigFields } from '../../src/services/config.service.js';
 import { afterEach, describe, expect, it } from 'vitest';
 
 import { readAdminConfigJwt } from '../../src/services/admin-auth-config.service.js';
@@ -17,7 +19,7 @@ describe('first-party Admin config policy', () => {
     }
   });
 
-  async function installConfig(twoFaEnabled: boolean): Promise<string> {
+  async function installConfig(twoFaEnabled?: boolean): Promise<string> {
     process.env.ADMIN_AUTH_DOMAIN = 'admin.example.com';
     process.env.PUBLIC_BASE_URL = 'https://admin.example.com';
     const jwt = await signTestConfigJwt(baseClientConfigPayload({
@@ -30,6 +32,14 @@ describe('first-party Admin config policy', () => {
     process.env.ADMIN_CONFIG_JWT = jwt;
     return jwt;
   }
+
+  it('requires TOTP for the deployed Google config without changing product defaults', async () => {
+    const jwt = await installConfig();
+    expect(decodeJwt(jwt)).not.toHaveProperty('2fa_enabled');
+    expect(readAdminConfigJwt()).toBe(jwt);
+    expect(validateConfigFields(decodeJwt(jwt))['2fa_enabled']).toBe(true);
+    expect(validateConfigFields(baseClientConfigPayload())['2fa_enabled']).toBe(false);
+  });
 
   it('requires 2FA in the signed Admin config', async () => {
     await expect(installConfig(false)).resolves.toBeDefined();

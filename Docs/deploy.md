@@ -937,3 +937,7 @@ transactional outbox and change triggers. Deploy the exact-subject resolver befo
 consumers remove profile copies, configure their matching dedicated secret, and
 verify an actual profile and membership change. See
 [the wire contract and rollout order](Auth/directory-webhooks.md).
+
+### Existing Google Admin configuration
+
+The signed Google-only Admin configuration may predate `2fa_enabled`. For the Admin domain alone, UOA treats an omitted flag as true and requires TOTP. The original signed JWT stays unchanged. Explicit false still fails Admin configuration validation. Set true when issuing a replacement. Other products retain their existing defaults.
