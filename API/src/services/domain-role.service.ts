@@ -77,11 +77,18 @@ export async function ensureDomainRoleForUser(params: {
   const env = params.env ?? getEnv();
 
   return runInTransaction(prisma as PrismaClient, async (tx) => {
+    // Returning users still need the live participation check, but do not
+    // contend on the first-login lock while their token exchange completes.
+    const roleKey = { domain_userId: { domain, userId: params.userId } };
+    const current = await tx.domainRole.findUnique({ where: roleKey });
+    if (current) {
+      await assertProductParticipation(tx, params.userId, domain);
+      return current;
+    }
+
     await lockDomainBootstrap(domain, tx);
     const bootstrapClosed = await assertProductParticipation(tx, params.userId, domain);
-    const existing = await tx.domainRole.findUnique({
-      where: { domain_userId: { domain, userId: params.userId } },
-    });
+    const existing = await tx.domainRole.findUnique({ where: roleKey });
     if (existing) return existing;
 
     const existingSuperuser = await tx.domainRole.findFirst({

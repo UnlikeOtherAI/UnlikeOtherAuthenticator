@@ -1,3 +1,5 @@
+import { createHmac } from 'node:crypto';
+import { decodeJwt } from 'jose';
 import { describe, expect, it } from 'vitest';
 
 import { createClientId } from '../../src/utils/hash.js';
@@ -85,6 +87,10 @@ describe('exchangeAuthorizationCodeForTokens (unit)', () => {
       },
     );
 
+    const payload = decodeJwt(accessToken);
+    expect(payload.client_binding).toBe(createHmac('sha256', clientId)
+      .update('uoa:access-client:v1:' + payload.client_id).digest('hex'));
+    expect(JSON.stringify(payload)).not.toContain(clientId);
     const claims = await verifyAccessToken(accessToken, {
       sharedSecret,
       issuer: process.env.AUTH_SERVICE_IDENTIFIER,

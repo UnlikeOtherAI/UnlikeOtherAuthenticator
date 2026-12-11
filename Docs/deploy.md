@@ -191,6 +191,8 @@ curl https://authentication.unlikeotherai.com/health
 
 Apply `20261211110000_digest_refresh_client_credentials` with the API release. New access tokens carry the non-secret `ClientDomain.id` rather than the domain bearer in `client_id`; relying parties must not treat that claim as `SHA256(domain + clientSecret)`. The migration rewrites refresh and debug-grant credential bindings to prefixed SHA-256 digests. Old and new bindings remain accepted for existing sessions, so no forced logout is required. Coordinate any relying party that reads `client_id` before promotion.
 
+Deploy and verify consumers first. Nessie must accept the public ID with the exact `client_binding` documented in /api and retain the previous comparison for older issuers during transition. Rehearse sign-in, refresh, and team switch before promotion. The pre-migration server cannot read digested rows. Drain old writers before migration and use a digest-aware revision for rollback. Do not roll traffic back to a plaintext-only reader after migration.
+
 ## Environment variables
 
 Set via Cloud Run service config:

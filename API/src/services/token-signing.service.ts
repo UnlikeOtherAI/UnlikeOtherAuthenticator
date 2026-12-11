@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { createHmac, randomUUID } from 'node:crypto';
 import { SignJWT } from 'jose';
 import { ACCESS_TOKEN_AUDIENCE } from '../config/constants.js';
 import { isUserAccessTokenRs256Enabled } from '../config/env.js';
@@ -13,6 +13,7 @@ export async function signAccessToken(params: {
   domain: string;
   role: 'superuser' | 'user';
   clientId: string;
+  clientBindingKey?: string;
   sharedSecret: string;
   ttl: string | number;
   issuer: string;
@@ -34,6 +35,10 @@ export async function signAccessToken(params: {
     email: params.email,
     domain: params.domain,
     client_id: params.clientId,
+    ...(params.relyingPartyToken && params.clientBindingKey ? {
+      client_binding: createHmac('sha256', params.clientBindingKey)
+        .update('uoa:access-client:v1:' + params.clientId).digest('hex'),
+    } : {}),
     role: params.role,
     tv: params.tokenVersion,
   } as {

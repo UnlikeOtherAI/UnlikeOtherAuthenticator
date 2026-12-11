@@ -117,6 +117,7 @@ describe('ensureDomainRoleForUser (unit)', () => {
     };
 
     const prisma = {
+      $queryRaw: vi.fn().mockResolvedValue([{ denied: false, bootstrap_closed: false }]),
       domainRole: {
         findUnique: vi.fn().mockResolvedValueOnce(existing),
         findFirst: vi.fn(),
@@ -127,6 +128,7 @@ describe('ensureDomainRoleForUser (unit)', () => {
     const result = await ensureDomainRoleForUser({ prisma, domain, userId });
 
     expect(result).toBe(existing);
+    expect(JSON.stringify(vi.mocked(prisma.$queryRaw).mock.calls)).not.toContain('pg_advisory_xact_lock');
     expect(prisma.domainRole.findFirst).not.toHaveBeenCalled();
     expect(prisma.domainRole.create).not.toHaveBeenCalled();
   });

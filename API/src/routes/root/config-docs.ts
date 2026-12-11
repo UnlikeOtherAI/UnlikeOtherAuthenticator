@@ -259,6 +259,7 @@ export const accessTokenDocumentation = {
     role: 'string — UOA platform role, "user" or "superuser". Gates UOA admin surfaces only. DO NOT use for RP authorization; honour firstLogin.memberships.orgs[].role (or GET /org/me) instead.',
     domain:
       'string — integration domain from the config JWT. Confirms which integration minted this token.',
+    client_binding: 'Website tokens only. Lowercase hex HMAC-SHA256 keyed by the ASCII domain bearer over UTF-8 "uoa:access-client:v1:" followed by client_id. Never use as a bearer.',
     client_id:
       'string — non-secret ClientDomain record id (a cuid), stable across client-secret rotation. This is NOT SHA256(domain + clientSecret) and is never the domain-hash bearer credential.',
     org: 'object | absent — present when org_features.enabled and the user has a live org context. This is normally same-domain; an exact team-scoped session for a server-recognized all_active_memberships product carries its selected cross-domain org instead. Shape: { org_id, org_role, teams[], team_roles{}, groups?[], group_admin?[] }.',

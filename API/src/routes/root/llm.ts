@@ -1,3 +1,4 @@
+// Website client_binding is documented alongside client_id in the token claims table.
 import { embeddedKelpieMarkdown } from './llm-embedded-kelpie.js';
 import { llmBillingModesMarkdown } from './llm-billing-modes.js';
 import { llmOrganisationBillingMarkdown } from './llm-billing-organisation.js';

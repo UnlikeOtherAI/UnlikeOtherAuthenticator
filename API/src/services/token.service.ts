@@ -226,6 +226,7 @@ export async function issueTokenPairForUser(
     domain: params.config.domain,
     role,
     clientId: accessTokenClientId,
+    clientBindingKey: accessTokenContext.relyingPartyToken ? accessTokenContext.clientId : undefined,
     sharedSecret: accessTokenContext.sharedSecret,
     ttl: assuranceExpiresAt === undefined ? ttl : nowSeconds + expiresInSeconds,
     issuer,

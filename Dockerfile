@@ -27,7 +27,7 @@ COPY tsconfig.base.json ./
 RUN pnpm --filter @unlikeotherai/billing-statement-protocol build
 RUN pnpm --filter @unlikeotherai/slug build
 RUN pnpm --filter @uoa/api prisma:generate
-RUN pnpm --filter @uoa/api build
+RUN NODE_OPTIONS=--max-old-space-size=4096 pnpm --filter @uoa/api build
 RUN pnpm --filter @uoa/auth build
 RUN pnpm --filter @uoa/admin build
 
