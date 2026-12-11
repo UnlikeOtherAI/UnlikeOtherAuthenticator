@@ -10,9 +10,9 @@ describe('trusted proxy configuration', () => {
       'loopback',
       '172.18.0.0/16',
     ]);
-    expect(() => resolveTrustProxy({ TRUST_PROXY: 'loopback,,linklocal' })).toThrow(
-      'TRUST_PROXY must be a comma-separated list',
-    );
+    for (const value of ['loopback,,linklocal', 'true', '1', '0.0.0.0/0', '::/0', 'not-a-cidr', '172.18.0.0/33']) {
+      expect(() => resolveTrustProxy({ TRUST_PROXY: value })).toThrow('TRUST_PROXY must contain only proxy IPs');
+    }
   });
 
   it('uses the real client address only from a configured proxy network', async () => {
@@ -40,7 +40,15 @@ describe('trusted proxy configuration', () => {
 
     expect(first.json()).toEqual({ ip: '203.0.113.10' });
     expect(second.json()).toEqual({ ip: '203.0.113.11' });
+    const mapped = await app.inject({
+      method: 'GET',
+      url: '/ip',
+      remoteAddress: '::ffff:172.18.0.10',
+      headers: { 'x-forwarded-for': '192.0.2.99, 198.51.100.20' },
+    });
+
     expect(untrusted.json()).toEqual({ ip: '192.0.2.10' });
+    expect(mapped.json()).toEqual({ ip: '198.51.100.20' });
     await app.close();
   });
 });

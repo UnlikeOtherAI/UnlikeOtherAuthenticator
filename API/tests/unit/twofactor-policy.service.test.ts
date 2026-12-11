@@ -24,6 +24,13 @@ describe('resolveTwoFaPolicy Admin boundary', () => {
     expect(prisma.clientDomain.findUnique).not.toHaveBeenCalled();
   });
 
+  it('fails required on the Admin domain even when its config omits the master flag', async () => {
+    process.env.ADMIN_AUTH_DOMAIN = 'admin.example.com';
+    await expect(resolveTwoFaPolicy({
+      config: { domain: 'admin.example.com', '2fa_enabled': false } as ClientConfig,
+    }, { prisma: {} as never })).resolves.toBe('REQUIRED');
+  });
+
   it('keeps the customer-domain default optional', async () => {
     process.env.ADMIN_AUTH_DOMAIN = 'admin.example.com';
     const prisma = {

@@ -535,6 +535,34 @@ describe('requestRegistrationInstructions', () => {
     expect(createToken).not.toHaveBeenCalled();
   });
 
+  it('does not open email/password bootstrap on a Google-only Admin config', async () => {
+    const createToken = vi.fn().mockResolvedValue({ id: 'should-not-exist' });
+    const result = await requestRegistrationInstructions(
+      {
+        email: 'allowed@example.com',
+        config: baseConfig({
+          domain: 'admin.example.com',
+          allow_registration: false,
+          enabled_auth_methods: ['google'],
+        }),
+        configUrl: 'https://admin.example.com/auth-config',
+      },
+      {
+        env: testEnv({ ADMIN_AUTH_DOMAIN: 'admin.example.com' }),
+        prisma: {
+          user: { findUnique: async () => null },
+          domainRole: { findFirst: async () => null },
+          verificationToken: { create: createToken },
+        } as never,
+        consumeAccountFlowTimingBudget: async () => undefined,
+        isPrincipalBannedForRegistration: async () => false,
+      },
+    );
+
+    expect(result).toEqual({ status: 'sent', delivery: 'blocked' });
+    expect(createToken).not.toHaveBeenCalled();
+  });
+
   it('allows the listed initial Admin to register even when ordinary registration is disabled', async () => {
     const createToken = vi.fn().mockResolvedValue({ id: 'bootstrap-token' });
     const result = await requestRegistrationInstructions(

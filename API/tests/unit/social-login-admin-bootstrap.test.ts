@@ -287,4 +287,34 @@ describe('social-login admin bootstrap', () => {
     expect(ensureDomainRoleForUser).not.toHaveBeenCalled();
     expect(placeUserInConfiguredOrganisation).not.toHaveBeenCalled();
   });
+
+  it('does not let requestAccess bypass Admin registration-domain restrictions', async () => {
+    const prisma = {
+      externalIdentity: { findFirst: vi.fn().mockResolvedValue(null) },
+      organisationEmailDomain: { findFirst: vi.fn().mockResolvedValue(null) },
+      user: { findUnique: vi.fn().mockResolvedValue(null), create: vi.fn(), update: vi.fn() },
+      domainRole: { findFirst: vi.fn().mockResolvedValue(null) },
+    };
+    const env = {
+      NODE_ENV: 'test', HOST: '127.0.0.1', PORT: 3000,
+      PUBLIC_BASE_URL: 'https://auth.example.com', ADMIN_AUTH_DOMAIN: 'auth.example.com',
+      ADMIN_BOOTSTRAP_EMAILS: 'founder@example.com', LOG_LEVEL: 'info',
+      SHARED_SECRET: 'test-shared-secret-with-enough-length', AUTH_SERVICE_IDENTIFIER: 'uoa-auth-service',
+      DATABASE_URL: 'postgres://example.invalid/db', ACCESS_TOKEN_TTL: '30m', LOG_RETENTION_DAYS: 90,
+    } as Env;
+    const config = {
+      domain: 'auth.example.com', redirect_urls: ['https://auth.example.com/admin/auth/callback'],
+      enabled_auth_methods: ['google'], ui_theme: testUiTheme(), language_config: 'en',
+      user_scope: 'global', allow_registration: true, allowed_registration_domains: ['cadeom.com'],
+      '2fa_enabled': false, debug_enabled: false,
+    } as ClientConfig;
+
+    const result = await loginWithSocialProfile({
+      profile: { provider: 'google', email: 'intruder@example.com', emailVerified: true, name: 'Intruder', avatarUrl: null },
+      config, requestAccess: true,
+    }, { env, prisma, ensureDomainRoleForUser: vi.fn(), placeUserInConfiguredOrganisation: vi.fn() });
+
+    expect(result).toEqual({ status: 'blocked' });
+    expect(prisma.user.create).not.toHaveBeenCalled();
+  });
 });

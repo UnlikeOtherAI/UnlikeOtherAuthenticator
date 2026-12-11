@@ -2,10 +2,11 @@ import { assertMailboxCredentialAdmission } from '../credential-admission.servic
 import type { PrismaClient } from '@prisma/client';
 
 import type { ClientConfig } from '../config.service.js';
-import { getEnv } from '../../config/env.js';
+import { getAdminAuthDomain, getEnv } from '../../config/env.js';
 import { getPrisma } from '../../db/prisma.js';
 import { getAppLogger } from '../../utils/app-logger.js';
 import { extractEmailDomain } from '../../utils/email-domain.js';
+import { normalizeDomain } from '../../utils/domain.js';
 import { AppError } from '../../utils/errors.js';
 import { buildUserIdentity } from '../user-scope.service.js';
 import { ensureDomainRoleForUser, isAdminSuperuserBootstrap } from '../domain-role.service.js';
@@ -45,12 +46,13 @@ function isAllowedByRegistrationDomainPolicy(params: {
   email: string;
   config: ClientConfig;
   requestAccess?: boolean;
+  env: ReturnType<typeof getEnv>;
 }): boolean {
   if (params.config.allow_registration === false) {
     return false;
   }
 
-  if (params.requestAccess) return true;
+  if (params.requestAccess && normalizeDomain(params.config.domain) !== normalizeDomain(getAdminAuthDomain(params.env))) return true;
 
   const domains = params.config.allowed_registration_domains;
   if (!domains?.length) return true;
@@ -138,6 +140,7 @@ export async function loginWithSocialProfile(
       email,
       config: params.config,
       requestAccess: params.requestAccess,
+      env,
     });
     // A superuser-managed allowlist on the client domain (exact email or email domain) is an
     // explicit grant that overrides the config registration gate: a listed new user may register

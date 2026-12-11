@@ -79,11 +79,11 @@ export async function resolveTwoFaPolicy(
   },
   deps?: { prisma?: PolicyPrisma },
 ): Promise<TwoFaPolicyValue> {
-  if (params.config['2fa_enabled'] !== true) {
-    return 'OFF';
-  }
   if (normalizeDomain(params.config.domain) === normalizeDomain(getAdminAuthDomain())) {
     return 'REQUIRED';
+  }
+  if (params.config['2fa_enabled'] !== true) {
+    return 'OFF';
   }
 
   const prisma = prismaClient(deps);

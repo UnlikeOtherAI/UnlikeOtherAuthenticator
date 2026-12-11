@@ -50,6 +50,7 @@ async function assertAdminAccessTokenIsSuperuser(accessToken: string): Promise<v
 
   const claims = await verifyAccessToken(accessToken, {
     sharedSecret: env.ADMIN_ACCESS_TOKEN_SECRET,
+    allowRs256: false,
     issuer: getAuthServiceIdentifier(env),
   });
   const adminDomain = normalizeDomain(getAdminAuthDomain(env));

@@ -103,7 +103,8 @@ audit, including the findings that were refuted.
 - **Next step:** Read the warn-mode logs to confirm no relying party still mints the legacy audience,
   then flip. Owner: whoever owns the product release train.
 
-### B3. Three team-invitation routes silently ignore a forwarded user token — Low
+### B3. Three team-invitation routes silently ignore a forwarded user token — Low, fixed
+- **Resolution:** List, get-one and resend now execute `requireInvitationManager` inside their transaction (`API/src/routes/org/team-invitations.ts:209`, `:242`, and `:283`). The manager resolves the exact org/team actor and requires `members.manage`, matching invitation revocation. API and `/llm` contracts describe the member-management boundary.
 - **Found:** 2026-08-19.
 - **Location:** `API/src/routes/org/team-invitations.ts` — the list, get-one and resend routes carry
   `[requireDomainHashAuthForDomainQuery(), configVerifier, parseDomainContextHook, requireOrgFeatures]`

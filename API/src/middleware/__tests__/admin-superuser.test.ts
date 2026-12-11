@@ -1,4 +1,4 @@
-import { SignJWT } from 'jose';
+import { SignJWT, exportJWK, generateKeyPair } from 'jose';
 import type { FastifyRequest } from 'fastify';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
@@ -89,6 +89,8 @@ describe('admin superuser middleware', () => {
   const originalAdminDomain = process.env.ADMIN_AUTH_DOMAIN;
   const originalAdminTokenSecret = process.env.ADMIN_ACCESS_TOKEN_SECRET;
   const originalDatabaseUrl = process.env.DATABASE_URL;
+  const originalUserPrivateJwk = process.env.USER_ACCESS_TOKEN_PRIVATE_JWK;
+  const originalUserPublicJwks = process.env.USER_ACCESS_TOKEN_PUBLIC_JWKS_JSON;
 
   afterEach(() => {
     domainRoleFindUnique.mockReset();
@@ -97,6 +99,8 @@ describe('admin superuser middleware', () => {
     restoreEnv('ADMIN_AUTH_DOMAIN', originalAdminDomain);
     restoreEnv('ADMIN_ACCESS_TOKEN_SECRET', originalAdminTokenSecret);
     restoreEnv('DATABASE_URL', originalDatabaseUrl);
+    restoreEnv('USER_ACCESS_TOKEN_PRIVATE_JWK', originalUserPrivateJwk);
+    restoreEnv('USER_ACCESS_TOKEN_PUBLIC_JWKS_JSON', originalUserPublicJwks);
   });
 
   it('accepts superuser UOA access tokens', async () => {
@@ -218,6 +222,32 @@ describe('admin superuser middleware', () => {
       code: 'FORBIDDEN',
       statusCode: 403,
       message: 'ADMIN_MFA_REQUIRED',
+    });
+  });
+
+  it('rejects RS256 Admin tokens even when the relying-party key is enabled', async () => {
+    process.env.SHARED_SECRET = sharedSecret;
+    process.env.AUTH_SERVICE_IDENTIFIER = issuer;
+    process.env.ADMIN_AUTH_DOMAIN = adminDomain;
+    process.env.ADMIN_ACCESS_TOKEN_SECRET = adminSecret;
+    Reflect.deleteProperty(process.env, 'DATABASE_URL');
+    const { privateKey, publicKey } = await generateKeyPair('RS256', { extractable: true });
+    const publicJwk = await exportJWK(publicKey);
+    Object.assign(publicJwk, { kid: 'cross-key', alg: 'RS256', use: 'sig' });
+    const privateJwk = await exportJWK(privateKey);
+    Object.assign(privateJwk, { kid: 'cross-key', alg: 'RS256', use: 'sig' });
+    process.env.USER_ACCESS_TOKEN_PRIVATE_JWK = JSON.stringify(privateJwk);
+    process.env.USER_ACCESS_TOKEN_PUBLIC_JWKS_JSON = JSON.stringify({ keys: [publicJwk] });
+    const token = await new SignJWT({
+      email: 'admin@example.com', domain: adminDomain, client_id: 'client-id',
+      role: 'superuser', twofa: true, tv: 0,
+    })
+      .setProtectedHeader({ alg: 'RS256', kid: 'cross-key' })
+      .setSubject('user_123').setIssuer(issuer).setAudience(ACCESS_TOKEN_AUDIENCE)
+      .setIssuedAt().setExpirationTime('30m').sign(privateKey);
+
+    await expect(requireAdminSuperuser(requestWithToken(token), {} as never)).rejects.toMatchObject({
+      code: 'UNAUTHORIZED', statusCode: 401,
     });
   });
 

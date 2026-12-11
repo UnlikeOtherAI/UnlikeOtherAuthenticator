@@ -198,7 +198,7 @@ export async function requestRegistrationInstructions(
   }
 
   const adminDomain = normalizeDomain(params.config.domain) === normalizeDomain(getAdminAuthDomain(env));
-  const adminBootstrap = !existing && adminDomain
+  const adminBootstrap = !existing && adminDomain && params.config.enabled_auth_methods.includes('email_password')
     ? await isAdminSuperuserBootstrap({ env, prisma, domain: params.config.domain, email })
     : false;
   if (

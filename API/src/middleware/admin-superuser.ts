@@ -45,6 +45,7 @@ export async function requireAdminSuperuser(
   // lookup is skipped.
   const claims = await verifyAccessToken(token, {
     sharedSecret: env.ADMIN_ACCESS_TOKEN_SECRET,
+    allowRs256: false,
     prisma: env.DATABASE_URL ? getAdminPrisma() : undefined,
   });
   if (claims.role !== 'superuser') {

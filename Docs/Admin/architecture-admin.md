@@ -193,7 +193,7 @@ Production contract:
 - Admin access tokens are issued by `POST /internal/admin/token` when the verified config domain is `ADMIN_AUTH_DOMAIN`.
 - The admin token exchange accepts an authorization code and PKCE verifier, does not require browser code to know the domain-hash shared secret, and never returns refresh tokens.
 - Admin access-token claims must not expose the domain-hash client identifier because browser code can decode JWT payloads.
-- Admin access tokens are signed with `ADMIN_ACCESS_TOKEN_SECRET`, an auth-service-only secret that is not shared with client backends.
+- Admin access tokens are HS256-only with `ADMIN_ACCESS_TOKEN_SECRET`, an auth-service-only secret that is not shared with client backends. Relying-party RS256 keys are never accepted for Admin access.
 - A user can access the admin only when their admin access token has `role: "superuser"` for the configured UOA admin domain.
 - When the database is enabled, the API also verifies the token subject has a `SUPERUSER` `domain_roles` row for the admin domain.
 - `/internal/admin/*` is the backend admin route family.

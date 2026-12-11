@@ -203,6 +203,34 @@ describe.skipIf(!hasDatabase)('ensureDomainRoleForUser (DB-backed)', () => {
     expect(roles.filter((row) => row.role === 'SUPERUSER')).toHaveLength(1);
   });
 
+  it('creates at most one Admin SUPERUSER and only for an allowlisted email under parallel load', async () => {
+    if (!handle) throw new Error('missing db');
+    const adminDomain = 'admin.example.com';
+    const emails = ['allow1@example.com', 'deny1@example.com', 'allow2@example.com', 'deny2@example.com'];
+    const users = await Promise.all(emails.map(async (email) =>
+      handle.prisma.user.create({ data: { email, userKey: email } }),
+    ));
+
+    await Promise.all(users.map(async (user) => ensureDomainRoleForUser({
+      prisma: handle.prisma,
+      domain: adminDomain,
+      userId: user.id,
+      env: {
+        ADMIN_AUTH_DOMAIN: adminDomain,
+        ADMIN_BOOTSTRAP_EMAILS: 'allow1@example.com,allow2@example.com',
+      } as never,
+    })));
+
+    const roles = await handle.prisma.domainRole.findMany({
+      where: { domain: adminDomain },
+      include: { user: { select: { email: true } } },
+    });
+    const superusers = roles.filter((row) => row.role === 'SUPERUSER');
+    expect(superusers).toHaveLength(1);
+    expect(['allow1@example.com', 'allow2@example.com']).toContain(superusers[0].user.email);
+    expect(roles.filter((row) => row.user.email.startsWith('deny')).every((row) => row.role === 'USER')).toBe(true);
+  });
+
   it('is idempotent for the same (domain, user) pair', async () => {
     if (!handle) throw new Error('missing db');
 

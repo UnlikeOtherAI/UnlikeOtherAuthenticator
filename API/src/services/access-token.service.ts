@@ -109,11 +109,11 @@ type AccessTokenPrisma = Pick<PrismaClient, 'user'> & Partial<Pick<PrismaClient,
  */
 async function verifySignature(
   token: string,
-  params: { sharedSecret: string; issuer: string },
+  params: { sharedSecret: string; issuer: string; allowRs256?: boolean },
 ): Promise<Record<string, unknown>> {
   const header = decodeProtectedHeader(token);
   if (header.alg === 'RS256') {
-    if (!isUserAccessTokenRs256Enabled()) {
+    if (params.allowRs256 === false || !isUserAccessTokenRs256Enabled()) {
       throw new AppError('UNAUTHORIZED', 401, 'INVALID_ACCESS_TOKEN');
     }
     return verifyUserAccessTokenRs256(token, {
@@ -137,7 +137,7 @@ async function verifySignature(
 
 export async function verifyAccessToken(
   token: string,
-  deps?: { sharedSecret?: string; issuer?: string; prisma?: AccessTokenPrisma; requirement?: AccountRequirement },
+  deps?: { sharedSecret?: string; issuer?: string; prisma?: AccessTokenPrisma; requirement?: AccountRequirement; allowRs256?: boolean },
 ): Promise<AccessTokenClaims> {
   const { SHARED_SECRET } = requireEnv('SHARED_SECRET');
 
@@ -153,7 +153,7 @@ export async function verifyAccessToken(
   let parsed: z.infer<typeof AccessTokenClaimsSchema>;
   let userId: string;
   try {
-    const payload = await verifySignature(token, { sharedSecret, issuer });
+    const payload = await verifySignature(token, { sharedSecret, issuer, allowRs256: deps?.allowRs256 });
 
     parsed = AccessTokenClaimsSchema.parse(payload);
     userId = typeof payload.sub === 'string' ? payload.sub : '';
