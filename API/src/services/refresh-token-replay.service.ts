@@ -142,7 +142,7 @@ function sameRefreshTokenFamily(left: RefreshTokenRow, right: RefreshTokenRow): 
     left.familyId === right.familyId &&
     left.userId === right.userId &&
     left.domain === right.domain &&
-    left.clientId === right.clientId &&
+    digestRefreshClientId(left.clientId) === digestRefreshClientId(right.clientId) &&
     left.configUrl === right.configUrl &&
     (left.twoFaCompleted === true) === (right.twoFaCompleted === true) &&
     sameRefreshTokenGrantBinding(left, right)
