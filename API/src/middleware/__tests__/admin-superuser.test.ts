@@ -35,6 +35,7 @@ async function accessToken(
   role: 'superuser' | 'user',
   domain = adminDomain,
   secret = adminSecret,
+  twoFaCompleted = true,
 ): Promise<string> {
   return await new SignJWT({
     email: 'admin@example.com',
@@ -42,6 +43,7 @@ async function accessToken(
     client_id: 'client-id',
     role,
     tv: 0,
+    twofa: twoFaCompleted,
   })
     .setProtectedHeader({ alg: 'HS256' })
     .setSubject('user_123')
@@ -202,6 +204,21 @@ describe('admin superuser middleware', () => {
       statusCode: 401,
     });
     expect(domainRoleFindUnique).not.toHaveBeenCalled();
+  });
+
+  it('rejects Admin tokens without completed TOTP proof', async () => {
+    process.env.SHARED_SECRET = sharedSecret;
+    process.env.AUTH_SERVICE_IDENTIFIER = issuer;
+    process.env.ADMIN_AUTH_DOMAIN = adminDomain;
+    process.env.ADMIN_ACCESS_TOKEN_SECRET = adminSecret;
+    Reflect.deleteProperty(process.env, 'DATABASE_URL');
+    const request = requestWithToken(await accessToken('superuser', adminDomain, adminSecret, false));
+
+    await expect(requireAdminSuperuser(request, {} as never)).rejects.toMatchObject({
+      code: 'FORBIDDEN',
+      statusCode: 403,
+      message: 'ADMIN_MFA_REQUIRED',
+    });
   });
 
   it('rejects non-superuser access tokens', async () => {

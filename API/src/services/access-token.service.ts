@@ -32,6 +32,7 @@ const AccessTokenClaimsSchema = z
     domain: z.string().trim().min(1),
     client_id: z.string().trim().min(1),
     role: z.enum(['superuser', 'user']),
+    twofa: z.boolean().optional(),
     // Staged rollout: pre-epoch HS256 tokens may omit tv only while the live
     // user epoch remains zero. Every new UOA token includes this claim.
     tv: z.number().int().nonnegative().optional(),
@@ -72,6 +73,7 @@ export type AccessTokenClaims = {
   domain: string;
   clientId: string;
   role: 'superuser' | 'user';
+  twoFaCompleted?: boolean;
   assuranceId?: string;
   org?: {
     org_id: string;
@@ -203,6 +205,7 @@ export async function verifyAccessToken(
     domain: parsed.domain,
     clientId: parsed.client_id,
     role: parsed.role,
+    ...(parsed.twofa !== undefined ? { twoFaCompleted: parsed.twofa } : {}),
     ...(parsed.assurance_id ? { assuranceId: parsed.assurance_id } : {}),
     ...(parsed.org ? { org: parsed.org } : {}),
     ...(parsed.active ? { active: parsed.active } : {}),

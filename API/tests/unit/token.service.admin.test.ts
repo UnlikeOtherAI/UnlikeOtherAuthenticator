@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { ClientConfig } from '../../src/services/config.service.js';
 import { verifyAccessToken } from '../../src/services/access-token.service.js';
-import { exchangeAuthorizationCodeForTokens } from '../../src/services/token.service.js';
+import { exchangeAuthorizationCodeForTokens, issueTokenPairForUser } from '../../src/services/token.service.js';
 import { createClientId } from '../../src/utils/hash.js';
 
 function hashAuthorizationCode(code: string, sharedSecret: string): string {
@@ -98,6 +98,7 @@ describe('admin-domain token issuance', () => {
       expiresAt: new Date(now.getTime() + 60_000),
       usedAt: null,
       tokenVersion: 0,
+      twoFaCompleted: true,
       codeHash: hashAuthorizationCode(code, sharedSecret),
     });
     prisma.authorizationCode.updateMany.mockResolvedValue({ count: 1 });
@@ -138,9 +139,36 @@ describe('admin-domain token issuance', () => {
       userId: 'admin-user',
       domain: 'admin.example.com',
       role: 'superuser',
+      twoFaCompleted: true,
     });
     expect(claims.clientId).toBe('admin:admin.example.com');
     expect(claims.clientId).not.toBe(createClientId(config.domain, sharedSecret));
+  });
+
+  it('refuses to issue an Admin token without completed TOTP proof', async () => {
+    const prisma = {
+      $queryRaw: vi.fn().mockResolvedValue([]),
+      enterpriseProductReadiness: { findUnique: vi.fn().mockResolvedValue(null) },
+      user: {
+        findUnique: vi.fn().mockResolvedValue({ lifecycleStatus: 'ACTIVE', email: 'admin@example.com', tokenVersion: 0 }),
+      },
+      refreshToken: { findUnique: vi.fn().mockResolvedValue({ assuranceId: null }) },
+      domainRole: {
+        findUnique: vi.fn().mockResolvedValue({ role: 'SUPERUSER', domain: 'admin.example.com', userId: 'admin-user' }),
+      },
+    } as unknown as PrismaClient;
+
+    await expect(issueTokenPairForUser({
+      config: { domain: 'admin.example.com', org_features: { enabled: false } } as unknown as ClientConfig,
+      configUrl: 'https://admin.example.com/auth-config',
+      userId: 'admin-user',
+      refreshToken: 'refresh-token',
+      refreshTokenExpiresInSeconds: 3600,
+      twoFaCompleted: false,
+    }, { prisma, sharedSecret: process.env.SHARED_SECRET })).rejects.toMatchObject({
+      statusCode: 401,
+      message: 'INVALID_AUTH_CODE',
+    });
   });
 
   it('marks a platform superuser (SUPERUSER on ADMIN_AUTH_DOMAIN) as superuser on a client-domain token', async () => {
@@ -178,6 +206,7 @@ describe('admin-domain token issuance', () => {
       expiresAt: new Date(now.getTime() + 60_000),
       usedAt: null,
       tokenVersion: 0,
+      twoFaCompleted: true,
       codeHash: hashAuthorizationCode(code, sharedSecret),
     });
     prisma.authorizationCode.updateMany.mockResolvedValue({ count: 1 });

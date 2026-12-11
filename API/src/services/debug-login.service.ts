@@ -143,6 +143,7 @@ export async function redeemDebugLogin(input: Context & { token: string }, deps:
       config: input.config, configUrl: input.configUrl, clientId: input.clientId, userId: source.userId,
       refreshToken: refresh.refreshToken, refreshTokenExpiresInSeconds: refresh.expiresInSeconds,
       active: source.orgId && source.teamId ? { orgId: source.orgId, teamId: source.teamId } : null,
+      twoFaCompleted: source.twoFaCompleted,
     }, { prisma: tx, adminPrisma: tx, accessTokenTtl });
   });
 }

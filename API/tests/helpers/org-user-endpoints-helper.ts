@@ -192,6 +192,7 @@ export async function signAccessToken(params: {
     domain: params.domain,
     client_id: createClientId(params.domain, params.secret),
     role: params.role ?? 'user',
+    ...(params.role === 'superuser' ? { twofa: true } : {}),
     ...(params.org
       ? {
           org: {

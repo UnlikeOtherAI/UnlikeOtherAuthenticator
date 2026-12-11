@@ -117,6 +117,7 @@ export async function issueTokenPairForUser(
     includeFirstLogin?: boolean;
     active?: ActiveTeam | null;
     authenticationEvidenceId?: string;
+    twoFaCompleted?: boolean;
   },
   deps?: TokenIssuerDeps,
 ): Promise<IssuedTokenPair> {
@@ -157,6 +158,9 @@ export async function issueTokenPairForUser(
     clientId: params.clientId,
     sharedSecret,
   });
+  if (!accessTokenContext.relyingPartyToken && params.twoFaCompleted !== true) {
+    throw new AppError('UNAUTHORIZED', 401, 'INVALID_AUTH_CODE');
+  }
   const boundOrgId = params.active?.orgId ?? assuranceOrgId;
   const activeOrgContext = boundOrgId
     ? await getActiveClientOrgContext(
@@ -227,6 +231,7 @@ export async function issueTokenPairForUser(
     org: scopedOrg,
     active,
     relyingPartyToken: accessTokenContext.relyingPartyToken,
+    twoFaCompleted: params.twoFaCompleted,
   });
 
   const firstLogin = params.includeFirstLogin && !teamInterface
@@ -352,6 +357,7 @@ export async function exchangeAuthorizationCodeForTokens(
         includeFirstLogin: true,
         authenticationEvidenceId,
         active,
+        twoFaCompleted,
       },
       {
         ...deps,
@@ -469,6 +475,7 @@ export async function exchangeRefreshTokenForTokens(
         refreshToken: rotatedRefreshToken.refreshToken,
         refreshTokenExpiresInSeconds: rotatedRefreshToken.expiresInSeconds,
         active,
+        twoFaCompleted: rotatedRefreshToken.twoFaCompleted,
       },
       {
         ...deps,

@@ -49,7 +49,7 @@ describe.skipIf(!process.env.DATABASE_URL)('first-party admin debug login durabl
       create: { domain, userId: user.id, role: 'SUPERUSER' }, update: { role: 'SUPERUSER' } });
     const refresh = await issueRefreshToken({ userId: user.id, domain, clientId: `admin:${domain}`, configUrl,
       twoFaCompleted: true }, { prisma: db.prisma });
-    const pair = await issueTokenPairForUser({ config, configUrl, userId: user.id, refreshToken: refresh.refreshToken,
+    const pair = await issueTokenPairForUser({ config, configUrl, userId: user.id, refreshToken: refresh.refreshToken, twoFaCompleted: true,
       refreshTokenExpiresInSeconds: refresh.expiresInSeconds }, { prisma: db.prisma, adminPrisma: db.prisma });
     const cookie = `${adminSessionCookieName(pair.accessToken)}=${pair.refreshToken}`;
     return { user, pair, cookie };

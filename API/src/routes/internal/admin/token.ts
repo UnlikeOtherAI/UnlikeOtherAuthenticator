@@ -57,6 +57,9 @@ async function assertAdminAccessTokenIsSuperuser(accessToken: string): Promise<v
   if (claims.role !== 'superuser') {
     throw new AppError('FORBIDDEN', 403, 'NOT_SUPERUSER');
   }
+  if (claims.twoFaCompleted !== true) {
+    throw new AppError('FORBIDDEN', 403, 'ADMIN_MFA_REQUIRED');
+  }
 
   if (normalizeDomain(claims.domain) !== adminDomain) {
     throw new AppError('FORBIDDEN', 403, 'ADMIN_DOMAIN_MISMATCH');

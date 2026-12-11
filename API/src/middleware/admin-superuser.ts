@@ -50,6 +50,9 @@ export async function requireAdminSuperuser(
   if (claims.role !== 'superuser') {
     throw new AppError('FORBIDDEN', 403, 'NOT_SUPERUSER');
   }
+  if (claims.twoFaCompleted !== true) {
+    throw new AppError('FORBIDDEN', 403, 'ADMIN_MFA_REQUIRED');
+  }
 
   const adminDomain = normalizeDomain(getAdminAuthDomain(env));
   if (normalizeDomain(claims.domain) !== adminDomain) {

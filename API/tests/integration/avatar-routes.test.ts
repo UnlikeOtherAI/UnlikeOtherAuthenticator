@@ -49,6 +49,7 @@ async function signAccessToken(params: {
     domain: params.domain,
     client_id: createClientId(params.domain, SHARED_SECRET),
     role: params.role ?? 'user',
+    ...(params.role === 'superuser' ? { twofa: true } : {}),
     tv: 0,
   })
     .setProtectedHeader({ alg: 'HS256', typ: 'JWT' })

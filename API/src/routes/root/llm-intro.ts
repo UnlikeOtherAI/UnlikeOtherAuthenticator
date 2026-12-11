@@ -264,6 +264,8 @@ configured. Never gate on a role string; see \`/llm\` §4.4a.
 - \`optional\`: users may enroll themselves; enrolled users must verify a code at login.
 - \`required\`: an unenrolled user must complete setup before UOA grants an auth code.
 
+The first-party Admin domain is always \`required\` when its config enables 2FA, and its config must enable it. Admin token exchange and protected Admin routes additionally require the access token's \`twofa: true\` completed-factor claim; a SUPERUSER role by itself is not enough.
+
 Normal self-service setup uses \`POST /2fa/setup\` with \`X-UOA-Access-Token\`, then \`POST /2fa/enroll\` with the returned \`setup_token\` and TOTP code. In required-login flows, UOA returns \`twofa_enroll_required\` plus a short-lived setup token before any auth code exists; the Auth UI uses that token to render the QR and complete \`/2fa/enroll\`, which then resumes the normal auth-code finalization path. \`POST /2fa/disable\` requires a current TOTP code and is blocked while the effective policy is \`required\`.
 
 ### 2.6 Sign the JWT

@@ -1,4 +1,6 @@
+import { getAdminAuthDomain } from '../config/env.js';
 import { getAdminPrisma } from '../db/prisma.js';
+import { normalizeDomain } from '../utils/domain.js';
 import { AppError } from '../utils/errors.js';
 import type { ClientConfig } from './config.service.js';
 
@@ -79,6 +81,9 @@ export async function resolveTwoFaPolicy(
 ): Promise<TwoFaPolicyValue> {
   if (params.config['2fa_enabled'] !== true) {
     return 'OFF';
+  }
+  if (normalizeDomain(params.config.domain) === normalizeDomain(getAdminAuthDomain())) {
+    return 'REQUIRED';
   }
 
   const prisma = prismaClient(deps);

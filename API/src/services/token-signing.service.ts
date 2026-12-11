@@ -25,11 +25,12 @@ export async function signAccessToken(params: {
    *  HS256 secret and is consumed only by UOA's own Admin panel — not a relying
    *  party, so it stays out of the publishable-signature surface. */
   relyingPartyToken: boolean;
+  twoFaCompleted?: boolean;
 }): Promise<string> {
   const payload = {
     ...(params.assuranceId ? { assurance_id: params.assuranceId, assurance_version: 1 } : {}),
     ...(params.assuranceConnectionId ? { assurance_connection_id: params.assuranceConnectionId } : {}),
-    ...(!params.relyingPartyToken ? { jti: randomUUID() } : {}),
+    ...(!params.relyingPartyToken ? { jti: randomUUID(), twofa: params.twoFaCompleted === true } : {}),
     email: params.email,
     domain: params.domain,
     client_id: params.clientId,

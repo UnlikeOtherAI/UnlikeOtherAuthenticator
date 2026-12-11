@@ -13,7 +13,7 @@ describe('machine v1 operator retirement through canonical first-party Admin HTT
     const user = await h.db.prisma.user.create({ data: { userKey: email, email } });
     await h.db.prisma.domainRole.create({ data: { userId: user.id, domain: 'admin.example.com', role: 'SUPERUSER' } });
     // Canonical signed first-party fixture ticket, never a production login or native proof.
-    const token = await new SignJWT({ email: user.email, domain: 'admin.example.com', client_id: 'admin:admin.example.com', role: 'superuser', tv: user.tokenVersion })
+    const token = await new SignJWT({ email: user.email, domain: 'admin.example.com', client_id: 'admin:admin.example.com', role: 'superuser', twofa: true, tv: user.tokenVersion })
       .setProtectedHeader({ alg: 'HS256' }).setSubject(user.id).setIssuer(process.env.AUTH_SERVICE_IDENTIFIER!)
       .setAudience(ACCESS_TOKEN_AUDIENCE).setIssuedAt().setExpirationTime('10m')
       .sign(new TextEncoder().encode(process.env.ADMIN_ACCESS_TOKEN_SECRET!));
