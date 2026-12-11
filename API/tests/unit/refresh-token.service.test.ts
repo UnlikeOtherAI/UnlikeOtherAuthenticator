@@ -9,7 +9,7 @@ import {
   REFRESH_TOKEN_REPLAY_GRACE_MS,
   revokeRefreshTokenFamily,
 } from '../../src/services/refresh-token.service.js';
-import { deriveRefreshTokenSuccessor } from '../../src/services/refresh-token-replay.service.js';
+import { deriveRefreshTokenSuccessor, digestRefreshClientId, matchesRefreshClientId } from '../../src/services/refresh-token-replay.service.js';
 
 function hashRefreshToken(token: string, sharedSecret: string): string {
   return createHmac('sha256', sharedSecret).update(token, 'utf8').digest('hex');
@@ -80,13 +80,24 @@ describe('refresh-token.service (unit)', () => {
         familyId: expect.any(String),
         parentTokenId: undefined,
         domain: context.domain,
-        clientId: context.clientId,
+        clientId: digestRefreshClientId(context.clientId),
         configUrl: context.configUrl,
         twoFaCompleted: false,
         expiresAt: new Date(now.getTime() + 30 * 24 * 60 * 60 * 1000),
       }),
       select: { id: true },
     });
+  });
+
+  it('accepts legacy and digested client bindings without persisting the presented credential', () => {
+    const presented = '64-character-domain-bearer';
+    const digest = digestRefreshClientId(presented);
+
+    expect(digest).not.toBe(presented);
+    expect(digest).toMatch(/^sha256:[a-f0-9]{64}$/);
+    expect(matchesRefreshClientId(presented, presented)).toBe(true);
+    expect(matchesRefreshClientId(digest, presented)).toBe(true);
+    expect(matchesRefreshClientId(digestRefreshClientId('different'), presented)).toBe(false);
   });
 
   it('persists orgId/teamId on the created row when provided (dormant team scope, design §7)', async () => {
@@ -158,7 +169,7 @@ describe('refresh-token.service (unit)', () => {
           familyId: 'family-1',
           userId: 'user-1',
           domain: context.domain,
-          clientId: context.clientId,
+          clientId: digestRefreshClientId(context.clientId),
           configUrl: context.configUrl,
           createdAt: new Date(now.getTime() + 60_000 - 30 * 24 * 60 * 60 * 1000),
           expiresAt: new Date(now.getTime() + 60_000),
@@ -195,7 +206,7 @@ describe('refresh-token.service (unit)', () => {
         parentTokenId: 'refresh-token-1',
         userId: 'user-1',
         domain: context.domain,
-        clientId: context.clientId,
+        clientId: digestRefreshClientId(context.clientId),
         configUrl: context.configUrl,
       }),
       select: { id: true },
@@ -233,7 +244,7 @@ describe('refresh-token.service (unit)', () => {
           familyId: 'family-1',
           userId: 'user-1',
           domain: context.domain,
-          clientId: context.clientId,
+          clientId: digestRefreshClientId(context.clientId),
           configUrl: context.configUrl,
           createdAt: new Date(now.getTime() + 60_000 - 30 * 24 * 60 * 60 * 1000),
           expiresAt: new Date(now.getTime() + 60_000),
@@ -291,7 +302,7 @@ describe('refresh-token.service (unit)', () => {
           familyId: 'family-1',
           userId: 'user-1',
           domain: context.domain,
-          clientId: context.clientId,
+          clientId: digestRefreshClientId(context.clientId),
           configUrl: context.configUrl,
           createdAt: new Date(now.getTime() - 1_000),
           expiresAt: new Date(now.getTime() + 30_000),
@@ -333,7 +344,7 @@ describe('refresh-token.service (unit)', () => {
           familyId: 'family-1',
           userId: 'user-1',
           domain: context.domain,
-          clientId: context.clientId,
+          clientId: digestRefreshClientId(context.clientId),
           configUrl: context.configUrl,
           expiresAt: new Date(now.getTime() - 1),
           revokedAt: null,
@@ -374,7 +385,7 @@ describe('refresh-token.service (unit)', () => {
       familyId: 'family-1',
       userId: 'user-1',
       domain: context.domain,
-      clientId: context.clientId,
+      clientId: digestRefreshClientId(context.clientId),
       configUrl: context.configUrl,
       tokenHash: hashRefreshToken('stale-refresh-token', sharedSecret),
       parentTokenId: null,
@@ -446,7 +457,7 @@ describe('refresh-token.service (unit)', () => {
           familyId: 'family-1',
           userId: 'user-1',
           domain: context.domain,
-          clientId: context.clientId,
+          clientId: digestRefreshClientId(context.clientId),
           configUrl: context.configUrl,
         }),
         updateMany: vi.fn().mockResolvedValueOnce({ count: 1 }).mockResolvedValueOnce({ count: 1 }),

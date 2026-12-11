@@ -1,4 +1,4 @@
-import { createHmac } from 'node:crypto';
+import { createHash, createHmac } from 'node:crypto';
 
 import type { PrismaClient } from '@prisma/client';
 
@@ -111,12 +111,27 @@ export function deriveRefreshTokenSuccessor(token: string, pepper: string): stri
     .digest('base64url');
 }
 
+const REFRESH_CLIENT_DIGEST_PREFIX = 'sha256:';
+
+export function digestRefreshClientId(clientId: string): string {
+  if (clientId.startsWith(REFRESH_CLIENT_DIGEST_PREFIX)) return clientId;
+  return `${REFRESH_CLIENT_DIGEST_PREFIX}${createHash('sha256').update(`uoa:refresh-client:v1:${clientId}`, 'utf8').digest('hex')}`;
+}
+
+export function matchesRefreshClientId(storedClientId: string, presentedClientId: string): boolean {
+  return storedClientId === presentedClientId || storedClientId === digestRefreshClientId(presentedClientId);
+}
+
+export function refreshClientIdCandidates(clientIds: string[]): string[] {
+  return clientIds.flatMap((clientId) => [clientId, digestRefreshClientId(clientId)]);
+}
+
 export function matchesRefreshTokenContext(
   row: RefreshTokenContext,
   context: RefreshTokenContext,
 ): boolean {
   return (
-    row.clientId === context.clientId &&
+    matchesRefreshClientId(row.clientId, context.clientId) &&
     row.configUrl === context.configUrl &&
     row.domain === context.domain
   );

@@ -83,7 +83,7 @@ describe('admin-domain token issuance', () => {
       domainRole: {
         findUnique: vi.fn(),
       },
-      clientDomain: { findUnique: vi.fn().mockResolvedValue(null) },
+      clientDomain: { findUnique: vi.fn().mockResolvedValue({ id: 'client-domain-row-id', domain: 'client.example.com', status: 'active' }) },
       billingAppKey: { findMany: vi.fn().mockResolvedValue([]) },
     } as unknown as PrismaClient;
 
@@ -191,7 +191,7 @@ describe('admin-domain token issuance', () => {
       refreshToken: { findUnique: vi.fn().mockResolvedValue({ assuranceId: null }), create: vi.fn() },
       user: { findUnique: vi.fn() },
       domainRole: { findUnique: vi.fn() },
-      clientDomain: { findUnique: vi.fn().mockResolvedValue(null) },
+      clientDomain: { findUnique: vi.fn().mockResolvedValue({ id: 'client-domain-row-id', domain: 'client.example.com', status: 'active' }) },
       billingAppKey: { findMany: vi.fn().mockResolvedValue([]) },
     } as unknown as PrismaClient;
 
@@ -223,7 +223,7 @@ describe('admin-domain token issuance', () => {
     prisma.user.findUnique.mockResolvedValue({ lifecycleStatus: 'ACTIVE', email: 'operator@example.com', tokenVersion: 0 });
 
     const { accessToken } = await exchangeAuthorizationCodeForTokens(
-      { code, config, configUrl, redirectUrl, clientId, codeVerifier: TEST_CODE_VERIFIER },
+      { code, config, configUrl, redirectUrl, clientId, authenticatedClientDomainId: 'client-domain-row-id', codeVerifier: TEST_CODE_VERIFIER },
       {
         now: () => now,
         sharedSecret,
@@ -243,8 +243,9 @@ describe('admin-domain token issuance', () => {
     expect(claims).toMatchObject({
       userId: 'client-user',
       domain: 'client.example.com',
-      clientId,
+      clientId: 'client-domain-row-id',
       role: 'superuser',
     });
+    expect(claims.clientId).not.toBe(clientId);
   });
 });

@@ -111,6 +111,7 @@ export async function issueTokenPairForUser(
     config: ClientConfig;
     configUrl: string;
     clientId?: string;
+    clientDomainId?: string;
     refreshToken: string;
     refreshTokenExpiresInSeconds: number;
     userId: string;
@@ -161,6 +162,9 @@ export async function issueTokenPairForUser(
   if (!accessTokenContext.relyingPartyToken && params.twoFaCompleted !== true) {
     throw new AppError('UNAUTHORIZED', 401, 'INVALID_AUTH_CODE');
   }
+  const accessTokenClientId = accessTokenContext.relyingPartyToken
+    ? params.clientDomainId ?? normalizeDomain(params.config.domain)
+    : accessTokenContext.clientId;
   const boundOrgId = params.active?.orgId ?? assuranceOrgId;
   const activeOrgContext = boundOrgId
     ? await getActiveClientOrgContext(
@@ -221,7 +225,7 @@ export async function issueTokenPairForUser(
     email: requireIdentityEmail(user.email),
     domain: params.config.domain,
     role,
-    clientId: accessTokenContext.clientId,
+    clientId: accessTokenClientId,
     sharedSecret: accessTokenContext.sharedSecret,
     ttl: assuranceExpiresAt === undefined ? ttl : nowSeconds + expiresInSeconds,
     issuer,
@@ -352,6 +356,7 @@ export async function exchangeAuthorizationCodeForTokens(
         config: params.config,
         configUrl: params.configUrl,
         clientId,
+        clientDomainId: params.authenticatedClientDomainId,
         refreshToken: issuedRefreshToken.refreshToken,
         refreshTokenExpiresInSeconds: issuedRefreshToken.expiresInSeconds,
         includeFirstLogin: true,
@@ -472,6 +477,7 @@ export async function exchangeRefreshTokenForTokens(
         config: params.config,
         configUrl: params.configUrl,
         clientId,
+        clientDomainId: params.authenticatedClientDomainId,
         refreshToken: rotatedRefreshToken.refreshToken,
         refreshTokenExpiresInSeconds: rotatedRefreshToken.expiresInSeconds,
         active,

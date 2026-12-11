@@ -187,6 +187,10 @@ gcloud run deploy uoa-auth \
 curl https://authentication.unlikeotherai.com/health
 ```
 
+## Domain credential digest migration (2026-12-11)
+
+Apply `20261211110000_digest_refresh_client_credentials` with the API release. New access tokens carry the non-secret `ClientDomain.id` rather than the domain bearer in `client_id`; relying parties must not treat that claim as `SHA256(domain + clientSecret)`. The migration rewrites refresh and debug-grant credential bindings to prefixed SHA-256 digests. Old and new bindings remain accepted for existing sessions, so no forced logout is required. Coordinate any relying party that reads `client_id` before promotion.
+
 ## Environment variables
 
 Set via Cloud Run service config:
