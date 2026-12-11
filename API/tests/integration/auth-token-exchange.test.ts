@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto';
+import { createHash, createHmac } from 'node:crypto';
 
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -207,9 +207,14 @@ describe.skipIf(!hasDatabase)('POST /auth/token', () => {
     expect(payload.sub).toBe(created.id);
     expect(payload.email).toBe(userEmail);
     expect(payload.domain).toBe('client.example.com');
-    expect(payload.client_id).toBe(
-      createClientId('client.example.com', process.env.SHARED_SECRET!),
-    );
+    const client = await handle!.prisma.clientDomain.findUniqueOrThrow({
+      where: { domain: 'client.example.com' }, select: { id: true },
+    });
+    const domainHash = createClientId('client.example.com', process.env.SHARED_SECRET!);
+    expect(payload.client_id).toBe(client.id);
+    expect(payload.client_binding).toBe(createHmac('sha256', domainHash)
+      .update('uoa:access-client:v1:' + client.id).digest('hex'));
+    expect(JSON.stringify(payload)).not.toContain(domainHash);
     expect(payload.role).toBe('superuser');
     expect(typeof payload.exp).toBe('number');
 
@@ -278,6 +283,11 @@ describe.skipIf(!hasDatabase)('POST /auth/token', () => {
     expect(refreshRes.statusCode).toBe(200);
     const secondPair = refreshRes.json() as TokenBody;
     expect(secondPair.refresh_token).not.toBe(firstPair.refresh_token);
+    const initial = await verifyIssuedAccessToken(firstPair.access_token);
+    const renewed = await verifyIssuedAccessToken(secondPair.access_token);
+    expect(renewed.client_id).toBe(initial.client_id);
+    expect(renewed.client_binding).toBe(initial.client_binding);
+    expect(renewed.client_binding).toEqual(expect.any(String));
 
     const refreshTokens = await handle!.prisma.refreshToken.findMany({
       orderBy: { createdAt: 'asc' },
