@@ -43,7 +43,9 @@ describe.skipIf(!hasDatabase)('refresh client credential digest migration', () =
     } });
 
     const sql = await readFile(new URL('../../prisma/migrations/20261211110000_digest_refresh_client_credentials/migration.sql', import.meta.url), 'utf8');
-    await handle.prisma.$executeRawUnsafe(sql);
+    for (const statement of sql.split(';').map((part) => part.trim()).filter(Boolean)) {
+      await handle.prisma.$executeRawUnsafe(statement);
+    }
 
     const refresh = await handle.prisma.refreshToken.findFirstOrThrow();
     const debug = await handle.prisma.debugLoginGrant.findFirstOrThrow();
