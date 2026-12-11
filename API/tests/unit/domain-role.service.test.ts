@@ -52,6 +52,60 @@ describe('ensureDomainRoleForUser (unit)', () => {
     expect(prisma.domainRole.create.mock.calls[0][0].data).toEqual({ domain, userId, role: 'USER' });
   });
 
+  it('does not bootstrap a non-allowlisted Admin email', async () => {
+    const domain = 'admin.example.com';
+    const prisma = {
+      $queryRaw: vi.fn().mockResolvedValue([]),
+      user: { findUnique: vi.fn().mockResolvedValue({ email: 'attacker@example.com' }) },
+      domainRole: {
+        findUnique: vi.fn().mockResolvedValue(null),
+        findFirst: vi.fn().mockResolvedValue(null),
+        create: vi.fn().mockImplementation(async ({ data }) => data),
+      },
+    } as unknown as PrismaClient;
+
+    const result = await ensureDomainRoleForUser({
+      prisma,
+      domain,
+      userId: 'attacker',
+      env: {
+        ADMIN_AUTH_DOMAIN: domain,
+        ADMIN_BOOTSTRAP_EMAILS: 'allowed@example.com',
+      } as never,
+    });
+
+    expect(result.role).toBe('USER');
+    expect(prisma.domainRole.create).toHaveBeenCalledWith({
+      data: { domain, userId: 'attacker', role: 'USER' },
+    });
+  });
+
+  it('bootstraps an exact allowlisted Admin email with normalized case and whitespace', async () => {
+    const domain = 'admin.example.com';
+    const prisma = {
+      $queryRaw: vi.fn().mockResolvedValue([]),
+      user: { findUnique: vi.fn().mockResolvedValue({ email: ' Allowed@Example.com ' }) },
+      domainRole: {
+        findUnique: vi.fn().mockResolvedValue(null),
+        findFirst: vi.fn().mockResolvedValue(null),
+        create: vi.fn().mockImplementation(async ({ data }) => data),
+      },
+    } as unknown as PrismaClient;
+
+    const result = await ensureDomainRoleForUser({
+      prisma,
+      domain,
+      userId: 'allowed',
+      env: {
+        ADMIN_AUTH_DOMAIN: domain,
+        ADMIN_BOOTSTRAP_EMAILS: 'allowed@example.com',
+      } as never,
+    });
+
+    expect(result.role).toBe('SUPERUSER');
+    expect(prisma.$queryRaw).toHaveBeenCalledTimes(1);
+  });
+
   it('returns early when a row for (domain, user) already exists', async () => {
     const domain = 'client.example.com';
     const userId = 'u_3';
@@ -134,13 +188,7 @@ describe.skipIf(!hasDatabase)('ensureDomainRoleForUser (DB-backed)', () => {
       }),
     );
 
-    // A brand-new domain with no prior SUPERUSER row is the worst case for
-    // concurrency: every parallel caller reads null from the pre-check and
-    // races on the INSERT. The partial unique index guarantees at most one
-    // SUPERUSER survives. Some parallel calls may reject with P2002 and be
-    // retried by the caller on the next login attempt; we only assert the
-    // DB-level invariant.
-    await Promise.allSettled(
+    await Promise.all(
       users.map(async (u) => {
         return await ensureDomainRoleForUser({
           prisma: handle.prisma,
@@ -150,10 +198,9 @@ describe.skipIf(!hasDatabase)('ensureDomainRoleForUser (DB-backed)', () => {
       }),
     );
 
-    const superusers = await handle.prisma.domainRole.findMany({
-      where: { domain, role: 'SUPERUSER' },
-    });
-    expect(superusers.length).toBeLessThanOrEqual(1);
+    const roles = await handle.prisma.domainRole.findMany({ where: { domain } });
+    expect(roles).toHaveLength(users.length);
+    expect(roles.filter((row) => row.role === 'SUPERUSER')).toHaveLength(1);
   });
 
   it('is idempotent for the same (domain, user) pair', async () => {

@@ -506,4 +506,62 @@ describe('requestRegistrationInstructions', () => {
     expect(sendVerifyEmailEmail).not.toHaveBeenCalled();
     expect(sendVerifyEmailSetPasswordEmail).not.toHaveBeenCalled();
   });
+
+  it('does not let request_access bypass the Admin bootstrap allowlist', async () => {
+    const createToken = vi.fn().mockResolvedValue({ id: 'should-not-exist' });
+    const result = await requestRegistrationInstructions(
+      {
+        email: 'attacker@example.com',
+        config: baseConfig({ domain: 'admin.example.com', allow_registration: false }),
+        configUrl: 'https://admin.example.com/auth-config',
+        requestAccess: true,
+      },
+      {
+        env: testEnv({
+          ADMIN_AUTH_DOMAIN: 'admin.example.com',
+          ADMIN_BOOTSTRAP_EMAILS: 'allowed@example.com',
+        }),
+        prisma: {
+          user: { findUnique: async () => null },
+          domainRole: { findFirst: async () => null },
+          verificationToken: { create: createToken },
+        } as never,
+        consumeAccountFlowTimingBudget: async () => undefined,
+        isPrincipalBannedForRegistration: async () => false,
+      },
+    );
+
+    expect(result).toEqual({ status: 'sent', delivery: 'blocked' });
+    expect(createToken).not.toHaveBeenCalled();
+  });
+
+  it('allows the listed initial Admin to register even when ordinary registration is disabled', async () => {
+    const createToken = vi.fn().mockResolvedValue({ id: 'bootstrap-token' });
+    const result = await requestRegistrationInstructions(
+      {
+        email: 'allowed@example.com',
+        config: baseConfig({ domain: 'admin.example.com', allow_registration: false }),
+        configUrl: 'https://admin.example.com/auth-config',
+        requestAccess: true,
+      },
+      {
+        env: testEnv({
+          ADMIN_AUTH_DOMAIN: 'admin.example.com',
+          ADMIN_BOOTSTRAP_EMAILS: 'allowed@example.com',
+        }),
+        prisma: {
+          user: { findUnique: async () => null },
+          domainRole: { findFirst: async () => null },
+          verificationToken: { create: createToken },
+        } as never,
+        sharedSecret: 'pepper',
+        consumeAccountFlowTimingBudget: async () => undefined,
+        isPrincipalBannedForRegistration: async () => false,
+        sendVerifyEmailSetPasswordEmail: async () => undefined,
+      },
+    );
+
+    expect(result).toEqual({ status: 'sent', delivery: 'verification_sent' });
+    expect(createToken).toHaveBeenCalledTimes(1);
+  });
 });

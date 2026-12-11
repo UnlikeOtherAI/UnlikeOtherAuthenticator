@@ -6,8 +6,10 @@ import argon2 from 'argon2';
 import type { ClientConfig } from './config.service.js';
 
 import { EMAIL_TOKEN_TTL_MS } from '../config/constants.js';
-import { getEnv, requireEnv } from '../config/env.js';
+import { getAdminAuthDomain, getEnv, requireEnv } from '../config/env.js';
 import { getPrisma } from '../db/prisma.js';
+import { normalizeDomain } from '../utils/domain.js';
+import { isAdminSuperuserBootstrap } from './domain-role.service.js';
 import { buildUserIdentity } from './user-scope.service.js';
 import { extractEmailTheme } from './email-theme.service.js';
 import {
@@ -195,9 +197,14 @@ export async function requestRegistrationInstructions(
     return { status: 'existing_user' };
   }
 
+  const adminDomain = normalizeDomain(params.config.domain) === normalizeDomain(getAdminAuthDomain(env));
+  const adminBootstrap = !existing && adminDomain
+    ? await isAdminSuperuserBootstrap({ env, prisma, domain: params.config.domain, email })
+    : false;
   if (
     !existing &&
-    !params.requestAccess &&
+    !adminBootstrap &&
+    (adminDomain || !params.requestAccess) &&
     !isNewUserEmailRegistrationAllowed({
       email,
       config: params.config,

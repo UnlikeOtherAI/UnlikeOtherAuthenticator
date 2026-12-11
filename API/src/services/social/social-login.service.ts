@@ -2,14 +2,13 @@ import { assertMailboxCredentialAdmission } from '../credential-admission.servic
 import type { PrismaClient } from '@prisma/client';
 
 import type { ClientConfig } from '../config.service.js';
-import { getAdminAuthDomain, getAdminBootstrapEmails, getEnv } from '../../config/env.js';
+import { getEnv } from '../../config/env.js';
 import { getPrisma } from '../../db/prisma.js';
 import { getAppLogger } from '../../utils/app-logger.js';
 import { extractEmailDomain } from '../../utils/email-domain.js';
-import { normalizeDomain } from '../../utils/domain.js';
 import { AppError } from '../../utils/errors.js';
 import { buildUserIdentity } from '../user-scope.service.js';
-import { ensureDomainRoleForUser } from '../domain-role.service.js';
+import { ensureDomainRoleForUser, isAdminSuperuserBootstrap } from '../domain-role.service.js';
 import { isEmailAdminAllowedForRegistration } from '../login-domain-policy.service.js';
 import { isPrincipalBannedForRegistration } from '../ban-policy.service.js';
 import { placeUserInConfiguredOrganisation } from '../org-placement.service.js';
@@ -60,43 +59,6 @@ function isAllowedByRegistrationDomainPolicy(params: {
   if (!emailDomain) return false;
 
   return domains.includes(emailDomain);
-}
-
-/**
- * Brief §18 / §22.5: the first user on the admin domain (ADMIN_AUTH_DOMAIN)
- * becomes its SUPERUSER. The first-party Admin panel is intentionally
- * registration-disabled, so without this exception that bootstrap login is
- * rejected by the registration policy and the panel can never gain its initial
- * superuser (chicken-and-egg). Scoped narrowly: only the admin domain, and only
- * while no SUPERUSER row exists yet. Once one does, the registration policy
- * applies to every subsequent new user as normal. Customer domains are
- * unaffected.
- *
- * ADMIN_BOOTSTRAP_EMAILS is an optional allowlist: when set, only a listed
- * email may claim the initial SUPERUSER; when unset, the first admin-domain
- * login wins (brief 22.5).
- */
-async function isAdminSuperuserBootstrap(params: {
-  env: ReturnType<typeof getEnv>;
-  prisma: SocialLoginPrisma;
-  domain: string;
-  email: string;
-}): Promise<boolean> {
-  const domain = normalizeDomain(params.domain);
-  if (domain !== getAdminAuthDomain(params.env)) {
-    return false;
-  }
-
-  const allowlist = getAdminBootstrapEmails(params.env);
-  if (allowlist.length > 0 && !allowlist.includes(params.email.trim().toLowerCase())) {
-    return false;
-  }
-
-  const existingSuperuser = await params.prisma.domainRole.findFirst({
-    where: { domain, role: 'SUPERUSER' },
-    select: { userId: true },
-  });
-  return !existingSuperuser;
 }
 
 export async function loginWithSocialProfile(
