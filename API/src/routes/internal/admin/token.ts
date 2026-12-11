@@ -50,12 +50,16 @@ async function assertAdminAccessTokenIsSuperuser(accessToken: string): Promise<v
 
   const claims = await verifyAccessToken(accessToken, {
     sharedSecret: env.ADMIN_ACCESS_TOKEN_SECRET,
+    allowRs256: false,
     issuer: getAuthServiceIdentifier(env),
   });
   const adminDomain = normalizeDomain(getAdminAuthDomain(env));
 
   if (claims.role !== 'superuser') {
     throw new AppError('FORBIDDEN', 403, 'NOT_SUPERUSER');
+  }
+  if (claims.twoFaCompleted !== true) {
+    throw new AppError('FORBIDDEN', 403, 'ADMIN_MFA_REQUIRED');
   }
 
   if (normalizeDomain(claims.domain) !== adminDomain) {

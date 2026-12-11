@@ -9,7 +9,7 @@ import { lockAndAssertAuthenticationEpoch } from './authentication-epoch.service
 import { lockRefreshSessionUserDomain } from './refresh-session-lock.service.js';
 import { lockTokenIssuanceProductPolicy } from './product-team-policy-lock.service.js';
 import { createRefreshTokenRotationPolicyGuard } from './refresh-token-rotation-policy.service.js';
-import { hashRefreshToken } from './refresh-token-replay.service.js';
+import { digestRefreshClientId, hashRefreshToken, matchesRefreshClientId } from './refresh-token-replay.service.js';
 import { issueRefreshToken } from './refresh-token.service.js';
 import { issueTokenPairForUser } from './token.service.js';
 import { requiresExactAuthorizationTeam } from './required-team-placement.service.js';
@@ -34,7 +34,7 @@ export function debugLoginConfigIdentity(configUrl: string): string {
   return url.toString();
 }
 function matchesContext(row: { domain: string; clientId: string; configUrl: string }, context: Context) {
-  return row.domain === context.config.domain && row.clientId === context.clientId
+  return row.domain === context.config.domain && matchesRefreshClientId(row.clientId, context.clientId)
     && debugLoginConfigIdentity(row.configUrl) === debugLoginConfigIdentity(context.configUrl);
 }
 const fail = () => new AppError('UNAUTHORIZED', 401, 'AUTHENTICATION_FAILED');
@@ -91,7 +91,7 @@ export async function issueDebugLogin(
       sourceAssurance?.expiresAt.getTime() ?? Infinity));
     await tx.debugLoginGrant.create({ data: {
       tokenHash: digest(token), sourceFamilyId: source.familyId, userId: source.userId,
-      tokenVersion: user.tokenVersion, domain: source.domain, clientId: source.clientId,
+      tokenVersion: user.tokenVersion, domain: source.domain, clientId: digestRefreshClientId(source.clientId),
       configUrl: source.configUrl, orgId: source.orgId, teamId: source.teamId,
       expiresAt, createdAt: now,
     } });
@@ -140,9 +140,10 @@ export async function redeemDebugLogin(input: Context & { token: string }, deps:
     await inheritDebugLoginAssurance(sourceAssurance, { familyId,
       expiresAt: lifetime.expiresAt }, tx);
     return issueTokenPairForUser({
-      config: input.config, configUrl: input.configUrl, clientId: input.clientId, userId: source.userId,
+      config: input.config, configUrl: input.configUrl, clientId: input.clientId, clientDomainId: input.clientDomainId, userId: source.userId,
       refreshToken: refresh.refreshToken, refreshTokenExpiresInSeconds: refresh.expiresInSeconds,
       active: source.orgId && source.teamId ? { orgId: source.orgId, teamId: source.teamId } : null,
+      twoFaCompleted: source.twoFaCompleted,
     }, { prisma: tx, adminPrisma: tx, accessTokenTtl });
   });
 }

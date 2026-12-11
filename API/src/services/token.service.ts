@@ -111,12 +111,14 @@ export async function issueTokenPairForUser(
     config: ClientConfig;
     configUrl: string;
     clientId?: string;
+    clientDomainId?: string;
     refreshToken: string;
     refreshTokenExpiresInSeconds: number;
     userId: string;
     includeFirstLogin?: boolean;
     active?: ActiveTeam | null;
     authenticationEvidenceId?: string;
+    twoFaCompleted?: boolean;
   },
   deps?: TokenIssuerDeps,
 ): Promise<IssuedTokenPair> {
@@ -157,6 +159,12 @@ export async function issueTokenPairForUser(
     clientId: params.clientId,
     sharedSecret,
   });
+  if (!accessTokenContext.relyingPartyToken && params.twoFaCompleted !== true) {
+    throw new AppError('UNAUTHORIZED', 401, 'INVALID_AUTH_CODE');
+  }
+  const accessTokenClientId = accessTokenContext.relyingPartyToken
+    ? params.clientDomainId ?? normalizeDomain(params.config.domain)
+    : accessTokenContext.clientId;
   const boundOrgId = params.active?.orgId ?? assuranceOrgId;
   const activeOrgContext = boundOrgId
     ? await getActiveClientOrgContext(
@@ -217,7 +225,8 @@ export async function issueTokenPairForUser(
     email: requireIdentityEmail(user.email),
     domain: params.config.domain,
     role,
-    clientId: accessTokenContext.clientId,
+    clientId: accessTokenClientId,
+    clientBindingKey: accessTokenContext.relyingPartyToken ? accessTokenContext.clientId : undefined,
     sharedSecret: accessTokenContext.sharedSecret,
     ttl: assuranceExpiresAt === undefined ? ttl : nowSeconds + expiresInSeconds,
     issuer,
@@ -227,6 +236,7 @@ export async function issueTokenPairForUser(
     org: scopedOrg,
     active,
     relyingPartyToken: accessTokenContext.relyingPartyToken,
+    twoFaCompleted: params.twoFaCompleted,
   });
 
   const firstLogin = params.includeFirstLogin && !teamInterface
@@ -347,11 +357,13 @@ export async function exchangeAuthorizationCodeForTokens(
         config: params.config,
         configUrl: params.configUrl,
         clientId,
+        clientDomainId: params.authenticatedClientDomainId,
         refreshToken: issuedRefreshToken.refreshToken,
         refreshTokenExpiresInSeconds: issuedRefreshToken.expiresInSeconds,
         includeFirstLogin: true,
         authenticationEvidenceId,
         active,
+        twoFaCompleted,
       },
       {
         ...deps,
@@ -466,9 +478,11 @@ export async function exchangeRefreshTokenForTokens(
         config: params.config,
         configUrl: params.configUrl,
         clientId,
+        clientDomainId: params.authenticatedClientDomainId,
         refreshToken: rotatedRefreshToken.refreshToken,
         refreshTokenExpiresInSeconds: rotatedRefreshToken.expiresInSeconds,
         active,
+        twoFaCompleted: rotatedRefreshToken.twoFaCompleted,
       },
       {
         ...deps,

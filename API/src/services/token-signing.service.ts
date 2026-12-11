@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { createHmac, randomUUID } from 'node:crypto';
 import { SignJWT } from 'jose';
 import { ACCESS_TOKEN_AUDIENCE } from '../config/constants.js';
 import { isUserAccessTokenRs256Enabled } from '../config/env.js';
@@ -13,6 +13,7 @@ export async function signAccessToken(params: {
   domain: string;
   role: 'superuser' | 'user';
   clientId: string;
+  clientBindingKey?: string;
   sharedSecret: string;
   ttl: string | number;
   issuer: string;
@@ -25,14 +26,19 @@ export async function signAccessToken(params: {
    *  HS256 secret and is consumed only by UOA's own Admin panel — not a relying
    *  party, so it stays out of the publishable-signature surface. */
   relyingPartyToken: boolean;
+  twoFaCompleted?: boolean;
 }): Promise<string> {
   const payload = {
     ...(params.assuranceId ? { assurance_id: params.assuranceId, assurance_version: 1 } : {}),
     ...(params.assuranceConnectionId ? { assurance_connection_id: params.assuranceConnectionId } : {}),
-    ...(!params.relyingPartyToken ? { jti: randomUUID() } : {}),
+    ...(!params.relyingPartyToken ? { jti: randomUUID(), twofa: params.twoFaCompleted === true } : {}),
     email: params.email,
     domain: params.domain,
     client_id: params.clientId,
+    ...(params.relyingPartyToken && params.clientBindingKey ? {
+      client_binding: createHmac('sha256', params.clientBindingKey)
+        .update('uoa:access-client:v1:' + params.clientId).digest('hex'),
+    } : {}),
     role: params.role,
     tv: params.tokenVersion,
   } as {

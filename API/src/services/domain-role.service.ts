@@ -1,9 +1,9 @@
 import { assertProductParticipation } from './product-participation.service.js';
-import type { DomainRole, PrismaClient, UserRole } from '@prisma/client';
-import type { Prisma } from '@prisma/client';
+import { Prisma, type DomainRole, type PrismaClient, type UserRole } from '@prisma/client';
 
-import { getAdminAuthDomain, getEnv } from '../config/env.js';
+import { getAdminAuthDomain, getAdminBootstrapEmails, getEnv } from '../config/env.js';
 import { getAdminPrisma } from '../db/prisma.js';
+import { runInTransaction } from '../db/tenant-context.js';
 import { normalizeDomain } from '../utils/domain.js';
 import { AppError } from '../utils/errors.js';
 
@@ -35,49 +35,81 @@ export async function isPlatformSuperuser(params: {
   return row?.role === 'SUPERUSER';
 }
 
-/**
- * Ensures a per-domain role row exists for a given user.
- *
- * Brief 18 + 22.5: first SUPERUSER row per domain wins, enforced by a
- * partial unique index on (domain) WHERE role='SUPERUSER'.
- *
- * The target role is decided up front with a pre-read rather than by
- * optimistic INSERT + catch(P2002). This function runs inside the login
- * interactive transaction (callback route wraps it in `withTenantTx`),
- * and in Postgres any statement error inside an interactive tx aborts
- * the whole tx (SQLSTATE 25P02). A catch-and-retry pattern therefore
- * surfaces as "transaction is aborted" on the next query.
- *
- * A genuine concurrent-first-signup race (two brand-new users on a
- * brand-new domain at the same instant) will still cause one INSERT to
- * P2002 and fail the request; the user can retry, and the retry will
- * see the newly-created SUPERUSER and be assigned USER.
- */
+export async function isAdminSuperuserBootstrap(params: {
+  env: ReturnType<typeof getEnv>;
+  prisma: { domainRole: Pick<PrismaClient['domainRole'], 'findFirst'> };
+  domain: string;
+  email: string;
+}): Promise<boolean> {
+  const domain = normalizeDomain(params.domain);
+  if (domain !== normalizeDomain(getAdminAuthDomain(params.env))) return false;
+
+  const allowlist = getAdminBootstrapEmails(params.env);
+  if (allowlist.length > 0 && !allowlist.includes(params.email.trim().toLowerCase())) return false;
+
+  const existingSuperuser = await params.prisma.domainRole.findFirst({
+    where: { domain, role: 'SUPERUSER' },
+    select: { userId: true },
+  });
+  return !existingSuperuser;
+}
+
+async function lockDomainBootstrap(domain: string, prisma: Prisma.TransactionClient): Promise<void> {
+  if (typeof prisma.$queryRaw !== 'function') return;
+  await prisma.$queryRaw(
+    Prisma.sql`SELECT pg_advisory_xact_lock(hashtextextended(${`uoa:domain-role-bootstrap:v1:${domain}`}, 0))::text AS "lockResult"`,
+  );
+}
+
+/** Ensure one automatic first-login winner while permitting later explicit Admin grants. */
 export async function ensureDomainRoleForUser(params: {
   domain: string;
   userId: string;
   prisma?: PrismaClient | Prisma.TransactionClient;
   /** Enterprise/provisioning authentication never participates in domain bootstrap. */
   allowBootstrap?: boolean;
+  env?: ReturnType<typeof getEnv>;
 }): Promise<DomainRole> {
   const prisma = params.prisma ?? getAdminPrisma();
   const domain = normalizeDomain(params.domain);
   if (!domain) throw new AppError('BAD_REQUEST', 400);
   if (!params.userId) throw new AppError('BAD_REQUEST', 400);
+  const env = params.env ?? getEnv();
 
-  const bootstrapClosed = await assertProductParticipation(prisma, params.userId, domain);
-  const existing = await prisma.domainRole.findUnique({
-    where: { domain_userId: { domain, userId: params.userId } },
-  });
-  if (existing) return existing;
+  return runInTransaction(prisma as PrismaClient, async (tx) => {
+    // Returning users still need the live participation check, but do not
+    // contend on the first-login lock while their token exchange completes.
+    const roleKey = { domain_userId: { domain, userId: params.userId } };
+    const current = await tx.domainRole.findUnique({ where: roleKey });
+    if (current) {
+      await assertProductParticipation(tx, params.userId, domain);
+      return current;
+    }
 
-  const existingSuperuser = await prisma.domainRole.findFirst({
-    where: { domain, role: 'SUPERUSER' },
-    select: { userId: true },
-  });
-  const role: UserRole = existingSuperuser || bootstrapClosed || params.allowBootstrap === false ? 'USER' : 'SUPERUSER';
+    await lockDomainBootstrap(domain, tx);
+    const bootstrapClosed = await assertProductParticipation(tx, params.userId, domain);
+    const existing = await tx.domainRole.findUnique({ where: roleKey });
+    if (existing) return existing;
 
-  return await prisma.domainRole.create({
-    data: { domain, userId: params.userId, role },
+    const existingSuperuser = await tx.domainRole.findFirst({
+      where: { domain, role: 'SUPERUSER' },
+      select: { userId: true },
+    });
+    let role: UserRole = existingSuperuser || bootstrapClosed || params.allowBootstrap === false ? 'USER' : 'SUPERUSER';
+
+    if (role === 'SUPERUSER' && domain === normalizeDomain(getAdminAuthDomain(env))) {
+      const allowlist = getAdminBootstrapEmails(env);
+      if (allowlist.length > 0) {
+        const user = await tx.user.findUnique({
+          where: { id: params.userId },
+          select: { email: true },
+        });
+        if (!user?.email || !allowlist.includes(user.email.trim().toLowerCase())) role = 'USER';
+      }
+    }
+
+    return await tx.domainRole.create({
+      data: { domain, userId: params.userId, role },
+    });
   });
 }

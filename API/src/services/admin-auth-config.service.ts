@@ -46,6 +46,9 @@ function assertAdminConfigPolicy(config: ClientConfig): void {
   if (config.allow_registration !== false) {
     throw new AppError('INTERNAL', 500, 'ADMIN_CONFIG_REGISTRATION_MUST_BE_DISABLED');
   }
+  if (config['2fa_enabled'] !== true) {
+    throw new AppError('INTERNAL', 500, 'ADMIN_CONFIG_TWOFA_REQUIRED');
+  }
 
   assertExactlyGoogleOnly(config);
 }

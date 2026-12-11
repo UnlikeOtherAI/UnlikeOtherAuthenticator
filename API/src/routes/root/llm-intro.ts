@@ -258,11 +258,13 @@ configured. Never gate on a role string; see \`/llm\` §4.4a.
 
 ### 2.5 Two-factor policy model
 
-\`2fa_enabled\` in the config JWT is the master gate. If it is false or absent, UOA treats 2FA as off for that integration even if an Admin policy exists. If it is true, UOA resolves the effective policy from the DB-backed Service/domain policy, same-domain Organisation policies, and the exact selected Organisation even when a recognized product selected it across domains. The strongest policy wins: \`off < optional < required\`. Recognized products resolve exact scope before 2FA even with \`team_selection: "off"\`; authorization-code exchange rechecks current policy/enrollment against persisted interactive TOTP proof before creating tokens.
+\`2fa_enabled\` in a product config JWT is the master gate. First-party Admin always requires TOTP. If it is false or absent, UOA treats 2FA as off for that integration even if an Admin policy exists. If it is true, UOA resolves the effective policy from the DB-backed Service/domain policy, same-domain Organisation policies, and the exact selected Organisation even when a recognized product selected it across domains. The strongest policy wins: \`off < optional < required\`. Recognized products resolve exact scope before 2FA even with \`team_selection: "off"\`; authorization-code exchange rechecks current policy/enrollment against persisted interactive TOTP proof before creating tokens.
 
 - \`off\`: login proceeds without a TOTP prompt.
 - \`optional\`: users may enroll themselves; enrolled users must verify a code at login.
 - \`required\`: an unenrolled user must complete setup before UOA grants an auth code.
+
+The first-party Admin domain is always \`required\` when its config enables 2FA, and its config must enable it. Admin token exchange and protected Admin routes additionally require the access token's \`twofa: true\` completed-factor claim; a SUPERUSER role by itself is not enough.
 
 Normal self-service setup uses \`POST /2fa/setup\` with \`X-UOA-Access-Token\`, then \`POST /2fa/enroll\` with the returned \`setup_token\` and TOTP code. In required-login flows, UOA returns \`twofa_enroll_required\` plus a short-lived setup token before any auth code exists; the Auth UI uses that token to render the QR and complete \`/2fa/enroll\`, which then resumes the normal auth-code finalization path. \`POST /2fa/disable\` requires a current TOTP code and is blocked while the effective policy is \`required\`.
 

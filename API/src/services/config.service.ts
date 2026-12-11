@@ -2,31 +2,26 @@ import { createRemoteJWKSet, decodeProtectedHeader, jwtVerify, type JWTPayload }
 import { AppError } from '../utils/errors.js';
 import { z } from 'zod';
 import { findJwkByKidDb, importClientJwkKey, jwkToPublic } from './client-jwk.service.js';
-import { getEnv } from '../config/env.js';
+import { normalizeDomain } from '../utils/domain.js';
+import { getAdminAuthDomain, getEnv } from '../config/env.js';
 import { tryParseHttpUrl, tryParseRedirectUrl } from '../utils/http-url.js';
 import { getAppLogger } from '../utils/app-logger.js';
 import { OrgFeaturesSchema } from './config-org-features.schema.js';
 import { clientService, clientServiceContainsUrl } from '../utils/client-service.js';
 import { teamRedirectTemplateProblem } from '../utils/team-redirect-template.js';
-
 const CONFIG_JWT_ALLOWED_ALGS = ['RS256'] as const;
 const CONFIG_JWKS_CACHE_TTL_MS = 10 * 60 * 1000;
-
 type ConfigJwksCacheEntry = {
   expiresAt: number;
   jwks: ReturnType<typeof createRemoteJWKSet>;
 };
-
 const configJwksCache = new Map<string, ConfigJwksCacheEntry>();
-
 export { fetchConfigJwtFromUrl } from './config-fetch.service.js';
-
 const RedirectUrlSchema = z
   .string()
   .trim()
   .min(1)
   .refine((value) => Boolean(tryParseRedirectUrl(value)));
-
 const HexColorSchema = z
   .string()
   .trim()
@@ -494,8 +489,12 @@ export function validateRequiredConfigFields(payload: JWTPayload): RequiredClien
  * - debug_enabled: false
  */
 export function validateConfigFields(payload: JWTPayload): ClientConfig {
-  // Includes required validation plus optional field parsing and defaults.
   const config = ClientConfigSchema.parse(payload);
+  // The existing signed Google Admin config predates the flag. Keep the
+  // signed bytes intact and apply the mandatory Admin policy on every read.
+  if (payload['2fa_enabled'] === undefined && normalizeDomain(config.domain) === getAdminAuthDomain()) {
+    config['2fa_enabled'] = true;
+  }
   warnUnreachableRegistrationDomainMappings(config);
   return config;
 }

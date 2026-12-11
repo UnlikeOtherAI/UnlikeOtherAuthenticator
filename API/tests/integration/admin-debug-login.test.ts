@@ -18,7 +18,7 @@ const origin = `https://${domain}`;
 const configUrl = `${origin}/internal/admin/config`;
 const config = validateConfigFields(baseClientConfigPayload({ domain,
   redirect_urls: [`${origin}/admin/auth/callback`], enabled_auth_methods: ['google'],
-  allow_registration: false, org_features: { enabled: false },
+  allow_registration: false, '2fa_enabled': true, org_features: { enabled: false },
   login_flow: { email_code_enabled: false, team_selection: 'off' } }));
 
 describe.skipIf(!process.env.DATABASE_URL)('first-party admin debug login durable routes', () => {
@@ -43,13 +43,13 @@ describe.skipIf(!process.env.DATABASE_URL)('first-party admin debug login durabl
     }
   });
   async function source(userId?: string) {
-    const user = userId ? await db.prisma.user.findUniqueOrThrow({ where: { id: userId } })
-      : await db.prisma.user.create({ data: { email: `${randomUUID()}@example.com`, userKey: randomUUID() } });
+    const user = userId ? await db.prisma.user.update({ where: { id: userId }, data: { twoFaEnabled: true } })
+      : await db.prisma.user.create({ data: { email: `${randomUUID()}@example.com`, userKey: randomUUID(), twoFaEnabled: true } });
     await db.prisma.domainRole.upsert({ where: { domain_userId: { domain, userId: user.id } },
       create: { domain, userId: user.id, role: 'SUPERUSER' }, update: { role: 'SUPERUSER' } });
     const refresh = await issueRefreshToken({ userId: user.id, domain, clientId: `admin:${domain}`, configUrl,
       twoFaCompleted: true }, { prisma: db.prisma });
-    const pair = await issueTokenPairForUser({ config, configUrl, userId: user.id, refreshToken: refresh.refreshToken,
+    const pair = await issueTokenPairForUser({ config, configUrl, userId: user.id, refreshToken: refresh.refreshToken, twoFaCompleted: true,
       refreshTokenExpiresInSeconds: refresh.expiresInSeconds }, { prisma: db.prisma, adminPrisma: db.prisma });
     const cookie = `${adminSessionCookieName(pair.accessToken)}=${pair.refreshToken}`;
     return { user, pair, cookie };

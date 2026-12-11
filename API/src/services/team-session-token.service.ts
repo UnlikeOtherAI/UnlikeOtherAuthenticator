@@ -6,7 +6,7 @@ import { AppError } from '../utils/errors.js';
 import type { ClientConfig } from './config.service.js';
 import { sealEnterpriseSecret } from './enterprise-secret.service.js';
 import { lockTokenIssuanceProductPolicy } from './product-team-policy-lock.service.js';
-import { hashRefreshToken } from './refresh-token-replay.service.js';
+import { hashRefreshToken, matchesRefreshClientId } from './refresh-token-replay.service.js';
 import {
   createRefreshTokenFamilyDecisionLock,
   createRefreshTokenRotationPolicyGuard,
@@ -72,7 +72,7 @@ export async function exchangeTeamSessionForTokens(
     const source = await tx.refreshToken.findUnique({ where: {
       tokenHash: hashRefreshToken(params.refreshToken, sharedSecret),
     } });
-    if (!source || source.domain !== params.config.domain || source.clientId !== params.clientId
+    if (!source || source.domain !== params.config.domain || !matchesRefreshClientId(source.clientId, params.clientId)
       || source.revokedAt || source.securityRevokedAt || source.replacedByTokenId
       || source.expiresAt <= now) {
       throw invalidRefreshToken();
@@ -157,6 +157,7 @@ export async function exchangeTeamSessionForTokens(
         config: params.config,
         configUrl: params.configUrl,
         clientId: params.clientId,
+        clientDomainId: params.authenticatedClientDomainId,
         refreshToken: issued.refreshToken,
         refreshTokenExpiresInSeconds: lifetimeSeconds,
         active: target,

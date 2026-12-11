@@ -4,9 +4,10 @@ import { recordIndependentAuthentication, requireAuthenticationEvidence, type Ve
 import type { PrismaClient } from '@prisma/client';
 import { AppError } from '../utils/errors.js';
 
-import { getAuthServiceIdentifier, requireEnv } from '../config/env.js';
+import { getAdminAuthDomain, getAuthServiceIdentifier, requireEnv } from '../config/env.js';
 import { getAdminPrisma } from '../db/prisma.js';
 import { runInTransaction } from '../db/tenant-context.js';
+import { normalizeDomain } from '../utils/domain.js';
 import type { ClientConfig } from './config.service.js';
 import { finalizeAuthenticatedUser } from './access-request-flow.service.js';
 import { lockAndAssertAuthenticationEpoch } from './authentication-epoch.service.js';
@@ -129,7 +130,8 @@ export async function finalizeWithTwoFaPolicy(
   const evidence = params.authMethod === 'sso' && params.authenticationEvidenceId ? await requireAuthenticationEvidence({
     id: params.authenticationEvidenceId, userId: params.userId, credentialEpoch: params.credentialEpoch,
     clientDomain: params.config.domain }, deps?.prisma ?? getAdminPrisma()) : null;
-  const personalFactorCompleted = evidence?.provenance === 'sso' && Boolean(evidence.mfaCompletedAt &&
+  const personalFactorCompleted = normalizeDomain(params.config.domain) !== normalizeDomain(getAdminAuthDomain()) &&
+    evidence?.provenance === 'sso' && Boolean(evidence.mfaCompletedAt &&
     evidence.mfaCompletedAt.getTime() + 600000 > Date.now());
   if ((twoFaPolicy !== 'OFF' || params.managementIntentId || params.machineIntentId) && twoFaEnabled && !personalFactorCompleted) {
     const twofa_token = await signTwoFaChallenge({

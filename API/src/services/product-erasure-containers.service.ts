@@ -10,6 +10,7 @@ import { Prisma, type PrismaClient, type ProductErasurePolicy } from '@prisma/cl
 import { previewEntityDeletion } from './entity-deletion-preview.service.js';
 import { AppError } from '../utils/errors.js';
 import { markDeleting } from './entity-deletion-job.service.js';
+import { refreshClientIdCandidates } from './refresh-token-replay.service.js';
 
 export type Container = { scope: 'TEAM' | 'ORGANISATION'; id: string };
 export async function containerOptions(tx: Prisma.TransactionClient, subject: string, policy: ProductErasurePolicy) {
@@ -41,7 +42,7 @@ export async function containerOptions(tx: Prisma.TransactionClient, subject: st
       if (nativeDomain) {
         const clients = await tx.oAuthClient.findMany({ where: { nativeApp: { identifier: { in: policy.nativeApps } } }, select: { clientId: true } });
         const external = await tx.refreshToken.count({ where: { ...(target.scope === 'TEAM' ? { teamId: target.id } : { orgId: target.id }),
-          domain: nativeDomain, clientId: { notIn: clients.map(c => c.clientId) } } });
+          domain: nativeDomain, clientId: { notIn: refreshClientIdCandidates(clients.map(c => c.clientId)) } } });
         if (external) continue;
       }
       const preview = await previewEntityDeletion(tx as PrismaClient, target.scope, target.id, 'ERASE_REFERENCE');
