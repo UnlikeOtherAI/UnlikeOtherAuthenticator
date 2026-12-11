@@ -9,7 +9,7 @@ import { lockAndAssertAuthenticationEpoch } from './authentication-epoch.service
 import { lockRefreshSessionUserDomain } from './refresh-session-lock.service.js';
 import { lockTokenIssuanceProductPolicy } from './product-team-policy-lock.service.js';
 import { createRefreshTokenRotationPolicyGuard } from './refresh-token-rotation-policy.service.js';
-import { hashRefreshToken, matchesRefreshClientId } from './refresh-token-replay.service.js';
+import { digestRefreshClientId, hashRefreshToken, matchesRefreshClientId } from './refresh-token-replay.service.js';
 import { issueRefreshToken } from './refresh-token.service.js';
 import { issueTokenPairForUser } from './token.service.js';
 import { requiresExactAuthorizationTeam } from './required-team-placement.service.js';
@@ -91,7 +91,7 @@ export async function issueDebugLogin(
       sourceAssurance?.expiresAt.getTime() ?? Infinity));
     await tx.debugLoginGrant.create({ data: {
       tokenHash: digest(token), sourceFamilyId: source.familyId, userId: source.userId,
-      tokenVersion: user.tokenVersion, domain: source.domain, clientId: source.clientId,
+      tokenVersion: user.tokenVersion, domain: source.domain, clientId: digestRefreshClientId(source.clientId),
       configUrl: source.configUrl, orgId: source.orgId, teamId: source.teamId,
       expiresAt, createdAt: now,
     } });

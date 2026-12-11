@@ -14,9 +14,9 @@ function isValidProxyEntry(entry: string): boolean {
   const version = isIP(parts[0]);
   if (!version) return false;
   if (parts.length === 1) return true;
-  if (!/^\d+$/.test(parts[1])) return false;
+  if (!/^(0|[1-9]\d*)$/.test(parts[1])) return false;
   const prefix = Number(parts[1]);
-  return prefix >= 0 && prefix <= (version === 4 ? 32 : 128);
+  return prefix >= 1 && prefix <= (version === 4 ? 32 : 128);
 }
 
 export function resolveTrustProxy(env: Pick<Env, 'TRUST_PROXY'>): string[] {
