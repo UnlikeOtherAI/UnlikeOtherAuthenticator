@@ -229,6 +229,7 @@ The React implementation should translate those templates into reusable componen
 
 All secrets and configuration live in environment variables. Nothing is hardcoded.
 
+- `TRUST_PROXY` — optional comma-separated trusted proxy IPs, CIDRs, or Fastify named ranges (`loopback`, `linklocal`, `uniquelocal`). Defaults to `loopback,linklocal`; self-hosted deployments must pin their actual proxy network so rate limits and login/audit logs see the real client IP
 - `SHARED_SECRET` — the single global shared secret for domain hashing and client-domain access tokens
 - `AUTH_SERVICE_IDENTIFIER` — optional internal auth-service issuer/audience override for service-issued tokens; defaults to the `PUBLIC_BASE_URL` host and is not required in client config JWTs
 - `ADMIN_AUTH_DOMAIN` — domain whose superuser access tokens may access the Admin panel; defaults to the resolved auth service identifier

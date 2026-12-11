@@ -31,6 +31,7 @@ const EnvSchema = z
     NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
     HOST: z.string().default('127.0.0.1'),
     PORT: z.coerce.number().int().positive().default(3000),
+    TRUST_PROXY: z.string().min(1).optional(),
     // Public origin used when generating links sent by email (magic links, verification, reset).
     // If unset, we fall back to `http://${HOST}:${PORT}`.
     PUBLIC_BASE_URL: z.string().min(1).optional(),

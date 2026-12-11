@@ -95,7 +95,7 @@ describe('exchangeAuthorizationCodeForTokens (unit)', () => {
       userId: 'user-1',
       email: 'user@example.com',
       domain: config.domain,
-      clientId,
+      clientId: config.domain,
       role: 'user',
       org: {
         org_id: 'org-1',
@@ -167,7 +167,7 @@ describe('exchangeAuthorizationCodeForTokens (unit)', () => {
       userId: 'user-2',
       email: 'user2@example.com',
       domain: config.domain,
-      clientId,
+      clientId: config.domain,
       role: 'user',
     });
     expect(claims.org).toBeUndefined();
@@ -239,7 +239,7 @@ describe('exchangeAuthorizationCodeForTokens (unit)', () => {
       userId: 'user-3',
       email: 'user3@example.com',
       domain: config.domain,
-      clientId,
+      clientId: config.domain,
       role: 'user',
     });
     expect(claims.org).toBeUndefined();
