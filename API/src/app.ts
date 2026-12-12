@@ -15,6 +15,7 @@ import {
   isTariffSnapshotJwksEnabled,
   requireEnv,
 } from './config/env.js';
+import { resolveTrustProxy } from './config/trust-proxy.js';
 import { connectPrisma, disconnectPrisma } from './db/prisma.js';
 import { registerErrorHandler } from './middleware/error-handler.js';
 import { registerProductApiBulkhead } from './middleware/product-api-bulkhead.js';
@@ -50,9 +51,9 @@ export async function createApp(): Promise<FastifyInstance> {
   }
 
   const app = fastify({
-    // Cloud Run's local ingress proxy and local development reverse proxies.
     // Public direct peers must never be trusted based only on their hop count.
-    trustProxy: ['loopback', 'linklocal'],
+    // Defaults to Cloud Run/local proxies; self-hosted deployments pin their own proxy IPs/CIDRs.
+    trustProxy: resolveTrustProxy(env),
     // Defence-in-depth caps. The only request body we expect anywhere near this size
     // is the signed config JWT (capped to 64 KiB at the fetch layer). Per-route
     // `bodyLimit` overrides exist where larger bodies are legitimate (e.g. `/email/send`).

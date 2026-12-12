@@ -23,7 +23,7 @@ vi.mock('../../src/services/billing-sms-refund-recovery.service.js', async (orig
 }));
 const secret = 'synthetic-admin-secret-with-enough-length'; const domain = 'admin.example.com';
 async function token(role = 'superuser', tokenDomain = domain, key = secret) {
-  return new SignJWT({ email: 'operator@example.test', domain: tokenDomain, role, client_id: 'admin', tv: 0 })
+  return new SignJWT({ email: 'operator@example.test', domain: tokenDomain, role, twofa: true, client_id: 'admin', tv: 0 })
     .setProtectedHeader({ alg: 'HS256' }).setSubject('admin-1').setIssuer('test-uoa')
     .setAudience(ACCESS_TOKEN_AUDIENCE).setIssuedAt().setExpirationTime('30m').sign(new TextEncoder().encode(key));
 }

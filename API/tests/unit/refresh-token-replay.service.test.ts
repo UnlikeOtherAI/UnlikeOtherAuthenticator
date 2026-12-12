@@ -39,6 +39,17 @@ describe('refresh response-loss replay recovery', () => {
     expect([...store.rows.values()].every((row) => !('rawToken' in row))).toBe(true);
   });
 
+  it('replays a legacy plaintext predecessor after its successor was digested', async () => {
+    const issuedAt = new Date('2026-07-22T10:00:00.000Z');
+    const { initial, store } = await fixture(issuedAt);
+    const rotated = await exchange(store, initial.refreshToken, new Date(issuedAt.getTime() + 1_000));
+    store.byRawToken(initial.refreshToken).clientId = context.clientId;
+
+    await expect(exchange(store, initial.refreshToken, new Date(issuedAt.getTime() + 2_000)))
+      .resolves.toMatchObject({ refreshToken: rotated.refreshToken, replayed: true });
+    expect(store.userUpdate).not.toHaveBeenCalled();
+  });
+
   it('follows a verified multi-hop chain to the current live descendant', async () => {
     const issuedAt = new Date('2026-07-22T10:00:00.000Z');
     const { initial, store } = await fixture(issuedAt);

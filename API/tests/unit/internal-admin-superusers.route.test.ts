@@ -23,6 +23,7 @@ async function accessToken(role: 'superuser' | 'user'): Promise<string> {
     domain: adminDomain,
     client_id: `admin:${adminDomain}`,
     role,
+    twofa: true,
     tv: 0,
   })
     .setProtectedHeader({ alg: 'HS256' })

@@ -60,6 +60,9 @@ function assertAdminConfigPolicy(config: ClientConfig): void {
   if (config.allow_registration !== registrationEnabled) {
     throw new AppError('INTERNAL', 500, 'ADMIN_CONFIG_REGISTRATION_GATE_MISMATCH');
   }
+  if (config['2fa_enabled'] !== true) {
+    throw new AppError('INTERNAL', 500, 'ADMIN_CONFIG_TWOFA_REQUIRED');
+  }
 
   if (registrationEnabled) {
     const expectedDomains = bootstrapEmailDomains();

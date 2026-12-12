@@ -8,6 +8,7 @@ import { runInTransaction } from '../db/tenant-context.js';
 import { AppError } from '../utils/errors.js';
 import {
   deriveRefreshTokenSuccessor,
+  digestRefreshClientId,
   hashRefreshToken,
   matchesRefreshTokenContext,
   REFRESH_TOKEN_REPLAY_GRACE_MS,
@@ -205,7 +206,7 @@ async function createRefreshTokenRecord(
       parentTokenId: params.parentTokenId,
       userId: params.userId,
       domain: params.domain,
-      clientId: params.clientId,
+      clientId: digestRefreshClientId(params.clientId),
       configUrl: params.configUrl,
       orgId: params.orgId ?? null,
       teamId: params.teamId ?? null,

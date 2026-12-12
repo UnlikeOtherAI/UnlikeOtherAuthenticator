@@ -8,6 +8,8 @@ import type { ClientConfig } from './config.service.js';
 import { EMAIL_TOKEN_TTL_MS } from '../config/constants.js';
 import { getAdminAuthDomain, getAdminBootstrapEmails, getEnv, requireEnv } from '../config/env.js';
 import { getPrisma } from '../db/prisma.js';
+import { normalizeDomain } from '../utils/domain.js';
+import { isAdminSuperuserBootstrap } from './domain-role.service.js';
 import { buildUserIdentity } from './user-scope.service.js';
 import { extractEmailTheme } from './email-theme.service.js';
 import {
@@ -18,7 +20,6 @@ import {
   sendRegistrationVerificationEmail,
 } from './email.service.js';
 import { extractEmailDomain } from '../utils/email-domain.js';
-import { normalizeDomain } from '../utils/domain.js';
 import { generateEmailToken, hashEmailToken } from '../utils/verification-token.js';
 import { isPrincipalBannedForRegistration } from './ban-policy.service.js';
 
@@ -204,9 +205,14 @@ export async function requestRegistrationInstructions(
     return { status: 'existing_user' };
   }
 
+  const adminDomain = normalizeDomain(params.config.domain) === normalizeDomain(getAdminAuthDomain(env));
+  const adminBootstrap = !existing && adminDomain && env.ADMIN_REGISTRATION_ENABLED === true && params.config.enabled_auth_methods.includes('email_password')
+    ? await isAdminSuperuserBootstrap({ env, prisma, domain: params.config.domain, email })
+    : false;
   if (
     !existing &&
-    !params.requestAccess &&
+    !adminBootstrap &&
+    (adminDomain || !params.requestAccess) &&
     !isNewUserEmailRegistrationAllowed({
       email,
       config: params.config,

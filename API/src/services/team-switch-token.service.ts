@@ -134,6 +134,7 @@ export async function exchangeTeamSwitchForTokens(
         config: params.config,
         configUrl: params.configUrl,
         clientId: params.clientId,
+        clientDomainId: params.authenticatedClientDomainId,
         refreshToken: rotated.refreshToken,
         refreshTokenExpiresInSeconds: rotated.expiresInSeconds,
         active: targetTeam,

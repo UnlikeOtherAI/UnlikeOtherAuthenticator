@@ -10,6 +10,7 @@ environment=$1
 stack="uoa-$environment"
 repo="/srv/$stack"
 env_file="$repo/deploy/server/.env"
+db_env_file="$repo/deploy/server/db.env"
 trusted_dir=/etc/uoa/deploy
 trusted_compose="$trusted_dir/docker-compose.yml"
 caddy_snippet="$trusted_dir/caddy/$environment.caddy"
@@ -27,7 +28,7 @@ if [[ -t 0 ]]; then
   exit 1
 fi
 
-for command in cmp docker flock git gzip rsync sha256sum tar; do
+for command in cmp docker flock git gzip head rsync sha256sum stat tar; do
   command -v "$command" >/dev/null 2>&1 || { echo "$command is required." >&2; exit 1; }
 done
 
@@ -43,6 +44,9 @@ require_trusted_file() {
   fi
 }
 
+require_trusted_file /usr/local/lib/uoa-release-archive.sh
+# shellcheck source=deploy/server/release-archive.sh
+source /usr/local/lib/uoa-release-archive.sh
 require_trusted_file "$trusted_compose"
 require_trusted_file "$trusted_dir/postgres/00-create-runtime-roles.sh"
 require_trusted_file "$caddy_snippet"
@@ -53,6 +57,7 @@ bundle_tmp="$(mktemp -d "/srv/$stack-bundle.XXXXXX")"
 release_archive=""
 release_tmp="$(mktemp -d "/srv/$stack-release.XXXXXX")"
 env_backup=""
+db_env_backup=""
 caddy_tmp=""
 caddy_backup=""
 
@@ -61,56 +66,49 @@ cleanup() {
   rm -rf "$bundle_tmp"
   rm -rf "$release_tmp"
   [[ -z "$env_backup" ]] || rm -f "$env_backup"
+  [[ -z "$db_env_backup" ]] || rm -f "$db_env_backup"
   [[ -z "$caddy_tmp" ]] || rm -f "$caddy_tmp"
   [[ -z "$caddy_backup" ]] || rm -f "$caddy_backup"
 }
 trap cleanup EXIT
 
-cat > "$deploy_bundle"
+max_deploy_bundle_bytes=$((100 * 1024 * 1024))
+head -c "$((max_deploy_bundle_bytes + 1))" > "$deploy_bundle"
+if [[ "$(stat -c %s "$deploy_bundle")" -gt "$max_deploy_bundle_bytes" ]]; then
+  echo "Deployment bundle exceeds the 100 MiB limit." >&2
+  exit 1
+fi
 gzip -t "$deploy_bundle"
 if ! tar -tzf "$deploy_bundle" | awk '
   /^\// || $0 == ".." || /^\.\.\// || /\/\.\.(\/|$)/ { exit 1 }
-  $0 != "uoa-release.tar.gz" && $0 != "uoa-runtime.env" { exit 1 }
+  $0 != "uoa-release.tar.gz" && $0 != "uoa-release-commit" && $0 != "uoa-runtime.env" && $0 != "uoa-db.env" { exit 1 }
 '; then
   echo "Deployment bundle contains an unsafe or unexpected path." >&2
   exit 1
 fi
-if [[ "$(tar -tzf "$deploy_bundle" | wc -l | tr -d ' ')" != "2" ]]; then
+if [[ "$(tar -tzf "$deploy_bundle" | wc -l | tr -d ' ')" != "4" ]]; then
   echo "Deployment bundle must contain exactly the release and runtime environment." >&2
   exit 1
 fi
-if tar -tvzf "$deploy_bundle" | awk '/^[lh]/ { found=1 } END { exit found ? 0 : 1 }'; then
-  echo "Deployment bundle contains a symbolic or hard link." >&2
-  exit 1
-fi
-tar -xzf "$deploy_bundle" -C "$bundle_tmp"
+max_uncompressed_bundle_bytes=$((512 * 1024 * 1024))
+assert_safe_archive_members "$deploy_bundle" "$max_uncompressed_bundle_bytes"
+tar --no-same-owner --no-same-permissions -xzf "$deploy_bundle" -C "$bundle_tmp"
 release_archive="$bundle_tmp/uoa-release.tar.gz"
+release_commit="$bundle_tmp/uoa-release-commit"
 runtime_env="$bundle_tmp/uoa-runtime.env"
-if [[ ! -f "$release_archive" || -L "$release_archive" || ! -f "$runtime_env" || -L "$runtime_env" ]]; then
+db_env="$bundle_tmp/uoa-db.env"
+if [[ ! -f "$release_archive" || -L "$release_archive" || ! -f "$release_commit" || -L "$release_commit" || ! -f "$runtime_env" || -L "$runtime_env" || ! -f "$db_env" || -L "$db_env" ]]; then
   echo "Deployment bundle entries must be regular files." >&2
   exit 1
 fi
-if [[ "$(stat -c %a "$runtime_env")" != "600" ]]; then
-  echo "Runtime environment must have mode 0600 before transport." >&2
+if [[ "$(stat -c %a "$runtime_env")" != "600" || "$(stat -c %a "$db_env")" != "600" ]]; then
+  echo "Runtime environments must have mode 0600 before transport." >&2
   exit 1
 fi
 
-gzip -t "$release_archive"
 release_archive_sha256="$(sha256sum "$release_archive" | awk '{print $1}')"
 release_sha="$(gzip -dc "$release_archive" | git get-tar-commit-id || true)"
-if [[ ! "$release_sha" =~ ^[0-9a-f]{40}$ ]]; then
-  echo "Release archive has no valid Git commit identity." >&2
-  exit 1
-fi
-if ! tar -tzf "$release_archive" | awk '/^\// || $0 == ".." || /^\.\.\// || /\/\.\.(\/|$)/ || $0 == ".git" || /^\.git\// { exit 1 }'; then
-  echo "Release archive contains an unsafe path." >&2
-  exit 1
-fi
-if tar -tvzf "$release_archive" | awk '/^[lh]/ { found=1 } END { exit found ? 0 : 1 }'; then
-  echo "Release archive contains a symbolic or hard link." >&2
-  exit 1
-fi
-tar -xzf "$release_archive" -C "$release_tmp"
+verify_release_archive "$release_archive" "$release_commit" "$release_tmp"
 for required in Dockerfile package.json pnpm-lock.yaml docker/start-production.sh; do
   [[ -f "$release_tmp/$required" && ! -L "$release_tmp/$required" ]] || {
     echo "Release is missing $required." >&2
@@ -126,13 +124,19 @@ mkdir -p "$repo/deploy/server"
 rsync -a --delete \
   --exclude '/.git' \
   --exclude '/deploy/server/.env' \
+  --exclude '/deploy/server/db.env' \
   "$release_tmp/" "$repo/"
 
 if [[ -f "$env_file" && ! -L "$env_file" ]]; then
   env_backup="$(mktemp)"
   cp "$env_file" "$env_backup"
 fi
+if [[ -f "$db_env_file" && ! -L "$db_env_file" ]]; then
+  db_env_backup="$(mktemp)"
+  cp "$db_env_file" "$db_env_backup"
+fi
 install -o root -g root -m 600 "$runtime_env" "$env_file"
+install -o root -g root -m 600 "$db_env" "$db_env_file"
 
 export UOA_RELEASE_SHA="$release_sha"
 export UOA_STACK="$stack"
@@ -144,6 +148,9 @@ rollback_api() {
   if [[ "$old_sha" =~ ^[0-9a-f]{40}$ ]] && docker image inspect "$stack-api:$old_sha" >/dev/null 2>&1; then
     if [[ -n "$env_backup" ]]; then
       install -o root -g root -m 600 "$env_backup" "$env_file"
+    fi
+    if [[ -n "$db_env_backup" ]]; then
+      install -o root -g root -m 600 "$db_env_backup" "$db_env_file"
     fi
     export UOA_RELEASE_SHA="$old_sha"
     "${compose[@]}" up -d --no-deps --force-recreate api || true
@@ -213,6 +220,8 @@ caddy_tmp=""
 caddy_backup=""
 rm -f "$env_backup"
 env_backup=""
+rm -f "$db_env_backup"
+db_env_backup=""
 
 docker image ls --format '{{.Repository}}:{{.Tag}}' \
   | awk -F: -v repo="$stack-api" -v current="$release_sha" -v previous="$old_sha" \

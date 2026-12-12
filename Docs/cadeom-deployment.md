@@ -37,7 +37,9 @@ It also holds the runtime inputs under their application names:
 
 The non-secret environment variable `ADMIN_REGISTRATION_ENABLED` defaults to `false`. An operator
 sets it to `true` only while the allowlisted initial administrator completes verified email/password
-registration, then returns it to `false` and redeploys.
+registration, then returns it to `false` and redeploys. Set the non-secret `TRUST_PROXY` variable to
+the exact Caddy/Docker proxy network or CIDR so API rate limits and login/audit logs see the real
+client address; do not leave the Cloud Run/local default on the self-hosted stack.
 
 The private key belongs only to that environment's forced-command deploy account. It is not a
 personal operator key and cannot obtain an interactive shell.
@@ -49,10 +51,17 @@ JWKS and signed, registration-disabled Admin config from the private config-sign
 the runtime environment only inside the live SSH stream, and installs it as
 `/srv/uoa-<environment>/deploy/server/.env`, owned by root with mode `0600`. It is never uploaded as
 an Actions artifact or printed. Generate independent secrets and signing keys for every
-environment. The signed Admin config enables only `email_password`; Google is disabled.
+environment. Secrets containing `$` are rejected before deployment because Compose interpolation can
+alter them; generate URL-safe/base64 secret material instead. Database passwords are additionally
+URL-encoded into connection strings, and the Compose services consume the rendered file through
+`env_file:` rather than raw password interpolation. The signed Admin config enables only
+`email_password`; Google is disabled.
 `ADMIN_BOOTSTRAP_EMAILS` is pinned to `jeromej@cadeom.com` before the first admin login. While the
-registration gate is open, the API additionally enforces that exact email allowlist; another
-`cadeom.com` address cannot create an Admin identity.
+registration gate is open, the API enforces that exact email allowlist for the initial SUPERUSER,
+including `request_access=true`, email-link/token completion, and concurrent first-login attempts.
+Another `cadeom.com` address cannot create the initial Admin identity or win the bootstrap role race.
+After the first SUPERUSER exists, the gate must be closed; later Admin access is granted only through
+the existing Super-users administration path.
 
 The environment file must never be committed. The deployment receiver refuses to start without it.
 
@@ -70,12 +79,21 @@ root-owned Compose/Caddy/PostgreSQL bootstrap files, and no general remote shell
 
 ## Release and rollback
 
-The workflow sends a two-file deployment bundle containing the `git archive` and mode-`0600`
-runtime environment. The receiver rejects unexpected paths and links, verifies the commit identity,
-builds an image labelled with that 40-character SHA, starts the isolated database, runs migrations
+The workflow sends a four-file deployment bundle containing the `git archive`, its raw Git commit
+object, the mode-`0600` API environment, and a separate mode-`0600` DB-only environment. The receiver caps bundle/content sizes and rejects
+unexpected paths, links, devices, FIFOs, sockets, setuid/setgid members, and duplicate entries. It
+verifies the commit object SHA and the extracted tree hash before syncing source, builds an image
+labelled with that 40-character SHA, starts the isolated database, runs migrations
 during API startup, verifies `/health`, validates and reloads Caddy, and retains the previous image
 and environment for rollback. Caddy is changed only after the new API is healthy.
 
 Deployments are manual, main-branch-only and limited to the cadeom release owners. Development is
 integrated first. Staging and production remain standalone providers until their separate cutovers
 are reviewed and approved.
+
+## Identity database recovery
+
+The UOA schema, migration, RLS, validation, and restore requirements are documented in
+[the identity database backup and restore runbook](./cadeom-restore-runbook.md). cadeom owns the
+scheduled backup mechanism, durable storage, and a tested restore onto a clean environment. Do not
+claim G11 readiness until that cadeom-operated restore drill and its evidence are complete.

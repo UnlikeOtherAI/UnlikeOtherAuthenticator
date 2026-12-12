@@ -386,11 +386,11 @@ The first-party Admin UI is served from [/admin](/admin). It dogfoods the same a
 - \`/admin/login\` redirects into \`/auth\` with PKCE.
 - The admin config is served from \`/internal/admin/config\` and verified against the public JWKS at \`/.well-known/jwks.json\`.
 - The admin config uses the admin domain and exactly the method selected by
-  \`ADMIN_AUTH_METHOD\`. Registration is operator-gated and must be closed after any
-  allowlisted bootstrap administrator is verified.
+  \`ADMIN_AUTH_METHOD\`, with \`2fa_enabled: true\`. Registration is operator-gated and must be closed after any
+  allowlisted bootstrap administrator is verified. Unenrolled operators must complete TOTP setup before code issuance.
 - \`/admin/auth/callback\` exchanges the authorization code at \`POST /internal/admin/token\`.
-- Admin access tokens are signed with \`ADMIN_ACCESS_TOKEN_SECRET\`.
-- Only \`role: "superuser"\` tokens for \`ADMIN_AUTH_DOMAIN\` can access \`/internal/admin/*\`. The sole exception is the feature-flag/kill-switch/apps-list subset, which **also** accepts a scoped **Admin API key** (\`X-API-Key\`) for terminal/CI use — see "Admin API keys" below.
+- Admin access tokens are signed with \`ADMIN_ACCESS_TOKEN_SECRET\` and carry \`twofa: true\` only after completed interactive TOTP proof.
+- Only \`role: "superuser"\` tokens with \`twofa: true\` for \`ADMIN_AUTH_DOMAIN\` can access \`/internal/admin/*\`. The sole exception is the feature-flag/kill-switch/apps-list subset, which **also** accepts a scoped **Admin API key** (\`X-API-Key\`) for terminal/CI use — see "Admin API keys" below.
 - \`ADMIN_AUTH_DOMAIN\` defaults to the resolved auth service identifier (inferred from \`PUBLIC_BASE_URL\` unless \`AUTH_SERVICE_IDENTIFIER\` overrides it).
 - DB-backed deployments also require a \`SUPERUSER\` row in \`domain_roles\` for that admin domain.
 

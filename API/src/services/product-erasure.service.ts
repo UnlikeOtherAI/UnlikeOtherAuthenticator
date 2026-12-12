@@ -8,6 +8,7 @@ import { normalizeDomain } from '../utils/domain.js';
 import { AppError } from '../utils/errors.js';
 import { verifyDomainAuthToken } from './domain-secret.service.js';
 import { lockProductTeamPolicyShared } from './product-team-policy-lock.service.js';
+import { refreshClientIdCandidates } from './refresh-token-replay.service.js';
 
 type Db = Prisma.TransactionClient;
 export async function enabledProduct(db: Db, id: string) {
@@ -64,7 +65,8 @@ export async function commitProductErasure(db: Db, subject: string, policy: Prod
   const clients = await db.oAuthClient.findMany({ where: { nativeApp: { identifier: { in: policy.nativeApps } } }, select: { clientId: true } });
   const domain = { in: policy.domains };
   const clientIds = { in: clients.map(client => client.clientId) };
-  await db.refreshToken.updateMany({ where: { userId: subject, revokedAt: null, OR: [{ domain }, { clientId: clientIds }] },
+  const refreshClientIds = { in: refreshClientIdCandidates(clients.map(client => client.clientId)) };
+  await db.refreshToken.updateMany({ where: { userId: subject, revokedAt: null, OR: [{ domain }, { clientId: refreshClientIds }] },
     data: { revokedAt: new Date() } });
   for (const clientDomain of policy.domains) {
     await revokeEnterpriseScope({ clientDomain, scope: 'user', userId: subject, revision: policy.revision }, db);

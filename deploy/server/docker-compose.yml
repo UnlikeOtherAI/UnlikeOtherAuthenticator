@@ -2,12 +2,10 @@ services:
   postgres:
     image: postgres:17.6-alpine@sha256:ef257d85f76e48da1c64832459b59fcaba1a4dac97bf5d7450c77753542eee94
     restart: unless-stopped
+    env_file: db.env
     environment:
       POSTGRES_DB: uoa
       POSTGRES_USER: postgres
-      POSTGRES_PASSWORD: ${POSTGRES_ROOT_PASSWORD:?POSTGRES_ROOT_PASSWORD is required}
-      UOA_APP_DB_PASSWORD: ${UOA_APP_DB_PASSWORD:?UOA_APP_DB_PASSWORD is required}
-      UOA_ADMIN_DB_PASSWORD: ${UOA_ADMIN_DB_PASSWORD:?UOA_ADMIN_DB_PASSWORD is required}
     volumes:
       - postgres_data:/var/lib/postgresql/data
       - /etc/uoa/deploy/postgres/00-create-runtime-roles.sh:/docker-entrypoint-initdb.d/00-create-runtime-roles.sh:ro
@@ -28,35 +26,11 @@ services:
         UOA_RELEASE_SHA: ${UOA_RELEASE_SHA:?UOA_RELEASE_SHA must come from a verified release archive}
     image: ${UOA_STACK:?UOA_STACK is required}-api:${UOA_RELEASE_SHA:?UOA_RELEASE_SHA must come from a verified release archive}
     restart: unless-stopped
+    env_file: .env
     environment:
       NODE_ENV: production
       HOST: 0.0.0.0
       PORT: '3000'
-      PUBLIC_BASE_URL: ${PUBLIC_BASE_URL:?PUBLIC_BASE_URL is required}
-      AUTH_SERVICE_IDENTIFIER: ${AUTH_SERVICE_IDENTIFIER:?AUTH_SERVICE_IDENTIFIER is required}
-      ADMIN_AUTH_DOMAIN: ${ADMIN_AUTH_DOMAIN:?ADMIN_AUTH_DOMAIN is required}
-      ADMIN_AUTH_METHOD: ${ADMIN_AUTH_METHOD:-email_password}
-      ADMIN_BOOTSTRAP_EMAILS: ${ADMIN_BOOTSTRAP_EMAILS:?ADMIN_BOOTSTRAP_EMAILS is required}
-      ADMIN_REGISTRATION_ENABLED: ${ADMIN_REGISTRATION_ENABLED:-false}
-      ADMIN_ACCESS_TOKEN_SECRET: ${ADMIN_ACCESS_TOKEN_SECRET:?ADMIN_ACCESS_TOKEN_SECRET is required}
-      ADMIN_CONFIG_JWT: ${ADMIN_CONFIG_JWT:?ADMIN_CONFIG_JWT is required}
-      CONFIG_JWKS_URL: ${CONFIG_JWKS_URL:?CONFIG_JWKS_URL is required}
-      CONFIG_JWKS_JSON: ${CONFIG_JWKS_JSON:?CONFIG_JWKS_JSON is required}
-      SHARED_SECRET: ${SHARED_SECRET:?SHARED_SECRET is required}
-      DATABASE_URL: postgresql://uoa_app_login:${UOA_APP_DB_PASSWORD}@postgres:5432/uoa?connection_limit=3
-      DATABASE_ADMIN_URL: postgresql://uoa_admin_login:${UOA_ADMIN_DB_PASSWORD}@postgres:5432/uoa?connection_limit=2
-      EMAIL_PROVIDER: ${EMAIL_PROVIDER:-disabled}
-      EMAIL_FROM: ${EMAIL_FROM:-}
-      EMAIL_REPLY_TO: ${EMAIL_REPLY_TO:-}
-      SMTP_HOST: ${SMTP_HOST:-}
-      SMTP_PORT: ${SMTP_PORT:-}
-      SMTP_SECURE: ${SMTP_SECURE:-}
-      SMTP_USER: ${SMTP_USER:-}
-      SMTP_PASSWORD: ${SMTP_PASSWORD:-}
-      SENDGRID_API_KEY: ${SENDGRID_API_KEY:-}
-      ACCESS_TOKEN_TTL: ${ACCESS_TOKEN_TTL:-30m}
-      REFRESH_TOKEN_TTL_DAYS: ${REFRESH_TOKEN_TTL_DAYS:-30}
-      LOG_RETENTION_DAYS: ${LOG_RETENTION_DAYS:-90}
       AUTH_ACCESS_STATUS_ENABLED: 'false'
       DEBUG_ENABLED: 'false'
       AI_TRANSLATION_PROVIDER: disabled

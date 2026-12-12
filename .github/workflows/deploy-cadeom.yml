@@ -36,6 +36,7 @@ jobs:
       UOA_APP_DB_PASSWORD: ${{ secrets.UOA_APP_DB_PASSWORD }}
       UOA_ADMIN_DB_PASSWORD: ${{ secrets.UOA_ADMIN_DB_PASSWORD }}
       ADMIN_REGISTRATION_ENABLED: ${{ vars.ADMIN_REGISTRATION_ENABLED || 'false' }}
+      TRUST_PROXY: ${{ vars.TRUST_PROXY || 'loopback,linklocal' }}
       EMAIL_PROVIDER: ${{ secrets.EMAIL_PROVIDER }}
       EMAIL_FROM: ${{ secrets.EMAIL_FROM }}
       EMAIL_REPLY_TO: ${{ secrets.EMAIL_REPLY_TO }}
@@ -76,6 +77,8 @@ jobs:
           set -Eeuo pipefail
           git archive --format=tar.gz --output="$RUNNER_TEMP/uoa-release.tar.gz" "$GITHUB_SHA"
           test "$(gzip -dc "$RUNNER_TEMP/uoa-release.tar.gz" | git get-tar-commit-id)" = "$GITHUB_SHA"
+          git cat-file commit "$GITHUB_SHA" > "$RUNNER_TEMP/uoa-release-commit"
+          test "$(git hash-object -t commit "$RUNNER_TEMP/uoa-release-commit")" = "$GITHUB_SHA"
 
       - name: Configure locked-down SSH transport
         shell: bash
@@ -107,9 +110,9 @@ jobs:
             *) exit 2 ;;
           esac
 
-          node deploy/server/render-runtime-env.mjs "$public_origin" "$RUNNER_TEMP/uoa-runtime.env"
+          node deploy/server/render-runtime-env.mjs "$public_origin" "$RUNNER_TEMP/uoa-runtime.env" "$RUNNER_TEMP/uoa-db.env"
           tar -C "$RUNNER_TEMP" -czf "$RUNNER_TEMP/uoa-deploy-bundle.tar.gz" \
-            uoa-release.tar.gz uoa-runtime.env
+            uoa-release.tar.gz uoa-release-commit uoa-runtime.env uoa-db.env
 
           ssh -i "$RUNNER_TEMP/uoa-deploy-key" \
             -o BatchMode=yes \

@@ -16,7 +16,7 @@ const body = { product: 'nessie', source_domain: 'api.nessie.works',
   ledger_audience: 'https://ledger.unlikeotherai.com' };
 async function token(role = 'superuser', tokenDomain = domain, key = adminSecret) {
   return new SignJWT({ email: 'operator@example.test', domain: tokenDomain,
-    role, client_id: 'test-admin', tv: 0 }).setProtectedHeader({ alg: 'HS256' })
+    role, client_id: 'test-admin', twofa: true, tv: 0 }).setProtectedHeader({ alg: 'HS256' })
     .setSubject('user-admin').setIssuer(issuer).setAudience(ACCESS_TOKEN_AUDIENCE)
     .setIssuedAt().setExpirationTime('30m').sign(new TextEncoder().encode(key));
 }

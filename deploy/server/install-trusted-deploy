@@ -16,10 +16,19 @@ source_dir="$(cd "$(dirname "$0")" && pwd)"
 deploy_user="uoa-$environment-deploy"
 
 test -s "$public_key_file"
-grep -Eq '^ssh-ed25519 [A-Za-z0-9+/=]+ github-actions-uoa-' "$public_key_file"
+mapfile -t public_key_lines < "$public_key_file"
+if [[ "${#public_key_lines[@]}" != "1" ]]; then
+  echo "The public key file must contain exactly one Ed25519 key." >&2
+  exit 1
+fi
+if [[ ! "${public_key_lines[0]}" =~ ^ssh-ed25519[[:space:]][A-Za-z0-9+/=]+[[:space:]]github-actions-uoa-[[:graph:]]+$ ]]; then
+  echo "The public key must be one Ed25519 key with no embedded options." >&2
+  exit 1
+fi
 
 install -d -o root -g root -m 755 /etc/uoa/deploy/caddy /etc/uoa/deploy/postgres
 install -o root -g root -m 755 "$source_dir/uoa-deploy" /usr/local/sbin/uoa-deploy
+install -o root -g root -m 644 "$source_dir/release-archive.sh" /usr/local/lib/uoa-release-archive.sh
 install -o root -g root -m 644 "$source_dir/docker-compose.yml" /etc/uoa/deploy/docker-compose.yml
 install -o root -g root -m 755 "$source_dir/postgres/00-create-runtime-roles.sh" /etc/uoa/deploy/postgres/00-create-runtime-roles.sh
 install -o root -g root -m 644 "$source_dir/caddy/$environment.caddy" "/etc/uoa/deploy/caddy/$environment.caddy"
@@ -27,13 +36,14 @@ install -o root -g root -m 644 "$source_dir/caddy/$environment.caddy" "/etc/uoa/
 if ! id "$deploy_user" >/dev/null 2>&1; then
   useradd --create-home --shell /bin/bash "$deploy_user"
 fi
-install -d -o "$deploy_user" -g "$deploy_user" -m 700 "/home/$deploy_user/.ssh"
+install -d -o root -g root -m 755 "/home/$deploy_user"
+install -d -o root -g "$deploy_user" -m 750 "/home/$deploy_user/.ssh"
 {
   printf 'restrict,command="sudo -n /usr/local/sbin/uoa-deploy %s" ' "$environment"
-  cat "$public_key_file"
+  printf '%s\n' "${public_key_lines[0]}"
 } > "/home/$deploy_user/.ssh/authorized_keys"
-chown "$deploy_user:$deploy_user" "/home/$deploy_user/.ssh/authorized_keys"
-chmod 600 "/home/$deploy_user/.ssh/authorized_keys"
+chown "root:$deploy_user" "/home/$deploy_user/.ssh/authorized_keys"
+chmod 640 "/home/$deploy_user/.ssh/authorized_keys"
 
 printf '%s ALL=(root) NOPASSWD: /usr/local/sbin/uoa-deploy %s\n' "$deploy_user" "$environment" \
   > "/etc/sudoers.d/$deploy_user"

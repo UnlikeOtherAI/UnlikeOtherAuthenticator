@@ -66,6 +66,7 @@ The tree below reflects the current `API/src` layout. It is a snapshot — when 
       billing-env-validation.ts — Tariff, Stripe, and Ledger collector startup invariants
       constants.ts          — App-wide constants (token TTL defaults, retention defaults)
       env.ts                — Environment variable loading and validation
+      trust-proxy.ts        — Trusted proxy IP/CIDR parsing for self-hosted and Cloud Run ingress
       jwt.ts                — JWT signing/verification configuration
     /db
       prisma.ts             — Prisma client construction (anonymous + tenant-scoped)

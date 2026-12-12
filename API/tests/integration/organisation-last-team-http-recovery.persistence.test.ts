@@ -47,7 +47,7 @@ describe.skipIf(!process.env.DATABASE_URL)('last TEAM deletion to exact-team sig
       const url=new URL(typeof input==='string'||input instanceof URL?input:input.url);
       return url.hostname==='127.0.0.1'?actualFetch(input,init):configFetch(input);
     });
-    adminToken=await new SignJWT({domain:getAdminAuthDomain(),email:user.email,role:'superuser',tv:0,client_id:'owned-recovery'})
+    adminToken=await new SignJWT({domain:getAdminAuthDomain(),email:user.email,role:'superuser',twofa:true,tv:0,client_id:'owned-recovery'})
       .setProtectedHeader({alg:'HS256'}).setIssuer('uoa-auth-service').setAudience('uoa:access-token')
       .setSubject(userId).setIssuedAt().setExpirationTime('15m').sign(new TextEncoder().encode(process.env.ADMIN_ACCESS_TOKEN_SECRET));
     app=await createApp();base=await app.listen({port:0,host:'127.0.0.1'});

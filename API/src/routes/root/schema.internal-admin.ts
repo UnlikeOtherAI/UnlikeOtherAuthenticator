@@ -47,7 +47,7 @@ export const internalAdminEndpoints: EndpointSchema[] = [
     method: 'GET',
     path: '/internal/admin/config',
     description: 'Serve the signed first-party Admin config JWT used by /admin/login',
-    auth: 'Public, no-store. The returned JWT must verify through CONFIG_JWKS_URL, contain the admin domain, use exactly ADMIN_AUTH_METHOD, and agree with the default-closed ADMIN_REGISTRATION_ENABLED gate.',
+    auth: 'Public, no-store. The returned JWT must verify through CONFIG_JWKS_URL, contain the admin domain, use exactly ADMIN_AUTH_METHOD, agree with the default-closed ADMIN_REGISTRATION_ENABLED gate, and require 2fa_enabled=true.',
     response: { 200: 'Signed RS256 config JWT as text/plain' },
   },
   {
@@ -65,6 +65,7 @@ export const internalAdminEndpoints: EndpointSchema[] = [
     response: {
       200: '{ access_token, expires_in, token_type }; HttpOnly SameSite=Strict exact-bearer private session cookie',
     },
+    notes: 'The Admin domain forces TOTP enrollment/completion before code issuance. The returned access token must carry twofa=true; token exchange and every protected Admin route reject SUPERUSER tokens without that completed-factor proof.',
   },
   {
     method: 'GET',
