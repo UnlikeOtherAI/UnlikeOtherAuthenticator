@@ -35,6 +35,8 @@ FROM node:22-slim@sha256:689c11043dad91472750cd824c97dd5e2318e9dd6f954e492fe7af0
 
 ARG UOA_RELEASE_SHA=unknown
 LABEL org.opencontainers.image.revision=$UOA_RELEASE_SHA
+# uoa-deploy may only restore images that can read migrated refresh and debug bindings.
+LABEL io.unlikeotherai.uoa.refresh-client-digest="sha256-v1"
 
 RUN apt-get update && apt-get install -y openssl && rm -rf /var/lib/apt/lists/*
 

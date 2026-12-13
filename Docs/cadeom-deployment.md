@@ -87,6 +87,12 @@ labelled with that 40-character SHA, starts the isolated database, runs migratio
 during API startup, verifies `/health`, validates and reloads Caddy, and retains the previous image
 and environment for rollback. Caddy is changed only after the new API is healthy.
 
+Before upgrading an instance with live sessions, install the updated trusted receiver and follow
+[the digest migration and manual recovery procedure](./deploy.md#cadeom-automatic-rollback-and-manual-recovery).
+If API startup or Caddy activation fails, the receiver skips automatic API rollback unless the
+previous image explicitly supports the migrated refresh and debug-grant bindings. An older
+receiver can silently restore an incompatible image and force users to sign in again.
+
 Deployments are manual, main-branch-only and limited to the cadeom release owners. Development is
 integrated first. Staging and production remain standalone providers until their separate cutovers
 are reviewed and approved.

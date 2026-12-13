@@ -193,6 +193,36 @@ Apply `20261211110000_digest_refresh_client_credentials` with the API release. N
 
 Deploy and verify consumers first. Nessie must accept the public ID with the exact `client_binding` documented in /api and retain the previous comparison for older issuers during transition. Rehearse sign-in, refresh, and team switch before promotion. The pre-migration server cannot read digested rows. Drain old writers before migration and use a digest-aware revision for rollback. Do not roll traffic back to a plaintext-only reader after migration.
 
+### Cadeom automatic rollback and manual recovery
+
+**Automatic rollback to a pre-migration image is unsafe with existing sessions.**
+This applies to staging, production and any dev instance with live data. API startup runs
+`prisma migrate deploy` before the health check. Even an unrelated startup or Caddy failure
+can therefore trigger rollback after the database has changed. An old reader rejects the
+`sha256:` bindings in `refresh_tokens` and `debug_login_grants`, forcing users to sign in
+again when their sessions refresh. A first deployment with no previous image has no rollback target.
+
+Before the first upgrade, [back up the database](./cadeom-restore-runbook.md) and
+[install the reviewed receiver](./cadeom-deployment.md#trusted-receiver-installation).
+Compare `/usr/local/sbin/uoa-deploy` with the reviewed `deploy/server/uoa-deploy` on the host.
+The release bundle does not update this root-owned command. The updated receiver only
+restores an image labelled `io.unlikeotherai.uoa.refresh-client-digest=sha256-v1`.
+If the label is missing, unreadable or different, the receiver blocks automatic rollback
+before restoring either environment file, reports the failure and leaves recovery to the operator.
+
+If startup or proxy activation fails after the migration may have run, take these steps.
+
+1. Keep traffic drained and stop old writers. Record the environment and release SHA.
+   Inspect the API logs and the migration's `finished_at` and `rolled_back_at` in
+   `_prisma_migrations`. Treat unknown state as migrated. For an unfinished migration,
+   follow [failed migration recovery](#recovering-from-a-failed-migration).
+2. Fix the startup or proxy fault and redeploy a reviewed digest-aware release through
+   the Cadeom workflow. If a rollback is necessary, use only a verified digest-aware image
+   with its matching configuration. Never reverse the hashes or start a plaintext-only
+   image against the upgraded database.
+3. Verify the serving revision, migration completion and `/health`. Rotate a pre-upgrade
+   test session's refresh token and verify a fresh sign-in before reopening traffic.
+
 ## Environment variables
 
 Set via Cloud Run service config:

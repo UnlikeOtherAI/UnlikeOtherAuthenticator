@@ -145,16 +145,26 @@ compose=(docker compose --project-name "$stack" --project-directory "$repo/deplo
 old_sha="$("${compose[@]}" ps -q api 2>/dev/null | xargs -r docker inspect --format '{{ index .Config.Labels "org.opencontainers.image.revision" }}' 2>/dev/null || true)"
 
 rollback_api() {
-  if [[ "$old_sha" =~ ^[0-9a-f]{40}$ ]] && docker image inspect "$stack-api:$old_sha" >/dev/null 2>&1; then
-    if [[ -n "$env_backup" ]]; then
-      install -o root -g root -m 600 "$env_backup" "$env_file"
-    fi
-    if [[ -n "$db_env_backup" ]]; then
-      install -o root -g root -m 600 "$db_env_backup" "$db_env_file"
-    fi
-    export UOA_RELEASE_SHA="$old_sha"
-    "${compose[@]}" up -d --no-deps --force-recreate api || true
+  local digest_reader
+  if [[ ! "$old_sha" =~ ^[0-9a-f]{40}$ ]]; then
+    echo "No previous API revision identified for $stack. Skipping automatic rollback." >&2
+    return
   fi
+  # Startup may already have committed the one-way migration, even on a failed health check.
+  if ! digest_reader="$(docker image inspect --format '{{ index .Config.Labels "io.unlikeotherai.uoa.refresh-client-digest" }}' "$stack-api:$old_sha" 2>/dev/null)" ||
+     [[ "$digest_reader" != "sha256-v1" ]]; then
+    echo "Automatic rollback blocked for $stack: cannot confirm $old_sha reads digested client IDs. Manual intervention required. See Docs/deploy.md (Domain credential digest migration)." >&2
+    return
+  fi
+  echo "Rolling $stack API back to digest-aware revision $old_sha." >&2
+  if [[ -n "$env_backup" ]]; then
+    install -o root -g root -m 600 "$env_backup" "$env_file"
+  fi
+  if [[ -n "$db_env_backup" ]]; then
+    install -o root -g root -m 600 "$db_env_backup" "$db_env_file"
+  fi
+  export UOA_RELEASE_SHA="$old_sha"
+  "${compose[@]}" up -d --no-deps --force-recreate api || true
 }
 
 wait_for_service() {
