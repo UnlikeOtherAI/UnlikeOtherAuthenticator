@@ -24,7 +24,7 @@
     "@fastify/cookie": "^11.0.2",
     "@fastify/helmet": "^13.0.2",
     "@fastify/multipart": "^10.1.0",
-    "@fastify/websocket": "^11.3.4",
+    "@fastify/websocket": "^11.3.8",
     "@google-cloud/kms": "^6.3.0",
     "@google-cloud/storage": "^7.21.0",
     "@node-saml/node-saml": "^5.1.0",
