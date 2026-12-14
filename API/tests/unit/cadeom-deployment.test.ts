@@ -13,6 +13,7 @@ const root = join(process.cwd(), '..');
 const renderer = join(root, 'deploy/server/render-runtime-env.mjs');
 const releaseVerifier = join(root, 'deploy/server/release-archive.sh');
 const installer = join(root, 'deploy/server/install-trusted-deploy');
+const receiver = join(root, 'deploy/server/uoa-deploy');
 const temporaryPaths: string[] = [];
 
 afterEach(async () => {
@@ -193,6 +194,59 @@ describe('cadeom release archive verification', () => {
     await expect(verifyArchive(second.archive, second.commit, second.destination, 1000)).rejects.toMatchObject({
       stderr: expect.stringContaining('excessive content'),
     });
+  });
+});
+
+describe('cadeom API rollback after startup migrations', () => {
+  const previous = 'a'.repeat(40);
+
+  async function rollback(label: string, revision = previous) {
+    // Exercise the receiver function without running the privileged deployment entry point.
+    const script = await readFile(receiver, 'utf8');
+    const body = script.match(/^rollback_api\(\) \{[\s\S]*?^\}/m)?.[0];
+    if (!body) throw new Error('Missing rollback_api');
+    return execute('bash', ['-c', `
+      set -Eeuo pipefail
+      stack=uoa-staging old_sha="$1" label="$2" UOA_RELEASE_SHA=candidate
+      env_backup=api-backup env_file=api-env db_env_backup=db-backup db_env_file=db-env
+      compose=(docker compose)
+      install() { echo "restore $7 $8"; }
+      docker() {
+        if [[ "$1 $2" == "image inspect" ]]; then
+          [[ "$3" == --format && "$4" == *io.unlikeotherai.uoa.refresh-client-digest* && "$5" == "$stack-api:$old_sha" ]] || return 1
+          echo "$label"
+          [[ "$label" != inspect-failed ]]
+        else
+          echo "$UOA_RELEASE_SHA $*"
+        fi
+      }
+      ${body}
+      rollback_api
+    `, '_', revision, label]);
+  }
+
+  it.each(['', 'unknown', 'inspect-failed'])('leaves both environments and the API alone for %j', async label => {
+    const result = await rollback(label);
+    expect(result.stdout).toBe('');
+    expect(result.stderr).toContain('Automatic rollback blocked for uoa-staging');
+    expect(result.stderr).toContain('Manual intervention required');
+  });
+
+  it('has no target on first deployment', async () => {
+    const result = await rollback('sha256-v1', '');
+    expect(result.stdout).toBe('');
+    expect(result.stderr).toContain('No previous API revision');
+  });
+
+  it('restores only a digest-aware image and its matching environments', async () => {
+    await execute('bash', ['-n', receiver]);
+    const dockerfile = await readFile(join(root, 'Dockerfile'), 'utf8');
+    expect(dockerfile).toContain('LABEL io.unlikeotherai.uoa.refresh-client-digest="sha256-v1"');
+    const result = await rollback('sha256-v1');
+    expect(result.stdout.trim().split('\n')).toEqual([
+      'restore api-backup api-env', 'restore db-backup db-env',
+      `${previous} compose up -d --no-deps --force-recreate api`,
+    ]);
   });
 });
 

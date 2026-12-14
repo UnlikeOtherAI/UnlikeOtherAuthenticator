@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { createApp } from '../../src/app.js';
 import { ACCESS_TOKEN_AUDIENCE } from '../../src/config/constants.js';
+import { readAdminConfigJwt } from '../../src/services/admin-auth-config.service.js';
 import { baseClientConfigPayload, signTestConfigJwt } from '../helpers/test-config.js';
 
 const sharedSecret = 'test-shared-secret-with-enough-length';
@@ -129,6 +130,7 @@ describe('internal admin auth', () => {
         domain: adminDomain,
         redirect_urls: [`https://${adminDomain}/admin/auth/callback`],
         enabled_auth_methods: ['email_password'],
+        '2fa_enabled': true,
         allow_registration: false,
       }),
       { audience: issuer },
@@ -151,6 +153,7 @@ describe('internal admin auth', () => {
         domain: adminDomain,
         redirect_urls: [`https://${adminDomain}/admin/auth/callback`],
         enabled_auth_methods: ['google'],
+        '2fa_enabled': true,
         allow_registration: false,
       }),
       { audience: issuer },
@@ -162,6 +165,7 @@ describe('internal admin auth', () => {
     });
 
     expect(response.statusCode).toBe(500);
+    expect(readAdminConfigJwt).toThrow('ADMIN_CONFIG_AUTH_METHOD_MISMATCH');
   });
 
   it('uses the exact first-party admin config URL without self-fetching over the public edge', async () => {
@@ -170,6 +174,7 @@ describe('internal admin auth', () => {
         domain: adminDomain,
         redirect_urls: [`https://${adminDomain}/admin/auth/callback`],
         enabled_auth_methods: ['email_password'],
+        '2fa_enabled': true,
         allow_registration: false,
       }),
       { audience: issuer },

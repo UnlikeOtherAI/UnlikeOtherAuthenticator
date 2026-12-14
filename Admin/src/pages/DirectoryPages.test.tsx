@@ -131,18 +131,19 @@ describe('Directory navigation and truthful controls', () => {
 
   it('creates a user with an optional expiry and opens the new record', async () => {
     const user = userEvent.setup();
+    const expiresAt = `${new Date().getFullYear() + 1}-12-01T12:00`;
     mocks.createUser.mockResolvedValue({ id: 'user-new' });
     const router = mount('/users');
     await user.click(screen.getByRole('button', { name: 'New user' }));
     await user.type(screen.getByLabelText('Email'), 'reviewer@example.com');
     await user.type(screen.getByLabelText('Name (optional)'), 'Review User');
     await user.type(screen.getByLabelText(/^Password/), 'long-test-password');
-    fireEvent.change(screen.getByLabelText(/^Expires at/), { target: { value: '2026-12-01T12:00' } });
+    fireEvent.change(screen.getByLabelText(/^Expires at/), { target: { value: expiresAt } });
     await user.click(screen.getByRole('button', { name: 'Create user' }));
     await waitFor(() => expect(mocks.createUser).toHaveBeenCalledTimes(1));
     expect(mocks.createUser).toHaveBeenCalledWith({
       email: 'reviewer@example.com', name: 'Review User', password: 'long-test-password',
-      accountExpiresAt: new Date('2026-12-01T12:00').toISOString(),
+      accountExpiresAt: new Date(expiresAt).toISOString(),
     });
     await waitFor(() => expect(router.state.location.pathname).toBe('/users/user-new'));
   });
