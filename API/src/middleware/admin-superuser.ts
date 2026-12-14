@@ -45,10 +45,14 @@ export async function requireAdminSuperuser(
   // lookup is skipped.
   const claims = await verifyAccessToken(token, {
     sharedSecret: env.ADMIN_ACCESS_TOKEN_SECRET,
+    allowRs256: false,
     prisma: env.DATABASE_URL ? getAdminPrisma() : undefined,
   });
   if (claims.role !== 'superuser') {
     throw new AppError('FORBIDDEN', 403, 'NOT_SUPERUSER');
+  }
+  if (claims.twoFaCompleted !== true) {
+    throw new AppError('FORBIDDEN', 403, 'ADMIN_MFA_REQUIRED');
   }
 
   const adminDomain = normalizeDomain(getAdminAuthDomain(env));

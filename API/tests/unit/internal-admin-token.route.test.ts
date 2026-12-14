@@ -51,13 +51,14 @@ function adminConfig(domain = 'admin.example.com'): ClientConfig {
   } as unknown as ClientConfig;
 }
 
-async function accessToken(role: 'superuser' | 'user'): Promise<string> {
+async function accessToken(role: 'superuser' | 'user', twoFaCompleted = true): Promise<string> {
   return await new SignJWT({
     email: 'admin@example.com',
     domain: adminDomain,
     client_id: `admin:${adminDomain}`,
     role,
     tv: 0,
+    twofa: twoFaCompleted,
   })
     .setProtectedHeader({ alg: 'HS256' })
     .setSubject('user_123')
@@ -190,6 +191,35 @@ describe('POST /internal/admin/token', () => {
   it('rejects exchanged admin-domain tokens when the user is not a superuser', async () => {
     exchangeAuthorizationCodeForTokensMock.mockImplementationOnce(async () => ({
       accessToken: await accessToken('user'),
+      expiresInSeconds: 900,
+      refreshToken: 'refresh-token-that-must-not-leak',
+      refreshTokenExpiresInSeconds: 3600,
+    }));
+    const { createApp } = await import('../../src/app.js');
+    const app = await createApp();
+    await app.ready();
+
+    try {
+      const response = await app.inject({
+        method: 'POST',
+        headers: { origin: 'https://admin.example.com' },
+        url: `/internal/admin/token?config_url=${encodeURIComponent(currentConfigUrl)}`,
+        payload: {
+          code: 'auth-code',
+          redirect_url: 'https://admin.example.com/admin/callback',
+          code_verifier: 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQ',
+        },
+      });
+
+      expect(response.statusCode).toBe(403);
+    } finally {
+      await app.close();
+    }
+  });
+
+  it('rejects exchanged Admin tokens without completed TOTP proof', async () => {
+    exchangeAuthorizationCodeForTokensMock.mockImplementationOnce(async () => ({
+      accessToken: await accessToken('superuser', false),
       expiresInSeconds: 900,
       refreshToken: 'refresh-token-that-must-not-leak',
       refreshTokenExpiresInSeconds: 3600,

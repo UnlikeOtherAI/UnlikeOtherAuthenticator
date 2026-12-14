@@ -56,7 +56,7 @@ describe('actual consumer capability acknowledgment with real PostgreSQL', () =>
   it('prepares strict proof issuance through the authenticated operator route without attesting consumer readiness', async () => {
     const adminDomain = getAdminAuthDomain();
     await db.domainRole.create({ data: { domain: adminDomain, userId: owner, role: 'SUPERUSER' } });
-    const token = await new SignJWT({ email: `${owner}@example.com`, domain: adminDomain, client_id: 'operator', role: 'superuser', tv: 0 })
+    const token = await new SignJWT({ email: `${owner}@example.com`, domain: adminDomain, client_id: 'operator', role: 'superuser', twofa: true, tv: 0 })
       .setProtectedHeader({ alg: 'HS256' }).setSubject(owner).setIssuer(getAuthServiceIdentifier())
       .setAudience(ACCESS_TOKEN_AUDIENCE).setIssuedAt().setExpirationTime('5m')
       .sign(new TextEncoder().encode(getEnv().ADMIN_ACCESS_TOKEN_SECRET));

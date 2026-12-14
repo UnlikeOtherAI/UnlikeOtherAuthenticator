@@ -16,6 +16,10 @@ concurrency:
 
 jobs:
   deploy:
+    # This workflow is the upstream UnlikeOtherAI Cloud Run deployment. The
+    # cadeom fork has its own environment-scoped Hetzner workflow and must
+    # never target UnlikeOtherAI's project, database or production domain.
+    if: github.repository == 'UnlikeOtherAI/UnlikeOtherAuthenticator'
     runs-on: ubuntu-latest
     env:
       GCP_PROJECT_ID: ${{ vars.GCP_PROJECT_ID }}

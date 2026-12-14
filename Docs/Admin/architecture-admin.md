@@ -187,12 +187,13 @@ Production contract:
 - Admin identity is first-party UOA identity.
 - In production, the API service serves the Admin app from `/admin` on the same origin as the auth API.
 - `/admin/login` starts the normal UOA auth flow with PKCE and the signed config served from `/internal/admin/config`.
-- The first-party admin config must disable registration and allow only Google (`enabled_auth_methods: ["google"]`, `allow_registration: false`).
+- The first-party admin config must allow exactly the method selected by `ADMIN_AUTH_METHOD` (historical default: `google`; cadeom deployments: `email_password`) and require 2FA (`2fa_enabled: true`). Registration is controlled by the default-closed `ADMIN_REGISTRATION_ENABLED` bootstrap gate and must be disabled after the allowlisted initial superuser verifies their account. The Admin domain resolves to REQUIRED regardless of the weaker default used by customer domains.
+- Admin token exchange and every protected Admin route require the access token's `twofa` claim to be `true`, proving that interactive TOTP enrollment/challenge completed; a SUPERUSER role alone is insufficient.
 - `/admin/auth/callback` exchanges the returned authorization code with `POST /internal/admin/token`.
 - Admin access tokens are issued by `POST /internal/admin/token` when the verified config domain is `ADMIN_AUTH_DOMAIN`.
 - The admin token exchange accepts an authorization code and PKCE verifier, does not require browser code to know the domain-hash shared secret, and never returns refresh tokens.
 - Admin access-token claims must not expose the domain-hash client identifier because browser code can decode JWT payloads.
-- Admin access tokens are signed with `ADMIN_ACCESS_TOKEN_SECRET`, an auth-service-only secret that is not shared with client backends.
+- Admin access tokens are HS256-only with `ADMIN_ACCESS_TOKEN_SECRET`, an auth-service-only secret that is not shared with client backends. Relying-party RS256 keys are never accepted for Admin access.
 - A user can access the admin only when their admin access token has `role: "superuser"` for the configured UOA admin domain.
 - When the database is enabled, the API also verifies the token subject has a `SUPERUSER` `domain_roles` row for the admin domain.
 - `/internal/admin/*` is the backend admin route family.
@@ -305,10 +306,9 @@ Capability evidence and remaining backend gaps are recorded in the
 suspension/deactivation and deletion-job contracts; this UI amendment does not certify that
 work as complete or authorize a legacy delete bypass.
 
-
 ## 2026-10-06 First-party admin debug login
 
-The Admin login screen now waits for the operator to choose Continue with Google
+The Admin login screen now waits for the operator to choose Continue with email and password
 or the bottom-right Debug login button, preserving a reachable signed-out
 importer. The authenticated shell uses that same button to create, copy and renew
 a debug code. Clipboard JSON is exactly `{url,token}`; the importer also accepts
@@ -356,7 +356,6 @@ conditional tab mounting clear reveals on product/tab changes and auth-shell tea
 The shared Modal supplies pending dismissal, dirty form and focus guards. Existing
 server roles/endpoints remain authoritative. Browser checks use isolated synthetic
 responses, not production credentials or proof of deployed issuance.
-
 
 Browser tariffs live in Billing → product → Cloud browsers; unusual receipts reuse
 Paid usage exceptions. Both require the platform superuser boundary. See

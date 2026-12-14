@@ -8,14 +8,14 @@ There are two completely separate concepts that must not be conflated.
 
 These control who can administer the UOA backend itself — the org and team structure, billing, membership. There are exactly two UOA system roles:
 
-| Role | Scope | Rules |
-|---|---|---|
-| `owner` | Org or Team | Created with the org/team. Cannot be removed. Can transfer ownership to any other user. Implicitly has all admin capabilities. |
+| Role    | Scope       | Rules                                                                                                                                        |
+| ------- | ----------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
+| `owner` | Org or Team | Created with the org/team. Cannot be removed. Can transfer ownership to any other user. Implicitly has all admin capabilities.               |
 | `admin` | Org or Team | Full power: delete teams, manage billing, manage members, manage domains. Multiple admins allowed. Any user can be granted or revoked admin. |
 
 Users who are neither `owner` nor `admin` have no named UOA system role — they are plain members whose significance is defined entirely by their custom role.
 
-Admin access is first-party UOA auth. Earlier drafts described a separate `system_admin`/`AdminUser` model with domain-hash auth; that is superseded. Browser calls to `/internal/admin/*` use `Authorization: Bearer <access_token>`. The browser-safe `POST /internal/admin/token` endpoint exchanges an admin-domain authorization code and PKCE verifier for an access token without requiring domain-hash auth and without returning a refresh token. Admin access tokens are signed with `ADMIN_ACCESS_TOKEN_SECRET`, an auth-service-only secret that client backends do not receive. Only tokens with `role: "superuser"` for the configured UOA admin domain are accepted. When the database is enabled, the token subject must also have a `SUPERUSER` `domain_roles` row for that admin domain. The admin browser must not use domain-hash shared-secret auth.
+Admin access is first-party UOA auth. Earlier drafts described a separate `system_admin`/`AdminUser` model with domain-hash auth; that is superseded. Browser calls to `/internal/admin/*` use `Authorization: Bearer <access_token>`. The browser-safe `POST /internal/admin/token` endpoint exchanges an admin-domain authorization code and PKCE verifier for an access token without requiring domain-hash auth and without returning a refresh token. Admin access tokens are HS256-only with `ADMIN_ACCESS_TOKEN_SECRET`, an auth-service-only secret that client backends do not receive; relying-party RS256 keys are never accepted. Only tokens with `role: "superuser"` and `twofa: true` for the configured UOA admin domain are accepted. The Admin domain requires TOTP enrollment and completed interactive verification before code issuance. When the database is enabled, the token subject must also have a `SUPERUSER` `domain_roles` row for that admin domain. The admin browser must not use domain-hash shared-secret auth.
 
 The billing tariff control plane is a narrower platform-operator capability.
 Although org/team `owner` and `admin` roles conceptually manage ordinary billing
@@ -43,6 +43,7 @@ These are roles that a developer or org defines for their own product. UOA store
 - A user's UOA role and their custom role are completely orthogonal
 
 UOA's only responsibilities for custom roles:
+
 - Store the role definitions per team, including which is the default
 - Validate that a role assigned to a user exists in the team's defined list
 - Return the role label(s) in the access token and via API
@@ -91,9 +92,9 @@ Each team defines its own role names. One role is marked as the default. Custom 
 {
   "teamId": "team_abc",
   "customRoles": [
-    { "name": "editor",  "default": false },
-    { "name": "viewer",  "default": true  },
-    { "name": "staff",   "default": false },
+    { "name": "editor", "default": false },
+    { "name": "viewer", "default": true },
+    { "name": "staff", "default": false },
     { "name": "manager", "default": false }
   ]
 }
@@ -105,7 +106,7 @@ Each team defines its own role names. One role is marked as the default. Custom 
 - Role names: non-empty string, max 100 characters. Spaces and special characters are allowed — format is up to the defining org. Duplicate names within the same team are rejected (case-sensitive). The same name may exist on different teams in the same org; in the flag matrix these collapse to a single column.
 - Role names share a namespace with UOA system role names but do not conflict — custom `owner`/`admin` labels are valid (different namespaces).
 
-What a role *permits* inside the consuming application is entirely that application's concern.
+What a role _permits_ inside the consuming application is entirely that application's concern.
 
 ### Custom role CRUD endpoints
 
@@ -192,6 +193,7 @@ Custom roles do not inherit. If a consuming app wants custom role inheritance, i
 Orgs can define rules so that any user who authenticates with a verified email from a given domain is automatically granted membership on first login.
 
 Each rule specifies:
+
 - Email domain (e.g. `acme.com`) — lowercase, no `@`, no protocol. Submitted values are lowercased automatically. IDN/Unicode domains must be submitted in Punycode (`xn--` form).
 - Target team (optional) — `teamId` of the team to add the user to. If omitted (`null`), the user is added to the org's `isDefault: true` team.
 - UOA role to grant — `admin` or `member` (plain member). `owner` can never be granted via auto-enrolment.
@@ -200,6 +202,7 @@ Each rule specifies:
 **Multiple rules per domain:** The same email domain can appear in multiple rules for the same org, each targeting a different team. For example, `acme.com` can have one rule routing to the Engineering team and another routing to the Marketing team — all `acme.com` users will be added to both teams on first login. The unique constraint is `(orgId, emailDomain, teamId)`.
 
 **Verification method matching per login type:**
+
 - Email link login → matches rules with `ANY` or `EMAIL`
 - Google OAuth login → matches rules with `ANY` or `GOOGLE`
 - GitHub OAuth login → matches rules with `ANY` or `GITHUB`
@@ -281,6 +284,7 @@ POST   /scim/v2/Bulk            — not supported; returns HTTP 405
 **Group → team mapping:** SCIM Groups map to UOA teams. Mapping is stored explicitly: a `ScimGroupMapping` record links an IdP `externalGroupId` to a UOA `teamId`. Endpoints for managing mappings (system admin auth required): `GET/POST/DELETE /internal/admin/orgs/:orgId/scim/group-mappings` (see also `api-changes-rebac.md §6`). If a SCIM Group arrives with no mapping, UOA auto-creates a new team with the group `displayName` as the team name (if a team with that name already exists in the org, auto-creation is skipped and the SCIM operation continues without team assignment for that group), and creates a mapping automatically. When a SCIM group auto-creates a team, the first member added in the provisioning request receives `admin` UOA team role; all subsequent members receive `member`. Deleting a mapping does not delete the team — only severs the auto-sync link.
 
 **User attribute mapping:**
+
 - `userName` → UOA `email` (UPN format like `alice@ford.com`)
 - `name.formatted` or `name.givenName + name.familyName` → UOA `name`
 - `emails[0].value` is used as a fallback if `userName` is not an email
@@ -292,6 +296,7 @@ POST   /scim/v2/Bulk            — not supported; returns HTTP 405
 **Custom role assignment:** The custom role assigned to SCIM-provisioned members defaults to the team's default custom role. If the IdP sends a role via SCIM enterprise extension (`urn:ietf:params:scim:schemas:extension:enterprise:2.0:User:organization` or a custom schema attribute `uoa:customRole`), that role is validated against the team's defined custom roles and assigned if valid. If the role is unknown, provisioning proceeds with the default role (not rejected).
 
 **Deprovisioning behavior (`DELETE /scim/v2/Users/:id`):**
+
 - Default: **soft-deprovision** — user's `active` is set to `false`, all active sessions are invalidated, org/team memberships are retained but marked inactive. Per-user flag overrides are retained.
 - `PATCH /scim/v2/Users/:id` with `{ active: false }` triggers the same soft-deprovision behavior (sessions invalidated, memberships marked inactive, overrides retained). `PATCH` with `{ active: true }` on a soft-deprovisioned user re-activates them and restores memberships (same as re-provisioning). Unknown SCIM schema attributes in a PATCH body are silently ignored.
 - Hard-delete: only triggered by `DELETE` with `?hardDelete=true` query param (requires explicit IdP config). Removes org/team membership but retains per-user flag overrides by default (see `scim_override_retention` in `org_features`).
@@ -304,6 +309,7 @@ SCIM endpoints are authenticated with the per-org SCIM bearer token (see above).
 **`externalId` storage:** The IdP's `externalId` is stored as `scimExternalId: String?` on the UOA `User` model. It is used for re-provisioning matching. It is mutable on PATCH. It does not need to be a specific format — stored as received.
 
 **SCIM `POST /scim/v2/Users` response (HTTP 201):**
+
 ```json
 {
   "schemas": ["urn:ietf:params:scim:schemas:core:2.0:User"],
@@ -322,6 +328,7 @@ SCIM endpoints are authenticated with the per-org SCIM bearer token (see above).
 ```
 
 **SCIM `POST /scim/v2/Groups` response (HTTP 201):**
+
 ```json
 {
   "schemas": ["urn:ietf:params:scim:schemas:core:2.0:Group"],
@@ -345,10 +352,11 @@ SCIM endpoints are authenticated with the per-org SCIM bearer token (see above).
 **SCIM `GET /scim/v2/Groups/:id` response:** Returns a SCIM Group object including `id`, `displayName`, `externalId` (IdP group ID), and a `members[]` array of `{ "value": "<scimUserId>", "display": "<userName>" }` objects for current team members.
 
 **SCIM `PATCH /scim/v2/Groups/:id` format:** Uses RFC 7644 §3.5.2 `Operations[]` array format. Three supported operations:
+
 - Add member: `{ "op": "Add", "path": "members", "value": [{"value": "<userId>"}] }`
 - Remove member: `{ "op": "Remove", "path": "members[value eq \"<userId>\"]" }`
 - Rename team: `{ "op": "Replace", "path": "displayName", "value": "New Team Name" }`
-Multiple operations may appear in a single PATCH body. Operations are applied atomically. Team rename via SCIM is authoritative — if a UOA admin renamed the team, the next SCIM PATCH with a `displayName` replace will overwrite it.
+  Multiple operations may appear in a single PATCH body. Operations are applied atomically. Team rename via SCIM is authoritative — if a UOA admin renamed the team, the next SCIM PATCH with a `displayName` replace will overwrite it.
 
 **SCIM `GET /scim/v2/Groups` pagination:** Uses SCIM standard `startIndex` (1-based, default 1) and `count` (page size, default 100, max 200) params. Supports `filter=displayName eq "Engineering"` per RFC 7644 §3.4.2.2. Response includes `totalResults`, `startIndex`, `itemsPerPage`.
 
@@ -357,6 +365,7 @@ Multiple operations may appear in a single PATCH body. Operations are applied at
 **Override retention on soft-deprovision:** Per-user flag overrides are **always retained** on soft-deprovision (`PATCH { active: false }` or `DELETE` without `?hardDelete=true`), regardless of the `scim_override_retention` org config. The `scim_override_retention` config only controls what happens on hard-delete (`DELETE?hardDelete=true`).
 
 **SCIM bearer token management endpoints** (system admin auth required):
+
 ```
 GET    /internal/admin/orgs/:orgId/scim-tokens          — list all tokens (id, label, createdAt, lastUsedAt; plain token never returned after creation)
 POST   /internal/admin/orgs/:orgId/scim-tokens          — create token (returns plain token in response once only)
@@ -376,12 +385,14 @@ This is an open architectural decision. Three viable approaches exist for how a 
 A user can hold several custom roles simultaneously on the same team: `["editor", "billing"]`.
 
 **Pros**
-- Naturally models reality — a person can be an editor *and* handle billing without needing a combined role
+
+- Naturally models reality — a person can be an editor _and_ handle billing without needing a combined role
 - No role explosion — define N atomic roles, combine freely
 - Changing one dimension of access doesn't affect others
 - Consuming app checks `roles.includes('billing')` per capability
 
 **Cons**
+
 - Token grows as role combinations increase
 - Access logic spreads across the consuming app's codebase — no single place to answer "what kind of user is this?"
 - Harder to explain to end users and admins ("you have: editor, billing, content-reviewer")
@@ -394,12 +405,14 @@ A user can hold several custom roles simultaneously on the same team: `["editor"
 Define enough roles that every combination of access needs gets its own named role: `editor`, `billing-editor`, `read-only-viewer`, `senior-editor`, etc. One role per user per team. The consuming app gates features by checking the role name.
 
 **Pros**
+
 - Simplest mental model — one role, one identity, one place to check
 - Easy to display: "you are a Billing Editor"
 - Auditable — role assignments are explicit
 - Common pattern, well understood
 
 **Cons**
+
 - Role explosion as the product grows — every new capability combination requires a new role
 - Adding capabilities requires new role definitions and code changes on the consuming app side
 - Admins must understand a large, growing list of roles
@@ -412,12 +425,14 @@ Define enough roles that every combination of access needs gets its own named ro
 Each custom role has a set of boolean flags attached: `{ canPublish: true, canEditBilling: false }`. UOA stores flag definitions per org/team and returns them in the token alongside the role. The consuming app checks flags rather than role names.
 
 **Pros**
+
 - Consuming app never needs to know role names — just checks `flags.canPublish`
 - Adding new capabilities doesn't require new roles or code deploys on the consuming app side
 - Org admins can adjust flags without touching app code
 - Reduces coupling between UOA's role labels and the consuming app's feature names
 
 **Cons**
+
 - UOA becomes opinionated about the consuming app's internal features — leaks application concerns into the auth layer
 - Flag definitions must be created, maintained, and versioned in UOA — additional operational surface
 - Consuming apps may not trust externally defined flags for security-critical decisions (the flag is just data; the check still happens in their code)
@@ -438,7 +453,6 @@ The default role is marked with a tick. Auto-enrolled users receive it automatic
 
 See `Docs/Requirements/feature-flags.md` for the full specification.
 
-
 ### Protected ownership (2026-09-30)
 
 Default organisation Owner and Admin have identical management capabilities. Organisation
@@ -449,10 +463,9 @@ through the existing handover route, authorized by the ACTIVE canonical owner an
 atomically with locked membership checks. Configured custom-role capabilities remain intact.
 The roster advertises that authority separately as `transferOwnership`.
 
-
 ## 2026-10-06 First-party admin debug login
 
-The Admin login screen now waits for the operator to choose Continue with Google
+The Admin login screen now waits for the operator to choose Continue with email and password
 or the bottom-right Debug login button, preserving a reachable signed-out
 importer. The authenticated shell uses that same button to create, copy and renew
 a debug code. Clipboard JSON is exactly `{url,token}`; the importer also accepts

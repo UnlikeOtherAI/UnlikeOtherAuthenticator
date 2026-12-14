@@ -1,0 +1,242 @@
+#!/usr/bin/env bash
+set -Eeuo pipefail
+
+if [[ "$#" != "1" || ( "$1" != "dev" && "$1" != "staging" && "$1" != "production" ) ]]; then
+  echo "Usage: uoa-deploy dev|staging|production" >&2
+  exit 2
+fi
+
+environment=$1
+stack="uoa-$environment"
+repo="/srv/$stack"
+env_file="$repo/deploy/server/.env"
+db_env_file="$repo/deploy/server/db.env"
+trusted_dir=/etc/uoa/deploy
+trusted_compose="$trusted_dir/docker-compose.yml"
+caddy_snippet="$trusted_dir/caddy/$environment.caddy"
+caddy_file=/srv/infra/caddy/Caddyfile
+lock_file=/var/lock/uoa-deploy.lock
+
+exec 9>"$lock_file"
+if ! flock -n 9; then
+  echo "A UOA deployment is already running." >&2
+  exit 1
+fi
+
+if [[ -t 0 ]]; then
+  echo "A gzipped deployment bundle must be provided on stdin." >&2
+  exit 1
+fi
+
+for command in cmp docker flock git gzip head rsync sha256sum stat tar; do
+  command -v "$command" >/dev/null 2>&1 || { echo "$command is required." >&2; exit 1; }
+done
+
+require_trusted_file() {
+  local file=$1
+  if [[ ! -f "$file" || -L "$file" ]]; then
+    echo "Trusted file $file is missing." >&2
+    exit 1
+  fi
+  if [[ -z "$(find "$file" -maxdepth 0 -uid 0 ! -perm -g+w ! -perm -o+w -print)" ]]; then
+    echo "Trusted file $file must be root-owned and not group/world writable." >&2
+    exit 1
+  fi
+}
+
+require_trusted_file /usr/local/lib/uoa-release-archive.sh
+# shellcheck source=deploy/server/release-archive.sh
+source /usr/local/lib/uoa-release-archive.sh
+require_trusted_file "$trusted_compose"
+require_trusted_file "$trusted_dir/postgres/00-create-runtime-roles.sh"
+require_trusted_file "$caddy_snippet"
+require_trusted_file "$caddy_file"
+
+deploy_bundle="$(mktemp "/srv/$stack-bundle.XXXXXX.tar.gz")"
+bundle_tmp="$(mktemp -d "/srv/$stack-bundle.XXXXXX")"
+release_archive=""
+release_tmp="$(mktemp -d "/srv/$stack-release.XXXXXX")"
+env_backup=""
+db_env_backup=""
+caddy_tmp=""
+caddy_backup=""
+
+cleanup() {
+  rm -f "$deploy_bundle"
+  rm -rf "$bundle_tmp"
+  rm -rf "$release_tmp"
+  [[ -z "$env_backup" ]] || rm -f "$env_backup"
+  [[ -z "$db_env_backup" ]] || rm -f "$db_env_backup"
+  [[ -z "$caddy_tmp" ]] || rm -f "$caddy_tmp"
+  [[ -z "$caddy_backup" ]] || rm -f "$caddy_backup"
+}
+trap cleanup EXIT
+
+max_deploy_bundle_bytes=$((100 * 1024 * 1024))
+head -c "$((max_deploy_bundle_bytes + 1))" > "$deploy_bundle"
+if [[ "$(stat -c %s "$deploy_bundle")" -gt "$max_deploy_bundle_bytes" ]]; then
+  echo "Deployment bundle exceeds the 100 MiB limit." >&2
+  exit 1
+fi
+gzip -t "$deploy_bundle"
+if ! tar -tzf "$deploy_bundle" | awk '
+  /^\// || $0 == ".." || /^\.\.\// || /\/\.\.(\/|$)/ { exit 1 }
+  $0 != "uoa-release.tar.gz" && $0 != "uoa-release-commit" && $0 != "uoa-runtime.env" && $0 != "uoa-db.env" { exit 1 }
+'; then
+  echo "Deployment bundle contains an unsafe or unexpected path." >&2
+  exit 1
+fi
+if [[ "$(tar -tzf "$deploy_bundle" | wc -l | tr -d ' ')" != "4" ]]; then
+  echo "Deployment bundle must contain exactly the release and runtime environment." >&2
+  exit 1
+fi
+max_uncompressed_bundle_bytes=$((512 * 1024 * 1024))
+assert_safe_archive_members "$deploy_bundle" "$max_uncompressed_bundle_bytes"
+tar --no-same-owner --no-same-permissions -xzf "$deploy_bundle" -C "$bundle_tmp"
+release_archive="$bundle_tmp/uoa-release.tar.gz"
+release_commit="$bundle_tmp/uoa-release-commit"
+runtime_env="$bundle_tmp/uoa-runtime.env"
+db_env="$bundle_tmp/uoa-db.env"
+if [[ ! -f "$release_archive" || -L "$release_archive" || ! -f "$release_commit" || -L "$release_commit" || ! -f "$runtime_env" || -L "$runtime_env" || ! -f "$db_env" || -L "$db_env" ]]; then
+  echo "Deployment bundle entries must be regular files." >&2
+  exit 1
+fi
+if [[ "$(stat -c %a "$runtime_env")" != "600" || "$(stat -c %a "$db_env")" != "600" ]]; then
+  echo "Runtime environments must have mode 0600 before transport." >&2
+  exit 1
+fi
+
+release_archive_sha256="$(sha256sum "$release_archive" | awk '{print $1}')"
+release_sha="$(gzip -dc "$release_archive" | git get-tar-commit-id || true)"
+verify_release_archive "$release_archive" "$release_commit" "$release_tmp"
+for required in Dockerfile package.json pnpm-lock.yaml docker/start-production.sh; do
+  [[ -f "$release_tmp/$required" && ! -L "$release_tmp/$required" ]] || {
+    echo "Release is missing $required." >&2
+    exit 1
+  }
+done
+
+echo "deployment_environment=$environment"
+echo "release_archive_sha256=$release_archive_sha256"
+echo "release_source_sha=$release_sha"
+
+mkdir -p "$repo/deploy/server"
+rsync -a --delete \
+  --exclude '/.git' \
+  --exclude '/deploy/server/.env' \
+  --exclude '/deploy/server/db.env' \
+  "$release_tmp/" "$repo/"
+
+if [[ -f "$env_file" && ! -L "$env_file" ]]; then
+  env_backup="$(mktemp)"
+  cp "$env_file" "$env_backup"
+fi
+if [[ -f "$db_env_file" && ! -L "$db_env_file" ]]; then
+  db_env_backup="$(mktemp)"
+  cp "$db_env_file" "$db_env_backup"
+fi
+install -o root -g root -m 600 "$runtime_env" "$env_file"
+install -o root -g root -m 600 "$db_env" "$db_env_file"
+
+export UOA_RELEASE_SHA="$release_sha"
+export UOA_STACK="$stack"
+compose=(docker compose --project-name "$stack" --project-directory "$repo/deploy/server" --env-file "$env_file" -f "$trusted_compose")
+
+old_sha="$("${compose[@]}" ps -q api 2>/dev/null | xargs -r docker inspect --format '{{ index .Config.Labels "org.opencontainers.image.revision" }}' 2>/dev/null || true)"
+
+rollback_api() {
+  local digest_reader
+  if [[ ! "$old_sha" =~ ^[0-9a-f]{40}$ ]]; then
+    echo "No previous API revision identified for $stack. Skipping automatic rollback." >&2
+    return
+  fi
+  # Startup may already have committed the one-way migration, even on a failed health check.
+  if ! digest_reader="$(docker image inspect --format '{{ index .Config.Labels "io.unlikeotherai.uoa.refresh-client-digest" }}' "$stack-api:$old_sha" 2>/dev/null)" ||
+     [[ "$digest_reader" != "sha256-v1" ]]; then
+    echo "Automatic rollback blocked for $stack: cannot confirm $old_sha reads digested client IDs. Manual intervention required. See Docs/deploy.md (Domain credential digest migration)." >&2
+    return
+  fi
+  echo "Rolling $stack API back to digest-aware revision $old_sha." >&2
+  if [[ -n "$env_backup" ]]; then
+    install -o root -g root -m 600 "$env_backup" "$env_file"
+  fi
+  if [[ -n "$db_env_backup" ]]; then
+    install -o root -g root -m 600 "$db_env_backup" "$db_env_file"
+  fi
+  export UOA_RELEASE_SHA="$old_sha"
+  "${compose[@]}" up -d --no-deps --force-recreate api || true
+}
+
+wait_for_service() {
+  local service=$1 container status
+  container="$("${compose[@]}" ps -q "$service")"
+  [[ -n "$container" ]] || { echo "$service has no container." >&2; return 1; }
+  for _ in {1..180}; do
+    status="$(docker inspect --format '{{if .State.Health}}{{.State.Health.Status}}{{else}}{{.State.Status}}{{end}}' "$container" 2>/dev/null || true)"
+    [[ "$status" == "healthy" ]] && return 0
+    [[ "$status" == "unhealthy" || "$status" == "exited" || "$status" == "dead" ]] && break
+    sleep 2
+  done
+  echo "$service did not become healthy; current status: ${status:-unknown}" >&2
+  docker logs --tail=200 "$container" >&2 || true
+  return 1
+}
+
+"${compose[@]}" build --pull api
+image="$stack-api:$release_sha"
+image_revision="$(docker image inspect --format '{{ index .Config.Labels "org.opencontainers.image.revision" }}' "$image")"
+[[ "$image_revision" == "$release_sha" ]] || { echo "Image release identity mismatch." >&2; exit 1; }
+
+"${compose[@]}" up -d postgres
+wait_for_service postgres
+if ! "${compose[@]}" up -d --no-deps --force-recreate api || ! wait_for_service api; then
+  rollback_api
+  exit 1
+fi
+
+api_container="$("${compose[@]}" ps -q api)"
+docker exec "$api_container" /usr/local/bin/node -e \
+  'fetch("http://127.0.0.1:3000/health").then(r=>r.json()).then(b=>process.exit(b.ok===true?0:1)).catch(()=>process.exit(1))'
+
+reload_caddy() {
+  docker exec caddy caddy reload --config /etc/caddy/Caddyfile --adapter caddyfile
+}
+
+begin="# BEGIN UOA MANAGED BLOCK $environment"
+end="# END UOA MANAGED BLOCK $environment"
+caddy_tmp="$(mktemp)"
+caddy_backup="$(mktemp)"
+cp "$caddy_file" "$caddy_backup"
+awk -v begin="$begin" -v end="$end" '
+  $0 == begin { skip=1; next }
+  $0 == end { skip=0; next }
+  !skip { print }
+' "$caddy_file" > "$caddy_tmp"
+printf '\n' >> "$caddy_tmp"
+cat "$caddy_snippet" >> "$caddy_tmp"
+
+if ! cmp -s "$caddy_tmp" "$caddy_file"; then
+  cat "$caddy_tmp" > "$caddy_file"
+  if ! docker exec caddy caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile || ! reload_caddy; then
+    cat "$caddy_backup" > "$caddy_file"
+    reload_caddy || true
+    rollback_api
+    exit 1
+  fi
+fi
+
+rm -f "$caddy_tmp" "$caddy_backup"
+caddy_tmp=""
+caddy_backup=""
+rm -f "$env_backup"
+env_backup=""
+rm -f "$db_env_backup"
+db_env_backup=""
+
+docker image ls --format '{{.Repository}}:{{.Tag}}' \
+  | awk -F: -v repo="$stack-api" -v current="$release_sha" -v previous="$old_sha" \
+      '$1 == repo && $2 != current && $2 != previous { print }' \
+  | xargs -r docker image rm >/dev/null 2>&1 || true
+docker builder prune -f --filter until=168h >/dev/null 2>&1 || true
+
+"${compose[@]}" ps

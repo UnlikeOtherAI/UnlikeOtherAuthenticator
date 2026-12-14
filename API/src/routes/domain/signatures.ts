@@ -13,7 +13,7 @@ const BodySchema = z.object({ user_id: z.string().trim().min(1).max(200) }).stri
 
 const statusRateLimit = createRateLimiter({
   keyBuilder: (request: FastifyRequest) =>
-    `domain-signature-status:${request.domainAuthClientId ?? request.ip ?? 'unknown'}`,
+    `domain-signature-status:${request.domainAuthClientDomainId ?? request.ip ?? 'unknown'}`,
   limit: 300,
   windowMs: 5 * 60 * 1000,
 });

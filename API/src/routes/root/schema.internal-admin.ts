@@ -5,34 +5,49 @@ import { buildInternalAdminAppEndpoints } from './schema.internal-admin-apps.js'
 import { buildInternalAdminConfidentialDelegationEndpoints } from './schema.internal-admin-delegations.js';
 import { buildInternalAdminSignatureEndpoints } from './schema.internal-admin-signatures.js';
 import { buildInternalAdminSuperuserEndpoints } from './schema.internal-admin-superusers.js';
-import { adminUserCreationEndpoint, adminUserRenewalEndpoints } from './schema.internal-admin-user-creation.js';
-const adminAuth = 'Authorization: Bearer <access_token>; admin tokens must be signed with ADMIN_ACCESS_TOKEN_SECRET, token role must be superuser, domain must match ADMIN_AUTH_DOMAIN, and DB-backed deployments require a SUPERUSER domain_roles row';
+import {
+  adminUserCreationEndpoint,
+  adminUserRenewalEndpoints,
+} from './schema.internal-admin-user-creation.js';
+const adminAuth =
+  'Authorization: Bearer <access_token>; admin tokens must be signed with ADMIN_ACCESS_TOKEN_SECRET, token role must be superuser, domain must match ADMIN_AUTH_DOMAIN, and DB-backed deployments require a SUPERUSER domain_roles row';
 const keyedAuth =
   'Superuser JWT (see adminAuth) OR an Admin API key sent as `X-API-Key: <key>` or `Authorization: Bearer uoa_ak_…`. The key is minted once by a superuser in the Admin panel and is scoped to exactly these routes (list apps + write feature flags + write kill switches); it cannot reach any other /internal/admin route or mint/list/revoke keys. When an API-key credential is present it is authoritative — an invalid/expired/revoked key returns 401 and never falls back to the JWT.';
 const listLimit = { limit: 'number (optional, max 200)' };
-const authFailures = '401 when bearer token is missing/invalid; 403 when token is not an admin-domain superuser';
+const authFailures =
+  '401 when bearer token is missing/invalid; 403 when token is not an admin-domain superuser';
 export const internalAdminEndpoints: EndpointSchema[] = [
   {
-    method: 'PATCH', path: '/internal/admin/users/:userId/deeptest-nessie-inference',
-    description: 'Set the exact user permission for DeepTest Nessie executor inference', auth: adminAuth,
-    body: { allowed: 'boolean (required); strict body' }, response: { 200: '{ allowed: boolean }' },
-    notes: 'Available on User detail > Security. Current platform-superuser epoch is rechecked in the write transaction; permission and audit commit together. Existing and new users default to false; no organisation, role or product setting grants this permission.',
+    method: 'PATCH',
+    path: '/internal/admin/users/:userId/deeptest-nessie-inference',
+    description: 'Set the exact user permission for DeepTest Nessie executor inference',
+    auth: adminAuth,
+    body: { allowed: 'boolean (required); strict body' },
+    response: { 200: '{ allowed: boolean }' },
+    notes:
+      'Available on User detail > Security. Current platform-superuser epoch is rechecked in the write transaction; permission and audit commit together. Existing and new users default to false; no organisation, role or product setting grants this permission.',
   },
   ...internalAdminDebugLoginEndpoints,
   {
     method: 'POST',
     path: '/internal/admin/users/:userId/teams',
-    description: 'Atomically add an existing user to a team, including organisation and default-team membership when needed',
+    description:
+      'Atomically add an existing user to a team, including organisation and default-team membership when needed',
     auth: adminAuth,
-    body: { orgId: 'string (required)', teamId: 'string (required, belongs to orgId)', teamRole: 'member | admin (required)' },
+    body: {
+      orgId: 'string (required)',
+      teamId: 'string (required, belongs to orgId)',
+      teamRole: 'member | admin (required)',
+    },
     response: { 200: '{ ok: true, userId, orgId, teamId, teamRole }', '401/403': authFailures },
-    notes: 'Uses standard UOA membership limits. Exact retries are idempotent; existing active roles are preserved. Removed memberships may be re-added without restoring old privileges or sessions; deactivated memberships and owner changes are refused. Memberships and operator audit records commit together.',
+    notes:
+      'Uses standard UOA membership limits. Exact retries are idempotent; existing active roles are preserved. Removed memberships may be re-added without restoring old privileges or sessions; deactivated memberships and owner changes are refused. Memberships and operator audit records commit together.',
   },
   {
     method: 'GET',
     path: '/internal/admin/config',
     description: 'Serve the signed first-party Admin config JWT used by /admin/login',
-    auth: 'Public, no-store. The returned JWT must verify through CONFIG_JWKS_URL and contain the admin domain, Google-only auth, and allow_registration=false.',
+    auth: 'Public, no-store. The returned JWT must verify through CONFIG_JWKS_URL, contain the admin domain, use exactly ADMIN_AUTH_METHOD, agree with the default-closed ADMIN_REGISTRATION_ENABLED gate, and require 2fa_enabled=true.',
     response: { 200: 'Signed RS256 config JWT as text/plain' },
   },
   {
@@ -47,7 +62,10 @@ export const internalAdminEndpoints: EndpointSchema[] = [
       code_verifier: 'string (optional; required when the authorization code used PKCE)',
     },
     query: { config_url: 'string (required)' },
-    response: { 200: '{ access_token, expires_in, token_type }; HttpOnly SameSite=Strict exact-bearer private session cookie' },
+    response: {
+      200: '{ access_token, expires_in, token_type }; HttpOnly SameSite=Strict exact-bearer private session cookie',
+    },
+    notes: 'The Admin domain forces TOTP enrollment/completion before code issuance. The returned access token must carry twofa=true; token exchange and every protected Admin route reject SUPERUSER tokens without that completed-factor proof.',
   },
   {
     method: 'GET',
@@ -65,12 +83,16 @@ export const internalAdminEndpoints: EndpointSchema[] = [
     path: '/internal/admin/dashboard',
     description: 'Admin dashboard aggregate data',
     auth: adminAuth,
-    response: { 200: '{ stats, domains, organisations, users, logs, handshakeErrors, bans, apps }', '401/403': authFailures },
+    response: {
+      200: '{ stats, domains, organisations, users, logs, handshakeErrors, bans, apps }',
+      '401/403': authFailures,
+    },
   },
   {
     method: 'GET',
     path: '/internal/admin/domains',
-    description: 'List domains and per-domain secret status known from the domain registry, roles, organisations, and logs',
+    description:
+      'List domains and per-domain secret status known from the domain registry, roles, organisations, and logs',
     auth: adminAuth,
     query: listLimit,
     response: { 200: 'Admin domain summary array', '401/403': authFailures },
@@ -85,7 +107,10 @@ export const internalAdminEndpoints: EndpointSchema[] = [
       label: 'string (optional)',
       client_secret: 'string (optional, min 32); omitted means the API generates one',
     },
-    response: { 200: '{ domain, client_secret, client_hash, client_hash_prefix }', '401/403': authFailures },
+    response: {
+      200: '{ domain, client_secret, client_hash, client_hash_prefix }',
+      '401/403': authFailures,
+    },
   },
   {
     method: 'PUT',
@@ -107,7 +132,8 @@ export const internalAdminEndpoints: EndpointSchema[] = [
   {
     method: 'PATCH',
     path: '/internal/admin/domains/:domain',
-    description: 'Partially update domain label, active/disabled status, 2FA policy, login access whitelist, or allowed redirect URLs',
+    description:
+      'Partially update domain label, active/disabled status, 2FA policy, login access whitelist, or allowed redirect URLs',
     auth: adminAuth,
     body: {
       label: 'string (optional)',
@@ -173,7 +199,8 @@ export const internalAdminEndpoints: EndpointSchema[] = [
   {
     method: 'DELETE',
     path: '/internal/admin/domains/:domain/jwks/:kid',
-    description: 'Soft-deactivate a domain JWK by kid. Config JWTs signed with this kid will stop verifying.',
+    description:
+      'Soft-deactivate a domain JWK by kid. Config JWTs signed with this kid will stop verifying.',
     auth: adminAuth,
     response: {
       200: 'Deactivated { id, kid, fingerprint, active, created_at, deactivated_at, created_by_email }',
@@ -185,7 +212,10 @@ export const internalAdminEndpoints: EndpointSchema[] = [
     path: '/internal/admin/domains/:domain/email',
     description: 'Read per-domain email sending configuration, live SES status, and DNS records',
     auth: adminAuth,
-    response: { 200: '{ config, liveStatus, dnsRecords, adminCredentialsConfigured }', '401/403': authFailures },
+    response: {
+      200: '{ config, liveStatus, dnsRecords, adminCredentialsConfigured }',
+      '401/403': authFailures,
+    },
   },
   {
     method: 'PUT',
@@ -217,7 +247,8 @@ export const internalAdminEndpoints: EndpointSchema[] = [
   {
     method: 'PATCH',
     path: '/internal/admin/domains/:domain/email/enabled',
-    description: 'Enable or disable per-domain email sending; enabling requires SES verification and DKIM Success',
+    description:
+      'Enable or disable per-domain email sending; enabling requires SES verification and DKIM Success',
     auth: adminAuth,
     body: { enabled: 'boolean (required)' },
     response: { 200: '{ config }', '401/403': authFailures },
@@ -247,7 +278,8 @@ export const internalAdminEndpoints: EndpointSchema[] = [
   {
     method: 'GET',
     path: '/internal/admin/integration-requests/:id',
-    description: 'Get one integration request including public_jwk, config_summary, and pre_validation_result',
+    description:
+      'Get one integration request including public_jwk, config_summary, and pre_validation_result',
     auth: adminAuth,
     response: { 200: 'Integration request detail object or null', '401/403': authFailures },
   },
@@ -260,7 +292,8 @@ export const internalAdminEndpoints: EndpointSchema[] = [
     body: {
       label: 'string (optional) — friendly label stored on the created ClientDomain',
       clientSecret: 'string (optional, min 32) — omit to let the API generate one',
-      deliveryMode: '"email" (default) or "reveal" — email dispatches a claim link; reveal returns credentials once and skips email',
+      deliveryMode:
+        '"email" (default) or "reveal" — email dispatches a claim link; reveal returns credentials once and skips email',
     },
     response: {
       200: 'Integration request detail (status=ACCEPTED) plus { delivery_mode, email_dispatched, credentials? }. credentials = { domain, client_secret, client_hash, hash_prefix } is only present when delivery_mode=reveal and will never appear again.',
@@ -270,10 +303,14 @@ export const internalAdminEndpoints: EndpointSchema[] = [
   {
     method: 'POST',
     path: '/internal/admin/integration-requests/:id/decline',
-    description: 'Decline a pending integration request with a required internal reason. The partner is NOT emailed.',
+    description:
+      'Decline a pending integration request with a required internal reason. The partner is NOT emailed.',
     auth: adminAuth,
     body: { reason: 'string (required, max 1000) — internal audit reason' },
-    response: { 200: 'Updated integration request detail (status=DECLINED)', '401/403': authFailures },
+    response: {
+      200: 'Updated integration request detail (status=DECLINED)',
+      '401/403': authFailures,
+    },
   },
   {
     method: 'POST',
@@ -312,7 +349,8 @@ export const internalAdminEndpoints: EndpointSchema[] = [
   {
     method: 'POST',
     path: '/internal/admin/organisations',
-    description: 'Create an organisation for an existing owner user; also creates the default General team',
+    description:
+      'Create an organisation for an existing owner user; also creates the default General team',
     auth: adminAuth,
     body: {
       name: 'string (required, max 100)',
@@ -391,9 +429,13 @@ export const internalAdminEndpoints: EndpointSchema[] = [
   {
     method: 'GET',
     path: '/internal/admin/users',
-    description: 'List users with domains and latest login metadata, or list verified account deletion requests oldest first',
+    description:
+      'List users with domains and latest login metadata, or list verified account deletion requests oldest first',
     auth: adminAuth,
-    query: { ...listLimit, deletionRequested: 'optional true to list only users with pending deletion requests' },
+    query: {
+      ...listLimit,
+      deletionRequested: 'optional true to list only users with pending deletion requests',
+    },
     response: {
       200: 'Admin user summary array with avatarSource, avatarImageUrl and accountDeletionRequestedAt',
       '401/403': authFailures,
@@ -416,37 +458,53 @@ export const internalAdminEndpoints: EndpointSchema[] = [
   {
     method: 'POST',
     path: '/internal/admin/users/:userId/2fa/disable',
-    description: 'Admin reset of a user 2FA enrollment; clears secret/counter, revokes refresh tokens, and writes AdminAuditLog',
+    description:
+      'Admin reset of a user 2FA enrollment; clears secret/counter, revokes refresh tokens, and writes AdminAuditLog',
     auth: adminAuth,
     response: { 200: 'Admin user summary object or null', '401/403': authFailures },
   },
   {
     method: 'GET',
     path: '/internal/admin/logs',
-    description: 'List latest successful login events across domains or for one exact user ID; not a complete paginated history',
+    description:
+      'List latest successful login events across domains or for one exact user ID; not a complete paginated history',
     auth: adminAuth,
-    query: { limit: 'number (optional, default 100, max 500)', userId: 'string (optional, exact UOA subject)' },
-    response: { 200: 'Login log array including userId (nullable), occurredAt (ISO UTC), legacy ts display, and result=ok', '401/403': authFailures },
+    query: {
+      limit: 'number (optional, default 100, max 500)',
+      userId: 'string (optional, exact UOA subject)',
+    },
+    response: {
+      200: 'Login log array including userId (nullable), occurredAt (ISO UTC), legacy ts display, and result=ok',
+      '401/403': authFailures,
+    },
   },
   {
     method: 'GET',
     path: '/internal/admin/handshake-errors',
-    description: 'List sanitized app handshake and config JWT errors, including redacted request/response context for config fetch failures',
+    description:
+      'List sanitized app handshake and config JWT errors, including redacted request/response context for config fetch failures',
     auth: adminAuth,
     query: { limit: 'number (optional, max 500)' },
-    response: { 200: 'Sanitized handshake error log array with requestJson, responseJson, jwtHeader, jwtPayload, and redactions', '401/403': authFailures },
+    response: {
+      200: 'Sanitized handshake error log array with requestJson, responseJson, jwtHeader, jwtPayload, and redactions',
+      '401/403': authFailures,
+    },
   },
   {
     method: 'GET',
     path: '/internal/admin/bans',
     description: 'List all admin bans grouped by type (emails, patterns, ips, users)',
     auth: adminAuth,
-    response: { 200: '{ emails, patterns, ips, users } of { id, value, label, bannedAt, reason? }', '401/403': authFailures },
+    response: {
+      200: '{ emails, patterns, ips, users } of { id, value, label, bannedAt, reason? }',
+      '401/403': authFailures,
+    },
   },
   {
     method: 'POST',
     path: '/internal/admin/bans',
-    description: 'Create a ban. Scope is client-domain by default; supply org_id for an organisation ban or team_id for a team ban (the org/team must belong to domain). A ban overrides any allow-list and is enforced at login and registration.',
+    description:
+      'Create a ban. Scope is client-domain by default; supply org_id for an organisation ban or team_id for a team ban (the org/team must belong to domain). A ban overrides any allow-list and is enforced at login and registration.',
     auth: adminAuth,
     body: {
       type: "string (required) — 'email' | 'pattern' | 'ip' | 'user'",
@@ -468,7 +526,8 @@ export const internalAdminEndpoints: EndpointSchema[] = [
   {
     method: 'GET',
     path: '/internal/admin/api-keys',
-    description: 'List Admin API keys (no secret material). Each key controls feature flags and kill switches from a terminal/CI; minting and revoking is superuser-only.',
+    description:
+      'List Admin API keys (no secret material). Each key controls feature flags and kill switches from a terminal/CI; minting and revoking is superuser-only.',
     auth: adminAuth,
     response: {
       200: 'Array of { id, name, key_prefix, last_used_at, expires_at, revoked_at, created_by_email, created_at }',
@@ -483,7 +542,8 @@ export const internalAdminEndpoints: EndpointSchema[] = [
     auth: adminAuth,
     body: {
       name: 'string (required, max 120)',
-      expires_at: 'string (optional, ISO-8601 datetime; null or omitted means the key never expires)',
+      expires_at:
+        'string (optional, ISO-8601 datetime; null or omitted means the key never expires)',
     },
     response: {
       201: '{ id, name, key_prefix, last_used_at, expires_at, revoked_at, created_by_email, created_at, key } — key is the one-time plaintext secret',
@@ -493,7 +553,8 @@ export const internalAdminEndpoints: EndpointSchema[] = [
   {
     method: 'DELETE',
     path: '/internal/admin/api-keys/:id',
-    description: 'Revoke an Admin API key by id. The key stops authenticating immediately (sets revoked_at).',
+    description:
+      'Revoke an Admin API key by id. The key stops authenticating immediately (sets revoked_at).',
     auth: adminAuth,
     response: { 204: 'No content', '401/403': authFailures },
   },

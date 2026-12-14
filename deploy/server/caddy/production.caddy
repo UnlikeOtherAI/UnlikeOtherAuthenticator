@@ -1,0 +1,23 @@
+# BEGIN UOA MANAGED BLOCK production
+(uoa_production_proxy_headers) {
+  header_up Host {host}
+  header_up X-Real-IP {remote_host}
+  header_up X-Forwarded-For {remote_host}
+  header_up X-Forwarded-Proto {scheme}
+}
+
+auth.cadeom.com {
+  encode zstd gzip
+  header {
+    Strict-Transport-Security "max-age=31536000; includeSubDomains; preload"
+    X-Content-Type-Options nosniff
+    X-Frame-Options DENY
+    Referrer-Policy strict-origin-when-cross-origin
+    Permissions-Policy "camera=(), geolocation=(), microphone=(), payment=(), usb=()"
+    -Server
+  }
+  reverse_proxy uoa-production-api:3000 {
+    import uoa_production_proxy_headers
+  }
+}
+# END UOA MANAGED BLOCK production

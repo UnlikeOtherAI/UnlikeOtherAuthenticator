@@ -1,3 +1,4 @@
+// Website client_binding is documented alongside client_id in the token claims table.
 // Org-manager-only finances and own-team read-only authority profiles are published by schema.billing-organisation, schema.billing-modes and /llm.
 // Directory webhook consumption and exact-team avatar reads are documented in /llm and schema.ts.
 import { machineCapabilities } from '../../services/machine-contract.js';

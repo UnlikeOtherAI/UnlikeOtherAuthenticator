@@ -15,6 +15,12 @@ function normalizeAccessTokenTtl(input: unknown): unknown {
   return input.trim();
 }
 
+function isAdminBootstrapEmailList(value: string | undefined): boolean {
+  if (value === undefined) return true;
+  const entries = value.split(',').map((entry) => entry.trim());
+  return entries.length > 0 && entries.every((entry) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(entry));
+}
+
 function isValidAccessTokenTtl(value: string): boolean {
   // Brief 22.10 + task 1ac35cf5: access tokens must be short-lived (configurable, e.g. 15–60 minutes).
   // Enforce minutes-only format to avoid accidental long-lived tokens via "h/d" units.
@@ -31,6 +37,7 @@ const EnvSchema = z
     NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
     HOST: z.string().default('127.0.0.1'),
     PORT: z.coerce.number().int().positive().default(3000),
+    TRUST_PROXY: z.string().min(1).optional(),
     // Public origin used when generating links sent by email (magic links, verification, reset).
     // If unset, we fall back to `http://${HOST}:${PORT}`.
     PUBLIC_BASE_URL: z.string().min(1).optional(),
@@ -55,9 +62,18 @@ const EnvSchema = z
     // SUPERUSER on ADMIN_AUTH_DOMAIN. When unset/empty, the first successful
     // admin-domain login wins SUPERUSER (brief 22.5). When set, only a listed email
     // can bootstrap; all other first logins are blocked.
-    ADMIN_BOOTSTRAP_EMAILS: z.string().min(1).optional(),
-    // Signed RS256 config JWT served to the first-party Admin UI. The payload must be
-    // Google-only, registration-disabled, and scoped to ADMIN_AUTH_DOMAIN.
+    ADMIN_BOOTSTRAP_EMAILS: z.string().min(1).optional().refine(isAdminBootstrapEmailList, {
+      message: 'ADMIN_BOOTSTRAP_EMAILS must contain valid comma-separated email addresses',
+    }),
+    // Exact method accepted by the first-party Admin config. Defaults to the
+    // historical Google contract when unset; cadeom deployments pin email/password.
+    ADMIN_AUTH_METHOD: z.enum(['google', 'email_password']).optional(),
+    // First-party Admin password registration is a temporary, operator-controlled
+    // bootstrap gate. It defaults closed and must agree with ADMIN_CONFIG_JWT.
+    ADMIN_REGISTRATION_ENABLED: z.preprocess(normalizeBoolean, z.boolean().optional()),
+    // Signed RS256 config JWT served to the first-party Admin UI. The payload must use
+    // exactly ADMIN_AUTH_METHOD, agree with the registration gate, and be scoped to
+    // ADMIN_AUTH_DOMAIN.
     ADMIN_CONFIG_JWT: z.string().min(1).optional(),
     // Trusted JWKS endpoint used to verify client config JWTs. Config JWTs must be RS256
     // and include a kid that resolves to a key from this JWKS.
@@ -169,16 +185,31 @@ const EnvSchema = z
     STRIPE_WEBHOOK_SECRET: z.string().min(1).optional(),
     STRIPE_LIVE_SECRET_KEY: z.string().min(1).optional(),
     STRIPE_LIVE_WEBHOOK_SECRET: z.string().min(1).optional(),
-    STRIPE_LIVE_ACCOUNT_ID: z.string().regex(/^acct_[A-Za-z0-9]+$/).optional(),
+    STRIPE_LIVE_ACCOUNT_ID: z
+      .string()
+      .regex(/^acct_[A-Za-z0-9]+$/)
+      .optional(),
     STRIPE_SANDBOX_SECRET_KEY: z.string().min(1).optional(),
     STRIPE_SANDBOX_WEBHOOK_SECRET: z.string().min(1).optional(),
-    STRIPE_SANDBOX_ACCOUNT_ID: z.string().regex(/^acct_[A-Za-z0-9]+$/).optional(),
+    STRIPE_SANDBOX_ACCOUNT_ID: z
+      .string()
+      .regex(/^acct_[A-Za-z0-9]+$/)
+      .optional(),
     BILLING_SMS_ENABLED: z.preprocess(normalizeBoolean, z.boolean().default(false)),
-    BILLING_SMS_TWILIO_ACCOUNT_SID: z.string().regex(/^AC[0-9a-fA-F]{32}$/).optional(),
-    BILLING_SMS_TWILIO_API_KEY_SID: z.string().regex(/^SK[0-9a-fA-F]{32}$/).optional(),
+    BILLING_SMS_TWILIO_ACCOUNT_SID: z
+      .string()
+      .regex(/^AC[0-9a-fA-F]{32}$/)
+      .optional(),
+    BILLING_SMS_TWILIO_API_KEY_SID: z
+      .string()
+      .regex(/^SK[0-9a-fA-F]{32}$/)
+      .optional(),
     BILLING_SMS_TWILIO_API_KEY_SECRET: z.string().min(1).optional(),
     // Daily renewal of ECB and route-bound evidence; see Docs/Requirements/sms-deployment.md.
-    BILLING_SMS_POLICY_AUTORENEW_ENABLED: z.preprocess(normalizeBoolean, z.boolean().default(false)),
+    BILLING_SMS_POLICY_AUTORENEW_ENABLED: z.preprocess(
+      normalizeBoolean,
+      z.boolean().default(false),
+    ),
     BILLING_SMS_POLICY_AUTORENEW_FX_BAND_BPS: z.coerce.number().int().min(1).max(2000).default(500),
     BILLING_SMS_POLICY_AUTORENEW_LOOKAHEAD_DAYS: z.coerce.number().int().min(1).max(20).default(7),
     // Rate for GBP/EUR credit purchases: Stripe's live FX quote, or (explicit flip) the accepted ECB snapshot.

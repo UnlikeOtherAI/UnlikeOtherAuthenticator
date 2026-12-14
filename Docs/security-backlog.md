@@ -103,7 +103,8 @@ audit, including the findings that were refuted.
 - **Next step:** Read the warn-mode logs to confirm no relying party still mints the legacy audience,
   then flip. Owner: whoever owns the product release train.
 
-### B3. Three team-invitation routes silently ignore a forwarded user token — Low
+### B3. Three team-invitation routes silently ignore a forwarded user token — Low, fixed
+- **Resolution:** List, get-one and resend now execute `requireInvitationManager` inside their transaction (`API/src/routes/org/team-invitations.ts:209`, `:242`, and `:283`). That manager resolves the exact org/team actor and requires `members.manage`, sharing the same authorization model as invitation revocation. API and `/llm` contracts describe the member-management boundary.
 - **Found:** 2026-08-19.
 - **Location:** `API/src/routes/org/team-invitations.ts` — the list, get-one and resend routes carry
   `[requireDomainHashAuthForDomainQuery(), configVerifier, parseDomainContextHook, requireOrgFeatures]`
@@ -125,7 +126,8 @@ audit, including the findings that were refuted.
 - **Next step:** Decide which shape these three routes are meant to be — backend-only, or user-scoped
   like their DELETE sibling — then implement that one and re-sync `/api` and `/llm`.
 
-### B4. The domain-hash bearer is still a token claim and a plaintext DB column — Medium, needs a design decision
+### B4. The domain-hash bearer is still a token claim and a plaintext DB column — Medium, fixed 2026-12-11
+- **Resolution:** New legacy access tokens carry the non-secret `ClientDomain.id` in `client_id`; they never copy the presented domain bearer. `refresh_tokens.client_id` and `debug_login_grants.client_id` now store a prefixed SHA-256 digest of the credential binding. Migration `20261211110000_digest_refresh_client_credentials` converts existing rows. Refresh, native, debug, team-session and product-erasure paths accept both historical plaintext bindings and migrated digests during session continuity. Relying parties that used `client_id` as a credential identifier must use the stable ClientDomain record id instead.
 - **Found:** 2026-08-19, by the review of the audit's own fixes — not by the audit.
 - **The contradiction:** `API/src/middleware/domain-hash-auth.ts` declares of `domainAuthClientId`: *"It is full system trust for that domain (brief §24.10), so it must never be persisted, logged, put in an audit row, or returned in a response."* That declaration is the sole justification for the `/domain/debug` fix in this audit. It is not true of the rest of the tree.
 - **Where it is persisted and returned:**

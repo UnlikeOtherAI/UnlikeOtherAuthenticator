@@ -16,7 +16,6 @@ export function LoginPage() {
       ? String(location.state.from)
       : '/dashboard';
 
-
   if (isAuthenticated) {
     return <Navigate to={from} replace />;
   }
@@ -24,14 +23,25 @@ export function LoginPage() {
   return (
     <main className="flex min-h-full flex-col justify-center bg-slate-950 px-6 py-12">
       <div className="mx-auto flex w-full max-w-md flex-col items-center gap-3 text-center">
-        <img src={adminAssets.appIcon} width="140" height="140" className="h-32 w-32 rounded-[20px]" alt="UOA" />
+        <img
+          src={adminAssets.appIcon}
+          width="140"
+          height="140"
+          className="h-32 w-32 rounded-[20px]"
+          alt="UOA"
+        />
         <h1 className="text-2xl font-semibold tracking-tight text-white">UOA Admin</h1>
         <p className="text-sm text-slate-400">
           {error ? 'Unable to start system sign-in.' : 'Sign in to manage UOA.'}
         </p>
         {
-          <Button className="mt-4 border-indigo-600 bg-indigo-600 focus:ring-offset-slate-950" icon="logout" onClick={() => void beginAdminSystemSignIn(from).catch(() => setError(true))} variant="primary">
-            Continue with Google
+          <Button
+            className="mt-4 border-indigo-600 bg-indigo-600 focus:ring-offset-slate-950"
+            icon="logout"
+            onClick={() => void beginAdminSystemSignIn(from).catch(() => setError(true))}
+            variant="primary"
+          >
+            Continue with email and password
           </Button>
         }
       </div>

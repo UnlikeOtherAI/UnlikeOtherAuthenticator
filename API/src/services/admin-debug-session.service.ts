@@ -6,6 +6,7 @@ import { getAdminAuthDomain, getEnv } from '../config/env.js';
 import { AppError } from '../utils/errors.js';
 import { normalizeDomain } from '../utils/domain.js';
 import { adminConfigUrl } from './admin-auth-config.service.js';
+import { matchesRefreshClientId } from './refresh-token-replay.service.js';
 
 const fail = () => new AppError('UNAUTHORIZED', 401, 'AUTHENTICATION_FAILED');
 export function adminSessionCookieName(accessToken: string): string {
@@ -38,7 +39,7 @@ export function readAdminSource(request: FastifyRequest): string {
 }
 export async function assertAdminDebugAuthority(source: RefreshToken, prisma: PrismaClient, expectedUserId?: string) {
   const context = adminDebugContext();
-  if (source.domain !== context.domain || source.clientId !== context.clientId || source.configUrl !== context.configUrl
+  if (source.domain !== context.domain || !matchesRefreshClientId(source.clientId, context.clientId) || source.configUrl !== context.configUrl
     || (expectedUserId && source.userId !== expectedUserId)) throw fail();
   const [user, role] = await Promise.all([
     prisma.user.findUnique({ where: { id: source.userId }, select: { lifecycleStatus: true } }),

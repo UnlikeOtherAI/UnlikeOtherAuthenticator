@@ -4,8 +4,11 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { createApp } from '../../src/app.js';
 import { disconnectPrisma } from '../../src/db/prisma.js';
 import { hashRefreshToken } from '../../src/services/refresh-token-replay.service.js';
+import { generateTotpSecret } from '../../src/services/totp.service.js';
+import { encryptTwoFaSecret } from '../../src/utils/twofa-secret.js';
 import { createTestDb } from '../helpers/test-db.js';
 import { baseClientConfigPayload, createTestConfigFetchHandler, signTestConfigJwt } from '../helpers/test-config.js';
+import { computeTotp } from '../helpers/totp.js';
 
 const domain = 'admin.example.com';
 const origin = `https://${domain}`;
@@ -15,6 +18,7 @@ const verifier = 'admin-google-verifier-abcdefghijklmnopqrstuvwxyz';
 const email = 'admin-google@example.com';
 
 describe.skipIf(!process.env.DATABASE_URL)('Google admin login with original assurance', () => {
+  const totpSecret = generateTotpSecret();
   let db: NonNullable<Awaited<ReturnType<typeof createTestDb>>>;
   let app: Awaited<ReturnType<typeof createApp>>;
   const keys = ['DATABASE_URL', 'DATABASE_ADMIN_URL', 'ADMIN_AUTH_DOMAIN', 'PUBLIC_BASE_URL',
@@ -30,6 +34,7 @@ describe.skipIf(!process.env.DATABASE_URL)('Google admin login with original ass
     process.env.GOOGLE_CLIENT_SECRET = 'google-test-secret';
     process.env.ADMIN_CONFIG_JWT = await signTestConfigJwt(baseClientConfigPayload({ domain,
       redirect_urls: [redirectUrl], enabled_auth_methods: ['google'], allow_registration: false,
+      '2fa_enabled': true,
       org_features: { enabled: false }, login_flow: { email_code_enabled: false, team_selection: 'off' },
       session: { access_token_ttl_minutes: 15, short_refresh_token_ttl_hours: 1 },
     }));
@@ -44,7 +49,10 @@ describe.skipIf(!process.env.DATABASE_URL)('Google admin login with original ass
       }
       return configFetch(input);
     }));
-    const user = await db.prisma.user.create({ data: { email, userKey: email } });
+    const user = await db.prisma.user.create({ data: {
+      email, userKey: email, twoFaEnabled: true,
+      twoFaSecret: encryptTwoFaSecret({ secret: totpSecret, sharedSecret: process.env.SHARED_SECRET! }),
+    } });
     await db.prisma.domainRole.create({ data: { domain, userId: user.id, role: 'SUPERUSER' } });
     await disconnectPrisma();
     app = await createApp();
@@ -85,7 +93,17 @@ describe.skipIf(!process.env.DATABASE_URL)('Google admin login with original ass
       url: `/auth/callback/google?${new URLSearchParams({ code: 'google-test-code', state })}`,
       headers: { cookie } });
     expect(callback.statusCode).toBe(302);
-    const code = new URL(String(callback.headers.location)).searchParams.get('code');
+    const challenge = new URL(String(callback.headers.location)).searchParams;
+    expect(challenge.has('code')).toBe(false);
+    const twoFaToken = challenge.get('twofa_token');
+    expect(twoFaToken).toBeTruthy();
+    const verified = await app.inject({
+      method: 'POST',
+      url: `/2fa/verify?config_url=${encodeURIComponent(configUrl)}`,
+      payload: { twofa_token: twoFaToken, code: computeTotp({ secret: totpSecret, nowMs: Date.now() }) },
+    });
+    expect(verified.statusCode, verified.body).toBe(200);
+    const { code } = verified.json<{ code: string }>();
     expect(code).toBeTruthy();
     const exchange = await post('token', { code, redirect_url: redirectUrl, code_verifier: verifier });
     expect(exchange.statusCode, exchange.body).toBe(200);
@@ -96,6 +114,7 @@ describe.skipIf(!process.env.DATABASE_URL)('Google admin login with original ass
 
   async function proofAndFamily(session: Session) {
     const claims = decodeJwt(session.accessToken);
+    expect(claims.twofa).toBe(true);
     expect(claims.assurance_id).toEqual(expect.any(String));
     const proof = await db.prisma.sessionAssurance.findUniqueOrThrow({ where: { id: claims.assurance_id as string } });
     const family = await db.prisma.refreshToken.findUniqueOrThrow({ where: {
@@ -103,7 +122,8 @@ describe.skipIf(!process.env.DATABASE_URL)('Google admin login with original ass
     } });
     expect(proof.method).toBe('independent');
     expect(proof.authenticatedAt).toBeNull();
-    expect(proof.amr).toContain('google');
+    expect(proof.amr).toEqual(expect.arrayContaining(['google', 'otp']));
+    expect(proof.mfaSource).toBe('uoa_totp');
     expect(family.expiresAt.getTime()).toBeLessThanOrEqual(Number(claims.exp) * 1000);
     expect(proof.expiresAt.getTime()).toBeLessThanOrEqual(family.expiresAt.getTime());
     return { proof, family };

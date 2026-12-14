@@ -1,0 +1,128 @@
+name: Deploy cadeom UOA
+
+on:
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: cadeom provider environment
+        required: true
+        type: choice
+        options:
+          - dev
+          - staging
+          - production
+
+permissions:
+  contents: read
+
+concurrency:
+  group: uoa-${{ inputs.environment }}
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    if: github.repository == 'cadeom/UnlikeOtherAuthenticator'
+    runs-on: ubuntu-latest
+    environment: ${{ inputs.environment }}
+    env:
+      DEPLOY_HOST: ${{ secrets.UOA_DEPLOY_HOST }}
+      DEPLOY_KNOWN_HOSTS: ${{ secrets.UOA_DEPLOY_KNOWN_HOSTS }}
+      DEPLOY_SSH_KEY: ${{ secrets.UOA_DEPLOY_SSH_KEY }}
+      DEPLOY_ENVIRONMENT: ${{ inputs.environment }}
+      SHARED_SECRET: ${{ secrets.SHARED_SECRET }}
+      ADMIN_ACCESS_TOKEN_SECRET: ${{ secrets.ADMIN_ACCESS_TOKEN_SECRET }}
+      CONFIG_SIGNING_PRIVATE_JWK: ${{ secrets.CONFIG_SIGNING_PRIVATE_JWK }}
+      POSTGRES_ROOT_PASSWORD: ${{ secrets.POSTGRES_ROOT_PASSWORD }}
+      UOA_APP_DB_PASSWORD: ${{ secrets.UOA_APP_DB_PASSWORD }}
+      UOA_ADMIN_DB_PASSWORD: ${{ secrets.UOA_ADMIN_DB_PASSWORD }}
+      ADMIN_REGISTRATION_ENABLED: ${{ vars.ADMIN_REGISTRATION_ENABLED || 'false' }}
+      TRUST_PROXY: ${{ vars.TRUST_PROXY || 'loopback,linklocal' }}
+      EMAIL_PROVIDER: ${{ secrets.EMAIL_PROVIDER }}
+      EMAIL_FROM: ${{ secrets.EMAIL_FROM }}
+      EMAIL_REPLY_TO: ${{ secrets.EMAIL_REPLY_TO }}
+      SMTP_HOST: ${{ secrets.SMTP_HOST }}
+      SMTP_PORT: ${{ secrets.SMTP_PORT }}
+      SMTP_SECURE: ${{ secrets.SMTP_SECURE }}
+      SMTP_USER: ${{ secrets.SMTP_USER }}
+      SMTP_PASSWORD: ${{ secrets.SMTP_PASSWORD }}
+      SENDGRID_API_KEY: ${{ secrets.SENDGRID_API_KEY }}
+    steps:
+      - name: Check out the requested release
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+
+      - name: Enforce reviewed main-branch release
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          test "$GITHUB_REF" = "refs/heads/main"
+          case "$GITHUB_ACTOR" in
+            JDJ82|richsalt) ;;
+            *) echo "Actor is not an authorised cadeom releaser." >&2; exit 1 ;;
+          esac
+          test -n "$DEPLOY_HOST"
+          test -n "$DEPLOY_KNOWN_HOSTS"
+          test -n "$DEPLOY_SSH_KEY"
+          for name in SHARED_SECRET ADMIN_ACCESS_TOKEN_SECRET CONFIG_SIGNING_PRIVATE_JWK \
+            POSTGRES_ROOT_PASSWORD UOA_APP_DB_PASSWORD UOA_ADMIN_DB_PASSWORD \
+            ADMIN_REGISTRATION_ENABLED; do
+            test -n "${!name}"
+          done
+
+      - name: Create provenance-carrying release archive
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          git archive --format=tar.gz --output="$RUNNER_TEMP/uoa-release.tar.gz" "$GITHUB_SHA"
+          test "$(gzip -dc "$RUNNER_TEMP/uoa-release.tar.gz" | git get-tar-commit-id)" = "$GITHUB_SHA"
+          git cat-file commit "$GITHUB_SHA" > "$RUNNER_TEMP/uoa-release-commit"
+          test "$(git hash-object -t commit "$RUNNER_TEMP/uoa-release-commit")" = "$GITHUB_SHA"
+
+      - name: Configure locked-down SSH transport
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          install -d -m 700 "$HOME/.ssh"
+          printf '%s\n' "$DEPLOY_KNOWN_HOSTS" > "$HOME/.ssh/known_hosts"
+          chmod 600 "$HOME/.ssh/known_hosts"
+          printf '%s\n' "$DEPLOY_SSH_KEY" > "$RUNNER_TEMP/uoa-deploy-key"
+          chmod 600 "$RUNNER_TEMP/uoa-deploy-key"
+
+      - name: Deploy through the forced-command receiver
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          case "$DEPLOY_ENVIRONMENT" in
+            dev)
+              deploy_user=uoa-dev-deploy
+              public_origin=https://dev-auth.cadeom.com
+              ;;
+            staging)
+              deploy_user=uoa-staging-deploy
+              public_origin=https://staging-auth.cadeom.com
+              ;;
+            production)
+              deploy_user=uoa-production-deploy
+              public_origin=https://auth.cadeom.com
+              ;;
+            *) exit 2 ;;
+          esac
+
+          node deploy/server/render-runtime-env.mjs "$public_origin" "$RUNNER_TEMP/uoa-runtime.env" "$RUNNER_TEMP/uoa-db.env"
+          tar -C "$RUNNER_TEMP" -czf "$RUNNER_TEMP/uoa-deploy-bundle.tar.gz" \
+            uoa-release.tar.gz uoa-release-commit uoa-runtime.env uoa-db.env
+
+          ssh -i "$RUNNER_TEMP/uoa-deploy-key" \
+            -o BatchMode=yes \
+            -o IdentitiesOnly=yes \
+            -o StrictHostKeyChecking=yes \
+            -o UserKnownHostsFile="$HOME/.ssh/known_hosts" \
+            "$deploy_user@$DEPLOY_HOST" \
+            < "$RUNNER_TEMP/uoa-deploy-bundle.tar.gz" | tee "$RUNNER_TEMP/uoa-deploy.log"
+
+          grep -Fx "deployment_environment=$DEPLOY_ENVIRONMENT" "$RUNNER_TEMP/uoa-deploy.log"
+          grep -Fx "release_source_sha=$GITHUB_SHA" "$RUNNER_TEMP/uoa-deploy.log"
+          curl --fail --silent --show-error --retry 12 --retry-all-errors --retry-delay 5 \
+            "$public_origin/health" | jq -e '.ok == true'

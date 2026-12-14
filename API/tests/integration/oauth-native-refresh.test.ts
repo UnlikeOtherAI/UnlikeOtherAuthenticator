@@ -8,7 +8,7 @@ import { saveNativeApp } from '../../src/services/oauth/native-app.service.js';
 import { PUBLIC_OAUTH_REFRESH_CONFIG_URL } from '../../src/services/oauth/native-refresh.service.js';
 import { issueOAuthCode } from '../../src/services/oauth/oauth-code.service.js';
 import { hashPassword } from '../../src/services/password.service.js';
-import { hashRefreshToken } from '../../src/services/refresh-token-replay.service.js';
+import { digestRefreshClientId, hashRefreshToken } from '../../src/services/refresh-token-replay.service.js';
 import { revokeAllRefreshTokensForUser } from '../../src/services/refresh-token-revocation.service.js';
 import { createTestDb } from '../helpers/test-db.js';
 
@@ -137,6 +137,8 @@ describe.skipIf(!process.env.DATABASE_URL)('public OAuth refresh tokens for nati
     expect(first).toMatchObject({ token_type: 'Bearer', refresh_token_expires_in: 30 * 24 * 60 * 60 });
     expect(first.refresh_token).toEqual(expect.any(String));
     const initialClaims = decodeJwt(first.access_token);
+    expect(initialClaims.client_id).toBe(nativeClient);
+    expect(initialClaims).not.toHaveProperty('client_binding');
     expect(initialClaims.assurance_version).toBe(1); expect(initialClaims.assurance_id).toEqual(expect.any(String));
     expect(initialClaims.authentication_evidence_id).toBeUndefined();
     const source = await handle.prisma.sessionAssurance.findUniqueOrThrow({ where: { id: initialClaims.assurance_id as string } });
@@ -144,7 +146,7 @@ describe.skipIf(!process.env.DATABASE_URL)('public OAuth refresh tokens for nati
     expect(source.authenticatedAt).not.toBeNull();
     expect((await row(first.refresh_token))?.encryptedAssuranceReference).toBeNull();
     expect(await row(first.refresh_token)).toMatchObject({
-      userId, domain, clientId: nativeClient, configUrl: PUBLIC_OAUTH_REFRESH_CONFIG_URL,
+      userId, domain, clientId: digestRefreshClientId(nativeClient), configUrl: PUBLIC_OAUTH_REFRESH_CONFIG_URL,
       credentialEpoch: 0, oauthScope: scopes, resource: null, twoFaCompleted: false,
     });
 

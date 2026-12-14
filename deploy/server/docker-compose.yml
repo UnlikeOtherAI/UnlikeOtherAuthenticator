@@ -1,0 +1,69 @@
+services:
+  postgres:
+    image: postgres:17.6-alpine@sha256:ef257d85f76e48da1c64832459b59fcaba1a4dac97bf5d7450c77753542eee94
+    restart: unless-stopped
+    env_file: db.env
+    environment:
+      POSTGRES_DB: uoa
+      POSTGRES_USER: postgres
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - /etc/uoa/deploy/postgres/00-create-runtime-roles.sh:/docker-entrypoint-initdb.d/00-create-runtime-roles.sh:ro
+    networks:
+      - internal
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U postgres -d uoa']
+      interval: 10s
+      timeout: 5s
+      retries: 15
+      start_period: 20s
+
+  api:
+    build:
+      context: ../..
+      dockerfile: Dockerfile
+      args:
+        UOA_RELEASE_SHA: ${UOA_RELEASE_SHA:?UOA_RELEASE_SHA must come from a verified release archive}
+    image: ${UOA_STACK:?UOA_STACK is required}-api:${UOA_RELEASE_SHA:?UOA_RELEASE_SHA must come from a verified release archive}
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      NODE_ENV: production
+      HOST: 0.0.0.0
+      PORT: '3000'
+      AUTH_ACCESS_STATUS_ENABLED: 'false'
+      DEBUG_ENABLED: 'false'
+      AI_TRANSLATION_PROVIDER: disabled
+      MCP_OAUTH_PUBLIC_PROFILE_ENABLED: 'false'
+      STRIPE_BILLING_ENABLED: 'false'
+      BILLING_SMS_ENABLED: 'false'
+      BILLING_INVOICE_STORAGE_PROVIDER: disabled
+      SIGNATURE_STORAGE_PROVIDER: disabled
+    networks:
+      edge:
+        aliases:
+          - ${UOA_STACK:?UOA_STACK is required}-api
+      internal:
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      test:
+        [
+          'CMD',
+          '/usr/local/bin/node',
+          '-e',
+          "fetch('http://127.0.0.1:3000/health').then((r)=>r.json()).then((b)=>process.exit(b.ok===true?0:1)).catch(()=>process.exit(1))",
+        ]
+      interval: 20s
+      timeout: 5s
+      retries: 20
+      start_period: 120s
+
+volumes:
+  postgres_data:
+
+networks:
+  edge:
+    external: true
+  internal:

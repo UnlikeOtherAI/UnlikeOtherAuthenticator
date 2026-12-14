@@ -8,7 +8,7 @@ vi.mock('../../src/services/billing-team-mode.service.js', () => service);
 const secret = 'mode-admin-test-secret-of-sufficient-length';
 const path = '/internal/admin/billing/organisations/org_1/teams/team_1/mode';
 async function token(role = 'superuser', domain = 'admin.example.test') {
-  return new SignJWT({ email: 'admin@example.test', role, domain, tv: 7, client_id: `admin:${domain}` })
+  return new SignJWT({ email: 'admin@example.test', role, twofa: true, domain, tv: 7, client_id: `admin:${domain}` })
     .setProtectedHeader({ alg: 'HS256' }).setSubject('admin_1').setIssuer('uoa-auth-service')
     .setAudience(ACCESS_TOKEN_AUDIENCE).setIssuedAt().setExpirationTime('10m')
     .sign(new TextEncoder().encode(secret));

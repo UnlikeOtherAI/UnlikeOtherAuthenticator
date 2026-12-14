@@ -53,6 +53,16 @@ describe('env', () => {
     expect(() => parseEnv(baseInput({ BILLING_INVOICE_STORAGE_PROVIDER: 'gcs' }))).toThrow();
   });
 
+  it('rejects malformed or empty Admin bootstrap allowlists', () => {
+    for (const value of ['   ', ',', 'not-an-email', 'allowed@example.com,']) {
+      expect(() => parseEnv(baseInput({ ADMIN_BOOTSTRAP_EMAILS: value }))).toThrow(
+        'ADMIN_BOOTSTRAP_EMAILS must contain valid comma-separated email addresses',
+      );
+    }
+    expect(parseEnv(baseInput({ ADMIN_BOOTSTRAP_EMAILS: 'allowed@example.com,ops@example.com' })).ADMIN_BOOTSTRAP_EMAILS)
+      .toBe('allowed@example.com,ops@example.com');
+  });
+
   it('accepts ses as EMAIL_PROVIDER', () => {
     const env = parseEnv(baseInput({ EMAIL_PROVIDER: 'ses', AWS_REGION: 'eu-west-1' }));
     expect(env.EMAIL_PROVIDER).toBe('ses');

@@ -235,7 +235,7 @@ describe.skipIf(!hasDatabase)('sign-up funnel metrics', () => {
     await handle!.prisma.domainRole.create({
       data: { domain: adminDomain, userId: admin.id, role: 'SUPERUSER' },
     });
-    const token = await new SignJWT({ email: 'operator@example.com', domain: adminDomain, client_id: 'admin', role: 'superuser', tv: admin.tokenVersion })
+    const token = await new SignJWT({ email: 'operator@example.com', domain: adminDomain, client_id: 'admin', role: 'superuser', twofa: true, tv: admin.tokenVersion })
       .setProtectedHeader({ alg: 'HS256' })
       .setSubject(admin.id)
       .setIssuer('uoa-auth-service')

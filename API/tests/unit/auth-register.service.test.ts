@@ -23,6 +23,9 @@ type PrismaStub = {
   verificationToken: {
     create: (args: PrismaVerificationTokenCreateArgs) => Promise<{ id: string }>;
   };
+  domainRole?: {
+    findFirst: () => Promise<null>;
+  };
 };
 
 function testEnv(overrides?: Partial<Env>): Env {
@@ -322,11 +325,23 @@ describe('requestRegistrationInstructions', () => {
         },
       );
 
-    await expect(run({ existing: null, delivered: true })).resolves.toEqual({ status: 'sent', delivery: 'verification_sent' });
-    await expect(run({ existing: null, delivered: false })).resolves.toEqual({ status: 'sent', delivery: 'verification_failed' });
-    await expect(run({ existing: { id: 'u1', tokenVersion: 0 }, delivered: true })).resolves.toEqual({ status: 'sent', delivery: 'login_link_sent' });
-    await expect(run({ existing: { id: 'u1', tokenVersion: 0 }, delivered: false })).resolves.toEqual({ status: 'sent', delivery: 'login_link_failed' });
-    await expect(run({ existing: null, delivered: true, config: { allow_registration: false } })).resolves.toEqual({ status: 'sent', delivery: 'blocked' });
+    await expect(run({ existing: null, delivered: true })).resolves.toEqual({
+      status: 'sent',
+      delivery: 'verification_sent',
+    });
+    await expect(run({ existing: null, delivered: false })).resolves.toEqual({
+      status: 'sent',
+      delivery: 'verification_failed',
+    });
+    await expect(
+      run({ existing: { id: 'u1', tokenVersion: 0 }, delivered: true }),
+    ).resolves.toEqual({ status: 'sent', delivery: 'login_link_sent' });
+    await expect(
+      run({ existing: { id: 'u1', tokenVersion: 0 }, delivered: false }),
+    ).resolves.toEqual({ status: 'sent', delivery: 'login_link_failed' });
+    await expect(
+      run({ existing: null, delivered: true, config: { allow_registration: false } }),
+    ).resolves.toEqual({ status: 'sent', delivery: 'blocked' });
   });
 
   it('is a no-op when the database is disabled', async () => {
@@ -401,6 +416,74 @@ describe('requestRegistrationInstructions', () => {
     expect(createToken).not.toHaveBeenCalled();
     expect(sendAccountExistsEmail).not.toHaveBeenCalled();
     expect(sendVerifyEmailEmail).not.toHaveBeenCalled();
+    expect(sendVerifyEmailSetPasswordEmail).not.toHaveBeenCalled();
+  });
+
+  it('allows only an exact bootstrap email to register on the Admin domain', async () => {
+    const findUnique = vi.fn<PrismaStub['user']['findUnique']>().mockResolvedValue(null);
+    const createToken = vi
+      .fn<PrismaStub['verificationToken']['create']>()
+      .mockResolvedValue({ id: 't-admin' });
+    const prisma: PrismaStub = {
+      user: { findUnique },
+      verificationToken: { create: createToken },
+      domainRole: { findFirst: async () => null },
+    };
+    const sendVerifyEmailSetPasswordEmail = vi.fn<
+      (params: { to: string; link: string }) => Promise<void>
+    >(async () => undefined);
+    const env = testEnv({
+      ADMIN_AUTH_DOMAIN: 'admin.example.com',
+      ADMIN_BOOTSTRAP_EMAILS: 'jeromej@cadeom.com',
+      ADMIN_REGISTRATION_ENABLED: true,
+    });
+    const config = baseConfig({
+      domain: 'admin.example.com',
+      allowed_registration_domains: ['cadeom.com'],
+    });
+
+    const allowed = await requestRegistrationInstructions(
+      {
+        email: 'JeromeJ@cadeom.com',
+        config,
+        configUrl: 'https://admin.example.com/internal/admin/config',
+      },
+      {
+        env,
+        prisma,
+        sharedSecret: 'pepper',
+        generateEmailToken: () => 'admin-token',
+        hashEmailToken: () => 'admin-hash',
+        sendVerifyEmailSetPasswordEmail,
+      },
+    );
+
+    expect(allowed).toEqual({ status: 'sent', delivery: 'verification_sent' });
+    expect(createToken).toHaveBeenCalledTimes(1);
+    expect(sendVerifyEmailSetPasswordEmail).toHaveBeenCalledWith(
+      expect.objectContaining({ to: 'jeromej@cadeom.com' }),
+    );
+
+    createToken.mockClear();
+    sendVerifyEmailSetPasswordEmail.mockClear();
+
+    const blocked = await requestRegistrationInstructions(
+      {
+        email: 'another@cadeom.com',
+        config,
+        configUrl: 'https://admin.example.com/internal/admin/config',
+      },
+      {
+        env,
+        prisma,
+        sharedSecret: 'pepper',
+        consumeAccountFlowTimingBudget: async () => undefined,
+        sendVerifyEmailSetPasswordEmail,
+      },
+    );
+
+    expect(blocked).toEqual({ status: 'sent', delivery: 'blocked' });
+    expect(createToken).not.toHaveBeenCalled();
     expect(sendVerifyEmailSetPasswordEmail).not.toHaveBeenCalled();
   });
 
@@ -505,5 +588,92 @@ describe('requestRegistrationInstructions', () => {
     expect(sendAccountExistsEmail).toHaveBeenCalledTimes(1);
     expect(sendVerifyEmailEmail).not.toHaveBeenCalled();
     expect(sendVerifyEmailSetPasswordEmail).not.toHaveBeenCalled();
+  });
+
+  it('does not let request_access bypass the Admin bootstrap allowlist', async () => {
+    const createToken = vi.fn().mockResolvedValue({ id: 'should-not-exist' });
+    const result = await requestRegistrationInstructions(
+      {
+        email: 'attacker@example.com',
+        config: baseConfig({ domain: 'admin.example.com', allow_registration: false }),
+        configUrl: 'https://admin.example.com/auth-config',
+        requestAccess: true,
+      },
+      {
+        env: testEnv({
+          ADMIN_AUTH_DOMAIN: 'admin.example.com',
+          ADMIN_BOOTSTRAP_EMAILS: 'allowed@example.com',
+        }),
+        prisma: {
+          user: { findUnique: async () => null },
+          domainRole: { findFirst: async () => null },
+          verificationToken: { create: createToken },
+        } as never,
+        consumeAccountFlowTimingBudget: async () => undefined,
+        isPrincipalBannedForRegistration: async () => false,
+      },
+    );
+
+    expect(result).toEqual({ status: 'sent', delivery: 'blocked' });
+    expect(createToken).not.toHaveBeenCalled();
+  });
+
+  it('does not open email/password bootstrap on a Google-only Admin config', async () => {
+    const createToken = vi.fn().mockResolvedValue({ id: 'should-not-exist' });
+    const result = await requestRegistrationInstructions(
+      {
+        email: 'allowed@example.com',
+        config: baseConfig({
+          domain: 'admin.example.com',
+          allow_registration: false,
+          enabled_auth_methods: ['google'],
+        }),
+        configUrl: 'https://admin.example.com/auth-config',
+      },
+      {
+        env: testEnv({ ADMIN_AUTH_DOMAIN: 'admin.example.com', ADMIN_REGISTRATION_ENABLED: true }),
+        prisma: {
+          user: { findUnique: async () => null },
+          domainRole: { findFirst: async () => null },
+          verificationToken: { create: createToken },
+        } as never,
+        consumeAccountFlowTimingBudget: async () => undefined,
+        isPrincipalBannedForRegistration: async () => false,
+      },
+    );
+
+    expect(result).toEqual({ status: 'sent', delivery: 'blocked' });
+    expect(createToken).not.toHaveBeenCalled();
+  });
+
+  it('allows the listed initial Admin to register even when ordinary registration is disabled', async () => {
+    const createToken = vi.fn().mockResolvedValue({ id: 'bootstrap-token' });
+    const result = await requestRegistrationInstructions(
+      {
+        email: 'allowed@example.com',
+        config: baseConfig({ domain: 'admin.example.com', allow_registration: false }),
+        configUrl: 'https://admin.example.com/auth-config',
+        requestAccess: true,
+      },
+      {
+        env: testEnv({
+          ADMIN_AUTH_DOMAIN: 'admin.example.com',
+          ADMIN_BOOTSTRAP_EMAILS: 'allowed@example.com',
+          ADMIN_REGISTRATION_ENABLED: true,
+        }),
+        prisma: {
+          user: { findUnique: async () => null },
+          domainRole: { findFirst: async () => null },
+          verificationToken: { create: createToken },
+        } as never,
+        sharedSecret: 'pepper',
+        consumeAccountFlowTimingBudget: async () => undefined,
+        isPrincipalBannedForRegistration: async () => false,
+        sendVerifyEmailSetPasswordEmail: async () => undefined,
+      },
+    );
+
+    expect(result).toEqual({ status: 'sent', delivery: 'verification_sent' });
+    expect(createToken).toHaveBeenCalledTimes(1);
   });
 });
