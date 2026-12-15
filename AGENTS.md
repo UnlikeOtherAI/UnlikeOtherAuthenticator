@@ -28,6 +28,10 @@ several of those pipelines have sat broken for weeks without anyone noticing.
 
 ---
 
+## UI design
+
+Before designing, building, or changing any user-facing interface, consult [Google Labs' Stitch Design Skills](https://github.com/google-labs-code/stitch-skills) and read the relevant `SKILL.md` files. Start with [Generate Design](https://github.com/google-labs-code/stitch-skills/blob/main/plugins/stitch-design/skills/generate-design/SKILL.md) for screens and [Design MD](https://github.com/google-labs-code/stitch-skills/blob/main/plugins/stitch-utilities/skills/design-md/SKILL.md) for design systems. Follow this repository's design standards when applying the guidance.
+
 ## Rules for Agents
 
 - **Follow the brief.** All implementation must align with `Docs/brief.md`. It is the single source of truth for the product.

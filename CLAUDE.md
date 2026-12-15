@@ -44,6 +44,10 @@ If you are working on branch `api-2.0`, read [`Docs/api-2.0-implementation-plan.
 - If the brief doesn't cover something, ask before assuming
 - If you spot a contradiction, raise it rather than picking a side
 
+### UI design
+
+Before designing, building, or changing any user-facing interface, consult [Google Labs' Stitch Design Skills](https://github.com/google-labs-code/stitch-skills) and read the relevant `SKILL.md` files. Start with [Generate Design](https://github.com/google-labs-code/stitch-skills/blob/main/plugins/stitch-design/skills/generate-design/SKILL.md) for screens and [Design MD](https://github.com/google-labs-code/stitch-skills/blob/main/plugins/stitch-utilities/skills/design-md/SKILL.md) for design systems. Follow this repository's design standards when applying the guidance.
+
 ### Code Style & Approach
 
 - **No code file longer than 500 lines.** Documentation is exempt, but all `.ts`, `.tsx`, `.js`, `.jsx` files must stay under 500 lines. Split if approaching the limit.
