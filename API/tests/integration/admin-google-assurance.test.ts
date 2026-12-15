@@ -5,6 +5,7 @@ import { createApp } from '../../src/app.js';
 import { disconnectPrisma } from '../../src/db/prisma.js';
 import { hashRefreshToken } from '../../src/services/refresh-token-replay.service.js';
 import { createTestDb } from '../helpers/test-db.js';
+import { computeTotp } from '../helpers/totp.js';
 import { baseClientConfigPayload, createTestConfigFetchHandler, signTestConfigJwt } from '../helpers/test-config.js';
 
 const domain = 'admin.example.com';
@@ -85,7 +86,25 @@ describe.skipIf(!process.env.DATABASE_URL)('Google admin login with original ass
       url: `/auth/callback/google?${new URLSearchParams({ code: 'google-test-code', state })}`,
       headers: { cookie } });
     expect(callback.statusCode).toBe(302);
-    const code = new URL(String(callback.headers.location)).searchParams.get('code');
+    const redirect = new URL(String(callback.headers.location));
+    expect(redirect.searchParams.has('code')).toBe(false);
+    expect(redirect.searchParams.get('twofa_enroll_required')).toBe('true');
+    const setupToken = redirect.searchParams.get('twofa_setup_token');
+    expect(setupToken).toBeTruthy();
+    const setup = await app.inject({
+      method: 'POST', url: `/2fa/setup?config_url=${encodeURIComponent(configUrl)}`,
+      payload: { setup_token: setupToken },
+    });
+    expect(setup.statusCode).toBe(200);
+    const enrolled = await app.inject({
+      method: 'POST', url: `/2fa/enroll?config_url=${encodeURIComponent(configUrl)}`,
+      payload: {
+        setup_token: setupToken,
+        code: computeTotp({ secret: setup.json().manual_secret, nowMs: Date.now() }),
+      },
+    });
+    expect(enrolled.statusCode).toBe(200);
+    const { code } = enrolled.json<{ code: string }>();
     expect(code).toBeTruthy();
     const exchange = await post('token', { code, redirect_url: redirectUrl, code_verifier: verifier });
     expect(exchange.statusCode, exchange.body).toBe(200);
@@ -96,6 +115,7 @@ describe.skipIf(!process.env.DATABASE_URL)('Google admin login with original ass
 
   async function proofAndFamily(session: Session) {
     const claims = decodeJwt(session.accessToken);
+    expect(claims.twofa).toBe(true);
     expect(claims.assurance_id).toEqual(expect.any(String));
     const proof = await db.prisma.sessionAssurance.findUniqueOrThrow({ where: { id: claims.assurance_id as string } });
     const family = await db.prisma.refreshToken.findUniqueOrThrow({ where: {
@@ -109,7 +129,7 @@ describe.skipIf(!process.env.DATABASE_URL)('Google admin login with original ass
     return { proof, family };
   }
 
-  it('loads the session after Google and keeps debug descendants valid until source logout', async () => {
+  it('requires TOTP after Google and keeps debug descendants valid until source logout', async () => {
     const source = await googleLogin();
     const session = await readSession(source);
     expect(session.statusCode, session.body).toBe(200);
