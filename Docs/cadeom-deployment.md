@@ -29,6 +29,7 @@ It also holds the runtime inputs under their application names:
 - `POSTGRES_ROOT_PASSWORD`
 - `UOA_APP_DB_PASSWORD`
 - `UOA_ADMIN_DB_PASSWORD`
+- `ENTERPRISE_SSO_KEYRING`
 - `EMAIL_PROVIDER`
 - `EMAIL_FROM`
 - `EMAIL_REPLY_TO`
@@ -40,6 +41,25 @@ sets it to `true` only while the allowlisted initial administrator completes ver
 registration, then returns it to `false` and redeploys. Set the non-secret `TRUST_PROXY` variable to
 the exact Caddy/Docker proxy network or CIDR so API rate limits and login/audit logs see the real
 client address; do not leave the Cloud Run/local default on the self-hosted stack.
+
+## Session-record custody key
+
+The API seals session records under a key it must be able to find (`ENTERPRISE_SSO_CUSTODY_PROVIDER`).
+Upstream's Cloud Run deployment uses Cloud KMS; the self-hosted cadeom stack has no KMS, so the
+workflow sets `ENTERPRISE_SSO_CUSTODY_PROVIDER=local` and supplies the key from the
+`ENTERPRISE_SSO_KEYRING` environment secret. Without it every token issuance, including the Admin
+sign-in, fails with `SSO_CUSTODY_PROVIDER_REQUIRED`.
+
+Generate a different keyring for each environment and store it only as that environment's secret:
+
+```sh
+node -e 'const k=require("crypto").randomBytes(32).toString("base64");console.log(JSON.stringify({current:"k1",keys:{k1:k}}))'
+```
+
+The deploy fails before any change if the value is not `{"current":"<id>","keys":{"<id>":"<base64 of 32 bytes>"}}`.
+To rotate, add a new id to `keys`, point `current` at it, and keep the old id until nothing sealed
+under it remains. Because the key lives on the same host as the database, a host compromise exposes
+both; this trade-off is tracked in the risk register (R-41 in the HOLSTEIN ISMS).
 
 The private key belongs only to that environment's forced-command deploy account. It is not a
 personal operator key and cannot obtain an interactive shell.

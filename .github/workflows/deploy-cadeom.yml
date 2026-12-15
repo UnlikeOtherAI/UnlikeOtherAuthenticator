@@ -35,6 +35,7 @@ jobs:
       POSTGRES_ROOT_PASSWORD: ${{ secrets.POSTGRES_ROOT_PASSWORD }}
       UOA_APP_DB_PASSWORD: ${{ secrets.UOA_APP_DB_PASSWORD }}
       UOA_ADMIN_DB_PASSWORD: ${{ secrets.UOA_ADMIN_DB_PASSWORD }}
+      ENTERPRISE_SSO_KEYRING: ${{ secrets.ENTERPRISE_SSO_KEYRING }}
       ADMIN_REGISTRATION_ENABLED: ${{ vars.ADMIN_REGISTRATION_ENABLED || 'false' }}
       TRUST_PROXY: ${{ vars.TRUST_PROXY || 'loopback,linklocal' }}
       EMAIL_PROVIDER: ${{ secrets.EMAIL_PROVIDER }}
@@ -67,7 +68,7 @@ jobs:
           test -n "$DEPLOY_SSH_KEY"
           for name in SHARED_SECRET ADMIN_ACCESS_TOKEN_SECRET CONFIG_SIGNING_PRIVATE_JWK \
             POSTGRES_ROOT_PASSWORD UOA_APP_DB_PASSWORD UOA_ADMIN_DB_PASSWORD \
-            ADMIN_REGISTRATION_ENABLED; do
+            ENTERPRISE_SSO_KEYRING ADMIN_REGISTRATION_ENABLED; do
             test -n "${!name}"
           done
 
