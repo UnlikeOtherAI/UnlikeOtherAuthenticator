@@ -1,6 +1,7 @@
 import type { FastifyInstance, RouteShorthandOptions } from 'fastify';
 import { z } from 'zod';
 
+import { setTeamInferenceAccess } from '../../../services/team-nessie-inference.service.js';
 import { requireAdminSuperuser } from '../../../middleware/admin-superuser.js';
 import {
   createAdminOrganisation,
@@ -66,6 +67,15 @@ function requireAdminActor(request: {
 }
 
 export function registerInternalAdminOrganisationRoutes(app: FastifyInstance): void {
+  app.patch('/internal/admin/organisations/:orgId/teams/:teamId/nessie-inference',
+    adminRoute(objectSchema), async (request, reply) => {
+      reply.header('Cache-Control', 'private, no-store');
+      const claims = request.adminAccessTokenClaims;
+      if (!claims) throw new AppError('UNAUTHORIZED', 401);
+      const { allowed } = z.object({ allowed: z.boolean() }).strict().parse(request.body);
+      return setTeamInferenceAccess({ ...TeamParamsSchema.parse(request.params), allowed,
+        actor: { userId: claims.userId, tokenVersion: claims.tokenVersion } });
+    });
   app.post('/internal/admin/organisations', adminRoute(objectSchema), async (request) => {
     const body = CreateOrganisationSchema.parse(request.body);
     return createAdminOrganisation({

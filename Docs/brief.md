@@ -491,6 +491,14 @@ The default remains strict no-enumeration: existing users receive the same gener
 - Optional namespaced per-user settings are stored in a separate table, not on the user
   record — see the 2026-09-25 addendum and [User Settings](./Auth/user-settings.md)
 
+### Operator permission for shared inference in Nessie
+
+Only an active platform superuser can allow shared inference for a specific team
+in Team detail → Access. The switch starts off. Changes are audited. Nessie reads
+the current generation through its authenticated domain on each assignment and
+dispatch. Re-enabling the switch issues a fresh generation. This grants no
+machine, membership or account access. Personal subscriptions remain private.
+
 ### Operator permission for DeepTest Nessie inference
 
 `User.deeptestNessieInferenceAllowed` defaults to false for all accounts. Only a

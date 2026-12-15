@@ -1613,6 +1613,8 @@ model FeatureFlagUserOverride {
 }
 
 model Team {
+  /// A new generation on each approval. A revoked grant cannot revive a saved assignment.
+  nessieInferenceGrant String? @map("nessie_inference_grant") @db.Uuid
   billingBudgetDispatches BillingCreditBudgetDispatch[]
   billingMode BillingTeamMode?
   archiveOperation TeamArchiveOperation?

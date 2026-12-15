@@ -74,6 +74,7 @@ export type DomainEmailRegistration = {
 };
 
 export type Team = {
+  nessieInferenceAllowed?: boolean;
   id: string;
   orgId: string;
   name: string;
