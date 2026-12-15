@@ -1,6 +1,7 @@
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 
+import { readTeamInferenceAccess } from '../../services/team-nessie-inference.service.js';
 import { requireDomainHashAuthForDomainQuery } from '../../middleware/domain-hash-auth.js';
 import {
   checkOrgSlugAvailability,
@@ -72,6 +73,14 @@ const parseReserved = (value?: string): string[] | undefined =>
     .filter(Boolean);
 
 export function registerDomainTeamHostnameRoutes(app: FastifyInstance): void {
+  app.get('/domain/teams/:id/nessie-inference',
+    { preHandler: [requireDomainHashAuthForDomainQuery] }, async (request, reply) => {
+      reply.header('Cache-Control', 'private, no-store');
+      const { id } = IdParamsSchema.parse(request.params);
+      const { domain, org_id } = ByIdQuerySchema.extend({ org_id: z.string().min(1).max(64) }).parse(request.query);
+      return readTeamInferenceAccess({ teamId: id, orgId: org_id, domain });
+    });
+
   app.get(
     '/domain/teams/resolve',
     { preHandler: [requireDomainHashAuthForDomainQuery] },

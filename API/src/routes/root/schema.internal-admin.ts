@@ -13,6 +13,11 @@ const listLimit = { limit: 'number (optional, max 200)' };
 const authFailures = '401 when bearer token is missing/invalid; 403 when token is not an admin-domain superuser';
 export const internalAdminEndpoints: EndpointSchema[] = [
   {
+    method: 'PATCH', path: '/internal/admin/organisations/:orgId/teams/:teamId/nessie-inference',
+    description: 'Allow or revoke shared Nessie inference for this team. Defaults to off.', auth: adminAuth,
+    body: { allowed: 'boolean (required)' }, response: { 200: '{ allowed: boolean }' },
+  },
+  {
     method: 'PATCH', path: '/internal/admin/users/:userId/deeptest-nessie-inference',
     description: 'Set the exact user permission for DeepTest Nessie executor inference', auth: adminAuth,
     body: { allowed: 'boolean (required); strict body' }, response: { 200: '{ allowed: boolean }' },

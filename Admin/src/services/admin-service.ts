@@ -300,6 +300,11 @@ export const adminService = {
       },
     ),
   getTeams: () => api.get<Array<Team & { orgName: string }>>('/internal/admin/teams'),
+  setTeamInferenceAccess: (orgId: string, teamId: string, allowed: boolean) =>
+    api.patch<{ allowed: boolean }>(
+      `/internal/admin/organisations/${encodeURIComponent(orgId)}/teams/${encodeURIComponent(teamId)}/nessie-inference`,
+      { allowed },
+    ),
   getTeam: (orgId: string, teamId: string) =>
     api.get<{ org: AdminData['organisations'][number]; team: Team | null } | null>(
       `/internal/admin/organisations/${encodeURIComponent(orgId)}/teams/${encodeURIComponent(teamId)}`,

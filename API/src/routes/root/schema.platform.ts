@@ -29,6 +29,14 @@ export const baseEndpoints: EndpointSchema[] = [
 
 export const domainEndpoints: EndpointSchema[] = [
   {
+    method: 'GET', path: '/domain/teams/:id/nessie-inference',
+    description: 'Read the live team permission and generation for shared Nessie inference.',
+    auth: 'Nessie product domain hash bearer token',
+    query: { domain: 'string (required)', org_id: 'string (required)' },
+    response: { allowed: 'boolean', grant: 'uuid or null' },
+    notes: 'Private, no-store. Never cache positive results. Both parties still require live team membership.',
+  },
+  {
     method: 'GET',
     path: '/domain/teams/resolve',
     description:

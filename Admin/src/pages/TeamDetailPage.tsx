@@ -31,6 +31,10 @@ export function TeamDetailPage() {
   const [dialog, setDialog] = useState(false);
   const closeDialog = () => setDialog(false);
   const { data, isLoading, isError, refetch } = useTeamQuery(orgId, teamId);
+  const inferenceAccess = useMutation({
+    mutationFn: (allowed: boolean) => adminService.setTeamInferenceAccess(orgId ?? '', teamId ?? '', allowed),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['admin'] }),
+  });
   const updateRestriction = useMutation({
     mutationFn: (input: { allowedEmailDomains: string[]; allowedEmails: string[] }) =>
       adminService.updateTeam(orgId ?? '', teamId ?? '', input),
@@ -84,6 +88,20 @@ export function TeamDetailPage() {
         <TeamAvatarSection teamId={team.id} teamName={team.name} />
       </div> : null}
       {tab === 'access' ? <div className="mb-5"><EntityLifecyclePanel scope="TEAM" id={team.id} /></div> : null}
+      {tab === 'access' ? <div className="mb-5">
+        <Card>
+          <div className="space-y-2 p-5">
+            <label className="flex items-center gap-2 text-sm font-semibold text-gray-900">
+              <input type="checkbox" checked={team.nessieInferenceAllowed === true}
+                disabled={inferenceAccess.isPending || team.nessieInferenceAllowed === undefined}
+                onChange={(event) => inferenceAccess.mutate(event.target.checked)} />
+              Allow shared inference in Nessie
+            </label>
+            <p className="text-sm text-gray-600">Computer owners can assign a team Codex connection to shared agents in {team.name}. Personal plans stay private. Turning this off invalidates existing team assignments.</p>
+            {inferenceAccess.isError && <p role="alert">Could not save the setting. Try again.</p>}
+          </div>
+        </Card>
+      </div> : null}
       {tab === 'access' ? <div className="mb-5">
         <LoginRestrictionSection
           title="Login access whitelist"

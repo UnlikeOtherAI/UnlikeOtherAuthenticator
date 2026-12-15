@@ -108,6 +108,7 @@ export function formatAdminOrganisation(
     name: team.name,
     description: team.description ?? '',
     isDefault: team.isDefault,
+    nessieInferenceAllowed: Boolean(team.nessieInferenceGrant),
     status: team.lifecycleStatus.toLowerCase(),
     members: team._count.members,
     orgName: org.name,
