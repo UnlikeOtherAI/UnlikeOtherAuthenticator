@@ -23,6 +23,7 @@ const required = [
   'UOA_APP_DB_PASSWORD',
   'UOA_ADMIN_DB_PASSWORD',
   'ADMIN_REGISTRATION_ENABLED',
+  'ENTERPRISE_SSO_KEYRING',
 ];
 
 for (const name of required) {
@@ -36,6 +37,30 @@ if (process.env.SHARED_SECRET.length < 32 || process.env.ADMIN_ACCESS_TOKEN_SECR
 }
 for (const name of ['POSTGRES_ROOT_PASSWORD', 'UOA_APP_DB_PASSWORD', 'UOA_ADMIN_DB_PASSWORD']) {
   if (process.env[name].length < 16) throw new Error(`${name} must contain at least 16 characters`);
+}
+
+// The API seals session records under a locally held key (ENTERPRISE_SSO_CUSTODY_PROVIDER=local).
+// Validate the keyring here, matching the API's own check, so a bad value fails the deploy rather
+// than every later sign-in. Never echo any part of the value.
+let enterpriseKeyring;
+try {
+  enterpriseKeyring = JSON.parse(process.env.ENTERPRISE_SSO_KEYRING);
+} catch {
+  throw new Error('ENTERPRISE_SSO_KEYRING must be valid JSON');
+}
+const keyringShapeOk =
+  enterpriseKeyring !== null &&
+  typeof enterpriseKeyring === 'object' &&
+  Object.keys(enterpriseKeyring).sort().join() === 'current,keys' &&
+  typeof enterpriseKeyring.current === 'string' &&
+  enterpriseKeyring.keys !== null &&
+  typeof enterpriseKeyring.keys === 'object' &&
+  Object.prototype.hasOwnProperty.call(enterpriseKeyring.keys, enterpriseKeyring.current) &&
+  Object.entries(enterpriseKeyring.keys).every(
+    ([id, key]) => /^[A-Za-z0-9._-]{1,64}$/.test(id) && typeof key === 'string' && /^[A-Za-z0-9+/]{43}=$/.test(key),
+  );
+if (!keyringShapeOk) {
+  throw new Error('ENTERPRISE_SSO_KEYRING must be {"current":"<id>","keys":{"<id>":"<base64 of 32 bytes>"}}');
 }
 
 let privateJwk;
@@ -156,6 +181,8 @@ const env = new Map([
   ['DATABASE_URL', `postgresql://uoa_app_login:${encodeUrlCredential(process.env.UOA_APP_DB_PASSWORD)}@postgres:5432/uoa?connection_limit=3`],
   ['DATABASE_ADMIN_URL', `postgresql://uoa_admin_login:${encodeUrlCredential(process.env.UOA_ADMIN_DB_PASSWORD)}@postgres:5432/uoa?connection_limit=2`],
   ['EMAIL_PROVIDER', emailProvider],
+  ['ENTERPRISE_SSO_CUSTODY_PROVIDER', 'local'],
+  ['ENTERPRISE_SSO_KEYRING', process.env.ENTERPRISE_SSO_KEYRING],
 ]);
 
 // Optional provider fields are validated when present. Empty strings would

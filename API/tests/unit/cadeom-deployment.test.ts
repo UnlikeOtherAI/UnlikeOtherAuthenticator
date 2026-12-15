@@ -43,6 +43,7 @@ function runtimeEnv(overrides: Record<string, string> = {}): NodeJS.ProcessEnv {
     UOA_APP_DB_PASSWORD: "app-/+=@:#'password",
     UOA_ADMIN_DB_PASSWORD: 'admin-/+=@:#password',
     ADMIN_REGISTRATION_ENABLED: 'false',
+    ENTERPRISE_SSO_KEYRING: JSON.stringify({ current: 'k1', keys: { k1: Buffer.alloc(32, 7).toString('base64') } }),
     EMAIL_PROVIDER: 'disabled',
     ...overrides,
   };
@@ -116,6 +117,8 @@ describe('cadeom runtime environment rendering', () => {
     expect(rendered).toContain(`DATABASE_URL=${dotenvQuote(`postgresql://uoa_app_login:${encodeURIComponent(appPassword).replaceAll("'", '%27')}@postgres:5432/uoa?connection_limit=3`)}`);
     expect(rendered).toContain(`DATABASE_ADMIN_URL=${dotenvQuote(`postgresql://uoa_admin_login:${encodeURIComponent(adminPassword).replaceAll("'", '%27')}@postgres:5432/uoa?connection_limit=2`)}`);
     expect(rendered).toContain('TRUST_PROXY="loopback,linklocal"');
+    expect(rendered).toContain('ENTERPRISE_SSO_CUSTODY_PROVIDER="local"');
+    expect(rendered).toContain(`ENTERPRISE_SSO_KEYRING=${dotenvQuote(env.ENTERPRISE_SSO_KEYRING!)}`);
     expect(rendered).not.toContain('CONFIG_SIGNING_PRIVATE_JWK=');
     expect(rendered).not.toContain('POSTGRES_ROOT_PASSWORD');
     expect(rendered).not.toContain('UOA_APP_DB_PASSWORD');
@@ -137,6 +140,30 @@ describe('cadeom runtime environment rendering', () => {
 
     expect(failure.stderr).toContain("SHARED_SECRET contains '$'");
     expect(failure.stderr).not.toContain('synthetic-$secret-with-at-least-32-characters');
+  });
+
+  it('rejects a missing or malformed custody keyring without echoing it', async () => {
+    const directory = await temporaryDirectory();
+    const secret = 'synthetic-keyring-material-that-must-not-leak';
+    const bad = [
+      '{not json ' + secret,
+      JSON.stringify({ current: 'k1', keys: { k1: secret } }),
+      JSON.stringify({ current: 'missing', keys: { k1: Buffer.alloc(32, 1).toString('base64') } }),
+      JSON.stringify({ current: 'k1', keys: { k1: Buffer.alloc(16, 1).toString('base64') } }),
+      JSON.stringify({ current: 'k1', keys: { k1: Buffer.alloc(32, 1).toString('base64') }, extra: secret }),
+    ];
+    for (const value of bad) {
+      const failure = await execute(process.execPath, [renderer, 'https://dev-auth.cadeom.com', join(directory, 'runtime.env'), join(directory, 'db.env')], {
+        env: runtimeEnv({ ENTERPRISE_SSO_KEYRING: value }),
+      }).catch((error: unknown) => error as { stderr: string });
+      expect(failure.stderr).toContain('ENTERPRISE_SSO_KEYRING must be');
+      expect(failure.stderr).not.toContain(secret);
+    }
+    const env = runtimeEnv();
+    delete env.ENTERPRISE_SSO_KEYRING;
+    const missing = await execute(process.execPath, [renderer, 'https://dev-auth.cadeom.com', join(directory, 'runtime.env'), join(directory, 'db.env')], { env })
+      .catch((error: unknown) => error as { stderr: string });
+    expect(missing.stderr).toContain('ENTERPRISE_SSO_KEYRING is missing');
   });
 
   it('does not echo a malformed signing-key fragment', async () => {
