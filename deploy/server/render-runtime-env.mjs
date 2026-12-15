@@ -123,7 +123,7 @@ const payload = {
   allow_registration: registrationEnabled,
   ...(registrationEnabled ? { allowed_registration_domains: ['cadeom.com'] } : {}),
   '2fa_enabled': true,
-  user_scope: 'global',
+  user_scope: 'per_domain',
 };
 
 const signingInput = `${base64url(JSON.stringify(header))}.${base64url(JSON.stringify(payload))}`;
