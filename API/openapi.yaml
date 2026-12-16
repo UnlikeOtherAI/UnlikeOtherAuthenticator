@@ -2505,6 +2505,8 @@ paths:
       description: |
         Authenticates a user with email and password. Returns an authorization
         code on success, or a `twofa_token` when 2FA is required.
+        Refused with 403 unless the signed config lists `email_password` in
+        `enabled_auth_methods`.
         Rate limited: 10/min per IP, 5/15 min per email.
       parameters:
         - $ref: '#/components/parameters/configUrl'

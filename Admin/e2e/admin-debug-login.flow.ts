@@ -25,7 +25,7 @@ for (const inputKind of ['JSON', 'bare code']) test(`production issuer and ${inp
     return route.fulfill({ json: [] });
   });
   await page.goto('/admin/login');
-  await expect(page.getByRole('button', { name: 'Continue with Google' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Continue to sign in' })).toBeVisible();
   await page.getByRole('button', { name: 'Debug login', exact: true }).click();
   await page.getByLabel('Debug login code or JSON').fill(JSON.stringify({ url: `${new URL(page.url()).origin}/admin/login`, token: syntheticToken }));
   if (proof) { await mkdir(proof, { recursive: true }); await page.screenshot({ path: path.join(proof, `importer-${info.project.name}.png`), fullPage: true }); }

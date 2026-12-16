@@ -187,7 +187,7 @@ Production contract:
 - Admin identity is first-party UOA identity.
 - In production, the API service serves the Admin app from `/admin` on the same origin as the auth API.
 - `/admin/login` starts the normal UOA auth flow with PKCE and the signed config served from `/internal/admin/config`.
-- The first-party admin config must disable registration, require 2FA (`2fa_enabled: true`), and allow only Google (`enabled_auth_methods: ["google"]`, `allow_registration: false`). The Admin domain resolves to REQUIRED regardless of the weaker default used by customer domains.
+- The first-party admin config must disable registration, require 2FA (`2fa_enabled: true`), and allow only Google and/or email + password (`enabled_auth_methods` is a non-empty subset of `["google", "email_password"]`, `allow_registration: false`). See "Admin password sign-in" below. The Admin domain resolves to REQUIRED regardless of the weaker default used by customer domains.
 - Admin token exchange and every protected Admin route require the access token's `twofa` claim to be `true`, proving that interactive TOTP enrollment/challenge completed; a SUPERUSER role alone is insufficient.
 - `/admin/auth/callback` exchanges the returned authorization code with `POST /internal/admin/token`.
 - Admin access tokens are issued by `POST /internal/admin/token` when the verified config domain is `ADMIN_AUTH_DOMAIN`.
@@ -366,3 +366,23 @@ Paid usage exceptions. Both require the platform superuser boundary. See
 ### Existing Google Admin configuration
 
 The signed Google-only Admin configuration may predate `2fa_enabled`. For the Admin domain alone, UOA treats an omitted flag as true and requires TOTP. The original signed JWT stays unchanged. Explicit false still fails Admin configuration validation. Set true when issuing a replacement. Other products retain their existing defaults.
+
+
+### Admin password sign-in (2026-12-16)
+
+Admin sign-in is no longer Google-only. The signed Admin config may set
+`enabled_auth_methods` to `["google"]`, `["email_password"]` or both; any other
+method fails Admin configuration validation with
+`ADMIN_CONFIG_AUTH_METHODS_INVALID`. Registration stays disabled and every method
+still ends in mandatory TOTP and the admin-domain `SUPERUSER` role check, so a
+password alone never reaches Admin. This lets an operator create a user with
+Admin → Create user, grant Administrators access, and have that person sign in
+with the password they were given when they have no Google account. Deployments
+that keep a Google-only config are unchanged. To enable passwords, add
+`email_password` to the Admin config payload, re-sign it and redeploy.
+
+`POST /auth/login` now refuses with 403 when the signed config does not list
+`email_password`, matching `/oauth/login`. Before this, a direct POST could
+password-authenticate against a config that offered only social sign-in. The
+Admin login button now reads "Continue to sign in"; the UOA auth window shows the
+methods the signed config enables.
