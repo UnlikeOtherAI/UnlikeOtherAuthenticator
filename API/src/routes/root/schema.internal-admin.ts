@@ -37,7 +37,7 @@ export const internalAdminEndpoints: EndpointSchema[] = [
     method: 'GET',
     path: '/internal/admin/config',
     description: 'Serve the signed first-party Admin config JWT used by /admin/login',
-    auth: 'Public, no-store. The returned JWT must verify through CONFIG_JWKS_URL and contain the admin domain, Google-only auth, allow_registration=false and mandatory TOTP. An omitted 2fa_enabled defaults to true for Admin only. Explicit false is rejected.',
+    auth: 'Public, no-store. The returned JWT must verify through CONFIG_JWKS_URL and contain the admin domain, enabled_auth_methods limited to "google" and/or "email_password", allow_registration=false and mandatory TOTP. An omitted 2fa_enabled defaults to true for Admin only. Explicit false is rejected.',
     response: { 200: 'Signed RS256 config JWT as text/plain' },
   },
   {

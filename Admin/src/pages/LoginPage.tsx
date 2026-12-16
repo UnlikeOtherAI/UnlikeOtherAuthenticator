@@ -31,7 +31,7 @@ export function LoginPage() {
         </p>
         {
           <Button className="mt-4 border-indigo-600 bg-indigo-600 focus:ring-offset-slate-950" icon="logout" onClick={() => void beginAdminSystemSignIn(from).catch(() => setError(true))} variant="primary">
-            Continue with Google
+            Continue to sign in
           </Button>
         }
       </div>

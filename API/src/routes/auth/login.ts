@@ -3,6 +3,7 @@ import { z } from 'zod';
 
 import { LOGIN_SESSION_AUDIENCE } from '../../config/constants.js';
 import { requireEnv } from '../../config/env.js';
+import { AppError } from '../../utils/errors.js';
 import { configVerifier } from '../../middleware/config-verifier.js';
 import { runWithRequestAdminTransaction } from '../../plugins/tenant-context.plugin.js';
 import { loginWithEmailPassword } from '../../services/auth-login.service.js';
@@ -73,6 +74,11 @@ export function registerAuthLoginRoute(app: FastifyInstance): void {
       }
       if (!configUrl) {
         throw new Error('missing request.configUrl');
+      }
+      // The signed config decides which methods exist; a direct POST must not reopen a password
+      // path that the config (for example a Google-only Admin config) left closed.
+      if (!config.enabled_auth_methods.includes('email_password')) {
+        throw new AppError('FORBIDDEN', 403, 'AUTH_METHOD_DISABLED');
       }
 
       const recordLoginSubmitted = (outcome: 'succeeded' | 'failed') =>

@@ -26,11 +26,15 @@ export function adminCallbackUrl(): string {
   return `${publicBaseUrl()}/admin/auth/callback`;
 }
 
-function assertExactlyGoogleOnly(config: ClientConfig): void {
+// Admin sign-in is Google, email + password, or both. Every method still ends in mandatory TOTP
+// (resolveTwoFaPolicy returns REQUIRED for the Admin domain) and a SUPERUSER domain role.
+const ADMIN_AUTH_METHODS: ReadonlySet<string> = new Set(['google', 'email_password']);
+
+function assertAdminAuthMethods(config: ClientConfig): void {
   const enabledMethods = config.enabled_auth_methods;
 
-  if (enabledMethods.length !== 1 || enabledMethods[0] !== 'google') {
-    throw new AppError('INTERNAL', 500, 'ADMIN_CONFIG_MUST_BE_GOOGLE_ONLY');
+  if (enabledMethods.length === 0 || enabledMethods.some((method) => !ADMIN_AUTH_METHODS.has(method))) {
+    throw new AppError('INTERNAL', 500, 'ADMIN_CONFIG_AUTH_METHODS_INVALID');
   }
 }
 
@@ -50,7 +54,7 @@ function assertAdminConfigPolicy(config: ClientConfig): void {
     throw new AppError('INTERNAL', 500, 'ADMIN_CONFIG_TWOFA_REQUIRED');
   }
 
-  assertExactlyGoogleOnly(config);
+  assertAdminAuthMethods(config);
 }
 
 export function readAdminConfigJwt(): string {

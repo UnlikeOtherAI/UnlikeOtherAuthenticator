@@ -3677,3 +3677,23 @@ A multi-team participant keeps the shared directory. An outstanding invitation, 
 ### Admin tariff assignments from November 2026
 
 Saving or removing an organisation or team tariff assignment in Admin takes effect for new usage at the recorded UTC instant. Earlier usage keeps its terms. Admin changes issue no refunds or credits. Existing subscription and contract protections still apply. Previously scheduled assignments retain their dates until changed.
+
+
+### Admin password sign-in (2026-12-16)
+
+Admin sign-in is no longer Google-only. The signed Admin config may set
+`enabled_auth_methods` to `["google"]`, `["email_password"]` or both; any other
+method fails Admin configuration validation with
+`ADMIN_CONFIG_AUTH_METHODS_INVALID`. Registration stays disabled and every method
+still ends in mandatory TOTP and the admin-domain `SUPERUSER` role check, so a
+password alone never reaches Admin. This lets an operator create a user with
+Admin → Create user, grant Administrators access, and have that person sign in
+with the password they were given when they have no Google account. Deployments
+that keep a Google-only config are unchanged. To enable passwords, add
+`email_password` to the Admin config payload, re-sign it and redeploy.
+
+`POST /auth/login` now refuses with 403 when the signed config does not list
+`email_password`, matching `/oauth/login`. Before this, a direct POST could
+password-authenticate against a config that offered only social sign-in. The
+Admin login button now reads "Continue to sign in"; the UOA auth window shows the
+methods the signed config enables.

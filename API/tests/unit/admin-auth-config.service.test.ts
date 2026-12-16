@@ -19,13 +19,13 @@ describe('first-party Admin config policy', () => {
     }
   });
 
-  async function installConfig(twoFaEnabled?: boolean): Promise<string> {
+  async function installConfig(twoFaEnabled?: boolean, methods: string[] = ['google']): Promise<string> {
     process.env.ADMIN_AUTH_DOMAIN = 'admin.example.com';
     process.env.PUBLIC_BASE_URL = 'https://admin.example.com';
     const jwt = await signTestConfigJwt(baseClientConfigPayload({
       domain: 'admin.example.com',
       redirect_urls: ['https://admin.example.com/admin/auth/callback'],
-      enabled_auth_methods: ['google'],
+      enabled_auth_methods: methods,
       allow_registration: false,
       '2fa_enabled': twoFaEnabled,
     }));
@@ -51,5 +51,21 @@ describe('first-party Admin config policy', () => {
   it('accepts the Google-only registration-disabled config with 2FA enabled', async () => {
     const jwt = await installConfig(true);
     expect(readAdminConfigJwt()).toBe(jwt);
+  });
+
+  it('accepts email + password sign-in alone or beside Google', async () => {
+    for (const methods of [['email_password'], ['google', 'email_password']]) {
+      const jwt = await installConfig(true, methods);
+      expect(readAdminConfigJwt()).toBe(jwt);
+    }
+  });
+
+  it('rejects any other Admin sign-in method', async () => {
+    for (const methods of [['github'], ['google', 'apple'], ['email_password', 'facebook']]) {
+      await installConfig(true, methods);
+      expect(() => readAdminConfigJwt()).toThrow(expect.objectContaining({
+        message: 'ADMIN_CONFIG_AUTH_METHODS_INVALID',
+      }));
+    }
   });
 });
