@@ -113,9 +113,31 @@ If API startup or Caddy activation fails, the receiver skips automatic API rollb
 previous image explicitly supports the migrated refresh and debug-grant bindings. An older
 receiver can silently restore an incompatible image and force users to sign in again.
 
-Deployments are manual, main-branch-only and limited to the cadeom release owners. Development is
-integrated first. Staging and production remain standalone providers until their separate cutovers
-are reviewed and approved.
+### Release routing
+
+Previously, a cadeom release owner selected any environment manually from `main`.
+The release owners remain `JDJ82` and `richsalt`. Environment approvals still apply.
+A successful push CI run triggers the deployment of the exact commit.
+
+| Source | Environment |
+| --- | --- |
+| `delivery` | dev |
+| `main` | staging |
+| Published GitHub Release on a CI-verified `main` commit | production |
+
+A pull request, tag push, draft or prerelease cannot trigger a deployment. The resolver
+checks the repository, release owner, CI workflow and commit again after queueing. For
+manual retries, run **Deploy cadeom UOA** from `main` and select the target environment.
+Dev uses the current `delivery` tip, staging uses the current `main` tip, and production
+requires the tag of an existing published release. A manual run cannot change the mapping.
+The runtime renderer comes from the reviewed policy on `main`. The archive contains the
+selected release source.
+
+When enabling this workflow, a release owner must create `delivery` from the reviewed
+commit containing the CI branch triggers. Protect the branch and promote changes to
+`main` by pull request. The initial merge to `main` is itself eligible for staging, so
+schedule it accordingly. Staging and production remain standalone providers until their
+separate product cutovers are reviewed and approved.
 
 ## Identity database recovery
 
