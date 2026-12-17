@@ -7,7 +7,92 @@ LIVE/TEST credentials. Before merging or activating that rollout, follow
 [the activation and reconciliation runbook](Billing/team-billing-modes.md).
 Legacy-only production configuration must not activate the new billing runtime.
 
-## Target
+## Production on Scaleway (since 2026-12-10)
+
+UOA moved off Google Cloud Run on 2026-12-10. The old Google Cloud project
+`gen-lang-client-0561071620` entered deletion on 2026-12-11, so the Cloud Run,
+Cloud SQL, Artifact Registry and Google Secret Manager resources named further
+down no longer exist. Those sections are kept as history. Provider settings
+and the migration itself are in [Scaleway deployment](scaleway-deployment.md).
+
+| What | Where |
+| --- | --- |
+| Host | One Scaleway instance in `fr-par-1`; `authentication.unlikeotherai.com` resolves to it |
+| HTTPS | Caddy on the host terminates TLS and proxies to `127.0.0.1:3000` |
+| App | Docker container `uoa-scaleway-production`: `--network host`, `HOST=127.0.0.1`, `PORT=3000`, `--restart unless-stopped`, image `unlikeotherauthenticator:<full commit SHA>` |
+| Database | PostgreSQL 16 on the same host, loopback only; `DATABASE_URL` and `DATABASE_ADMIN_URL` keep the separate `uoa_app` and `uoa_admin` roles |
+| Secrets | Scaleway Secret Manager (`fr-par`), passed to the container as environment variables at `docker run` |
+| Key custody, invoices | Scaleway Key Manager and Object Storage (`scaleway_kms`, `scaleway_s3`) |
+
+### Merging to `main` does not deploy
+
+The GitHub Actions **Deploy** workflow ([deploy-main.yml](../.github/workflows/deploy-main.yml))
+still targets Cloud Run in the deleted project and is disabled. A merge reaches
+production only when someone deploys it by hand. Before assuming a merged change
+is live, check the image tag of the running container:
+
+```bash
+ssh root@<uoa-host> \
+  'docker inspect uoa-scaleway-production --format "{{.Config.Image}} {{.State.StartedAt}}"'
+```
+
+### Deploying a release by hand
+
+1. Build the image for the commit on a Linux worker (Builderella, `docker build`
+   with the repository `Dockerfile`). Tag it `unlikeotherauthenticator:<full SHA>`,
+   export it with `docker save`, and record the archive's SHA-256.
+2. Load it on the host (`docker image load` over SSH). Confirm the tag, image ID
+   and checksum there.
+3. Recreate the container from the running one: same name, `--network host`,
+   `--restart unless-stopped`, the same environment, and only the image changed.
+   Rename the old container to `uoa-prev-<stamp>` and stop it rather than
+   removing it, so a rollback is a rename and `docker start`.
+4. Startup applies pending Prisma migrations through `DATABASE_ADMIN_URL` before
+   the API listens. Read [migrations at boot](#migrations-run-at-container-boot--what-that-costs)
+   before deploying a release that adds one: a migrated database may not be
+   readable by the previous image.
+5. Wait for `http://127.0.0.1:3000/health` on the host, then check
+   `https://authentication.unlikeotherai.com/health` and a real sign-in.
+6. Once the new container is healthy, remove the stopped `uoa-prev-*` container.
+
+Never print the container environment with `docker inspect` or `env`: it holds
+every runtime secret, including multi-line private keys. Compare names or values
+in a script on the host and print only the result.
+
+### Changing a secret
+
+Secret Manager is the source of truth, but the container reads its environment
+only at `docker run`. A new secret version has no effect until the container is
+recreated.
+
+1. Add a new version to the Scaleway secret and read it back to confirm it.
+2. Recreate the container as in step 3 above with the new value; the image and
+   every other variable stay the same.
+3. Check health and the flow that uses the secret.
+
+### Google sign-in OAuth client
+
+"Continue with Google" for every UOA product and for Admin uses the OAuth web
+client **UnlikeOtherAuthenticator** in Google Cloud project
+`unlikeotherai-play-releases` (display name **UnlikeOtherAI**). The project is on
+the company billing account "UOA billing JR" and also holds the Play publishing
+service account. Its OAuth consent screen is External and In production, uses
+only the basic `openid email profile` scopes, and needs no Google verification
+while it has no logo. App name UnlikeOtherAI, home page `https://unlikeotherai.com`,
+authorised domain `unlikeotherai.com`.
+
+- Client ID: `375276970449-42iojpqokmkca1n7dicb95gh5gk48tl4.apps.googleusercontent.com`
+- Authorised redirect URI: `https://authentication.unlikeotherai.com/auth/callback/google`
+- Runtime variables `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET`, from Scaleway
+  secrets `google-client-id` and `google-client-secret`
+
+The previous client lived in `gen-lang-client-0561071620`. When that project was
+deleted, Google answered every UOA Google sign-in with `deleted_client`, from
+about 2026-12-15 until the new client went live on 2026-12-17. Products reported
+it as users being signed out of Google. If Google sign-in fails for every product
+at once, check this client first.
+
+## Former target: Google Cloud Run (retired 2026-12-10)
 
 - **Platform:** Google Cloud Run
 - **Region:** `europe-west1`
@@ -20,6 +105,8 @@ Legacy-only production configuration must not activate the new billing runtime.
 ## How to deploy
 
 ### Automatic deploys
+
+> Retired: the Deploy workflow is disabled and its Cloud Run target no longer exists. See [Merging to `main` does not deploy](#merging-to-main-does-not-deploy).
 
 - Push to `main` triggers GitHub Actions workflow [deploy-main.yml](/System/Volumes/Data/.internal/projects/Projects/UnlikeOtherAuthenticator/.github/workflows/deploy-main.yml).
 - The workflow:
@@ -168,6 +255,8 @@ promotes traffic. The actual shell regression is
 `API/tests/unit/cloud-run-route-recovery.test.ts`.
 
 ### Manual fallback
+
+> Retired with Cloud Run. Use [Deploying a release by hand](#deploying-a-release-by-hand).
 
 ```bash
 # 1. Get the current commit hash for the image tag
