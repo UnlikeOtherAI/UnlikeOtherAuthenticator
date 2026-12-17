@@ -131,6 +131,8 @@ export const orgEndpoints: EndpointSchema[] = [
     response: {
       data: 'array — { id, name, slug, avatarImageUrl, hasAccess }',
       permissions: 'object — { changeTeamAccess }; live caller verdict',
+      member:
+        'object — { orgRole }; the selected member\'s organisation role. "guest" marks a person invited to chosen teams only: adding them to any other team lifts them to "member", so a product never does that automatically',
     },
   },
   {
