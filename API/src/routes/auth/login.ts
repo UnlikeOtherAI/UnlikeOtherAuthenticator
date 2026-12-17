@@ -6,6 +6,7 @@ import { requireEnv } from '../../config/env.js';
 import { AppError } from '../../utils/errors.js';
 import { configVerifier } from '../../middleware/config-verifier.js';
 import { runWithRequestAdminTransaction } from '../../plugins/tenant-context.plugin.js';
+import { resolveAdminPasswordIdentity } from '../../services/admin-password-identity.service.js';
 import { loginWithEmailPassword } from '../../services/auth-login.service.js';
 import { recordAuthFunnelStep } from '../../services/auth-funnel.service.js';
 import { lockAndAssertAuthenticationEpoch } from '../../services/authentication-epoch.service.js';
@@ -91,8 +92,9 @@ export function registerAuthLoginRoute(app: FastifyInstance): void {
       // same transaction as challenge/setup/code issuance.
       const outcome = await runWithRequestAdminTransaction(request, async (prisma) => {
         await lockProductTeamPolicyShared(prisma);
+        const adminIdentity = await resolveAdminPasswordIdentity(prisma, config, configUrl, email);
         const { userId, twoFaEnabled, credentialEpoch } = await loginWithEmailPassword(
-          { email, password, config },
+          { email, password, config, adminIdentity },
           { prisma },
         );
         const authenticationState = await lockAndAssertAuthenticationEpoch(

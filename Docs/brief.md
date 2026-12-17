@@ -3697,3 +3697,39 @@ that keep a Google-only config are unchanged. To enable passwords, add
 password-authenticate against a config that offered only social sign-in. The
 Admin login button now reads "Continue to sign in"; the UOA auth window shows the
 methods the signed config enables.
+
+### Admin password identity across account scopes
+
+Only the verified first-party Admin password flow resolves an existing
+`SUPERUSER` grant on the Admin domain before checking the password. When one
+account has that grant for the submitted email, both credential reads use its
+ID and user key, even if Admin uses `per_domain` and Create user made a global
+account. With zero or multiple grants the configured scope still selects one
+identity, preserving bootstrap and avoiding ambiguous credential retries.
+Password and authenticator recovery use the same selection and bind each
+one-use proof to that user ID, user key, credential version and config URL.
+TOTP, account status, expiry and current Admin role checks still apply.
+Product sign-in and workspace membership are unchanged.
+
+## Admin directory onboarding
+
+A current, MFA-verified platform superuser can start at Directory → Onboarding.
+Search active organisations by name, slug, website service or owner. Search teams
+inside the selected organisation. A new organisation needs an existing owner
+identified by account ID in the selected service's user scope. Its default team
+is created automatically. An operator may also create another team.
+
+Only confirmation on Review applies changes. Review up to 200 distinct email
+addresses. Existing accounts join directly under the Admin membership rules.
+New recipients receive a team invitation and complete their own account setup
+even when public sign-up is off. A replacement invitation is explicit. Members
+are the default. Confirm team admins individually by selecting their role, then
+check the list before submission. This flow does not change existing roles,
+restore deactivated memberships, grant platform access or create product tenants.
+
+The server resolves the active service's accepted integration and verifies
+its signed configuration, current domain key and backend organisation policy.
+A changed plan requires a new review. Record the operation with the memberships
+and invitation records in one transaction. Collect applicable seat funding
+before attempting mail. Report unconfirmed deliveries separately. Check the
+original operator's request ID after a lost response before repeating any work.

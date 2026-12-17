@@ -108,47 +108,57 @@ export async function createAdminOrganisation(input: {
   });
   if (!owner) throw new AppError('BAD_REQUEST', 400, 'OWNER_NOT_FOUND');
 
-  const created = await withChosenOrganisationSlug(() => runInTransaction(prisma, async (tx) => {
-    const slug = await deriveAvailableOrgSlug({ domain, prisma: tx, name });
-    const org = await tx.organisation.create({
-      data: {
-        domain,
-        name,
-        slug,
-        ownerId: owner.id,
-        allowedEmailDomains: normalizeAllowedEmailDomains(input.allowedEmailDomains ?? []),
-        allowedEmails: normalizeAllowedEmails(input.allowedEmails ?? []),
-      },
-      select: { id: true, createdAt: true },
-    });
-    const team = await tx.team.create({
-      data: {
-        orgId: org.id,
-        // Named after the organisation, like every person-created first team.
-        name,
-        slug: await deriveUniqueTeamSlug({ orgId: org.id, prisma: tx, name }),
-        isDefault: true,
-      },
-      select: { id: true },
-    });
-
-    try {
-      await tx.orgMember.create({ data: { orgId: org.id, userId: owner.id, role: 'owner' } });
-      await tx.teamMember.create({
-        data: { teamId: team.id, userId: owner.id, teamRole: 'owner' },
-      });
-    } catch (err) {
-      if (isP2002Error(err) || isP2003Error(err)) throw new AppError('BAD_REQUEST', 400);
-      throw err;
-    }
-
-    return { id: org.id, createdAt: org.createdAt };
-  }));
+  const created = await withChosenOrganisationSlug(() => runInTransaction(prisma, (tx) =>
+    createAdminOrganisationRecords(tx, { ...input, name, domain }, owner.id),
+  ));
 
   return {
     ...(await getAdminOrganisation(created.id)),
     created: displayDate(created.createdAt),
   };
+}
+
+/** Resolve the owner before calling. The wizard binds an exact, service-scoped account. */
+export async function createAdminOrganisationRecords(
+  tx: import('@prisma/client').PrismaClient,
+  input: { name: string; domain: string; allowedEmailDomains?: string[]; allowedEmails?: string[] },
+  ownerId: string,
+) {
+  const { name, domain } = input;
+  const slug = await deriveAvailableOrgSlug({ domain, prisma: tx, name });
+  const org = await tx.organisation.create({
+    data: {
+      domain,
+      name,
+      slug,
+      ownerId,
+      allowedEmailDomains: normalizeAllowedEmailDomains(input.allowedEmailDomains ?? []),
+      allowedEmails: normalizeAllowedEmails(input.allowedEmails ?? []),
+    },
+    select: { id: true, createdAt: true },
+  });
+  const team = await tx.team.create({
+    data: {
+      orgId: org.id,
+      // Named after the organisation, like every person-created first team.
+      name,
+      slug: await deriveUniqueTeamSlug({ orgId: org.id, prisma: tx, name }),
+      isDefault: true,
+    },
+    select: { id: true },
+  });
+
+  try {
+    await tx.orgMember.create({ data: { orgId: org.id, userId: ownerId, role: 'owner' } });
+    await tx.teamMember.create({
+      data: { teamId: team.id, userId: ownerId, teamRole: 'owner' },
+    });
+  } catch (err) {
+    if (isP2002Error(err) || isP2003Error(err)) throw new AppError('BAD_REQUEST', 400);
+    throw err;
+  }
+
+  return { id: org.id, teamId: team.id, createdAt: org.createdAt };
 }
 
 export async function updateAdminOrganisation(

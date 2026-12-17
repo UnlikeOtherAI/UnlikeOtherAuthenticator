@@ -71,7 +71,7 @@ function ipMatches(banValue: string, ip: string): boolean {
   return (net & mask) === (target & mask);
 }
 
-function matchesRule(rule: BanRule, principal: Principal): boolean {
+export function matchesRule(rule: BanRule, principal: Principal): boolean {
   switch (rule.type) {
     case 'EMAIL':
       return rule.value.trim().toLowerCase() === principal.email;

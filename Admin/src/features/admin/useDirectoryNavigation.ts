@@ -1,7 +1,7 @@
 import { useLocation, useNavigate } from 'react-router';
 
 function isDirectoryPath(value: unknown): value is string {
-  return typeof value === 'string' && /^\/(users|organisations|teams|domains|logs|connection-errors|superusers|billing|apps|integrations|feature-flags|bans|delegations|api-keys|dashboard)([/?]|$)/.test(value);
+  return typeof value === 'string' && /^\/(onboarding|users|organisations|teams|domains|logs|connection-errors|superusers|billing|apps|integrations|feature-flags|bans|delegations|api-keys|dashboard)([/?]|$)/.test(value);
 }
 
 /** Carry bounded return context through related records, including their filters and tabs. */
