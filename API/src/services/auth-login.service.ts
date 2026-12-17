@@ -14,7 +14,7 @@ type LoginPrisma = {
   $queryRaw: PrismaClient['$queryRaw'];
   user: {
     findUnique: (args: {
-      where: { userKey: string; lifecycleStatus: 'ACTIVE' };
+      where: { userKey: string; lifecycleStatus: 'ACTIVE'; id?: string; email?: string };
       select: { id: true; passwordHash: true; twoFaEnabled: true; tokenVersion: true; lifecycleStatus: true; accountExpiresAt: true };
     }) => Promise<{
       id: string;
@@ -39,6 +39,7 @@ export async function loginWithEmailPassword(
     email: string;
     password: string;
     config: ClientConfig;
+    adminIdentity?: { id: string; userKey: string };
   },
   deps?: LoginDeps,
 ): Promise<{ userId: string; twoFaEnabled: boolean; credentialEpoch: number }> {
@@ -50,15 +51,20 @@ export async function loginWithEmailPassword(
   }
 
   const identityBuilder = deps?.buildUserIdentity ?? buildUserIdentity;
-  const { userKey } = identityBuilder({
+  const { userKey } = params.adminIdentity ?? identityBuilder({
     userScope: params.config.user_scope,
     email: params.email,
     domain: params.config.domain,
   });
 
+  const where = {
+    lifecycleStatus: 'ACTIVE' as const,
+    userKey,
+    ...(params.adminIdentity && { id: params.adminIdentity.id, email: params.email }),
+  };
   const prisma = deps?.prisma ?? (getPrisma() as unknown as LoginPrisma);
   const user = await prisma.user.findUnique({
-    where: { lifecycleStatus: 'ACTIVE', userKey },
+    where,
     select: { id: true, passwordHash: true, twoFaEnabled: true, tokenVersion: true, lifecycleStatus: true, accountExpiresAt: true },
   });
 
@@ -80,7 +86,7 @@ export async function loginWithEmailPassword(
     { prisma: prisma as unknown as PrismaClient },
   );
   const lockedUser = await prisma.user.findUnique({
-    where: { lifecycleStatus: 'ACTIVE', userKey },
+    where,
     select: { id: true, passwordHash: true, twoFaEnabled: true, tokenVersion: true, lifecycleStatus: true, accountExpiresAt: true },
   });
   if (!lockedUser || lockedUser.lifecycleStatus !== 'ACTIVE' || lockedUser.id !== user.id) {

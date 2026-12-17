@@ -3669,3 +3669,16 @@ A multi-team participant keeps the shared directory. An outstanding invitation, 
 ### Admin tariff assignments from November 2026
 
 Saving or removing an organisation or team tariff assignment in Admin takes effect for new usage at the recorded UTC instant. Earlier usage keeps its terms. Admin changes issue no refunds or credits. Existing subscription and contract protections still apply. Previously scheduled assignments retain their dates until changed.
+
+### Admin password identity across account scopes
+
+Only the verified first-party Admin password flow resolves an existing
+`SUPERUSER` grant on the Admin domain before checking the password. When one
+account has that grant for the submitted email, both credential reads use its
+ID and user key, even if Admin uses `per_domain` and Create user made a global
+account. With zero or multiple grants the configured scope still selects one
+identity, preserving bootstrap and avoiding ambiguous credential retries.
+Password and authenticator recovery use the same selection and bind each
+one-use proof to that user ID, user key, credential version and config URL.
+TOTP, account status, expiry and current Admin role checks still apply.
+Product sign-in and workspace membership are unchanged.
