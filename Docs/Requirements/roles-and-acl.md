@@ -451,6 +451,13 @@ through the existing handover route, authorized by the ACTIVE canonical owner an
 atomically with locked membership checks. Configured custom-role capabilities remain intact.
 The roster advertises that authority separately as `transferOwnership`.
 
+### Guests (2026-12-17)
+
+`guest` is the second fixed role. A domain names it in both `org_roles` and `team_roles` to use it.
+Only a `members.manage` holder grants it, through one named team invitation. It holds no
+capability, reaches no organisation route, cannot invite, and is invisible to products on other
+domains. A full team membership lifts an org guest to `member`. Full rules: `Docs/brief.md` §24.1d.
+
 
 ## 2026-10-06 First-party admin debug login
 
