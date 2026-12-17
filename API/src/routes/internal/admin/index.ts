@@ -28,6 +28,7 @@ import { registerInternalAdminDomainSignatureRoutes } from './domain-signatures.
 import { registerInternalAdminDomainSignatureOperationRoutes } from './domain-signature-operations.js';
 import { registerInternalAdminDomainRoutes } from './domains.js';
 import { registerInternalAdminIntegrationRequestRoutes } from './integration-requests.js';
+import { registerAdminOnboarding } from './onboarding.js';
 import { registerInternalAdminOrganisationRoutes } from './organisations.js';
 import { registerInternalAdminReadRoutes } from './read.js';
 import { registerInternalAdminSuperuserRoutes } from './superusers.js';
@@ -44,6 +45,7 @@ export function registerInternalAdminRoutes(app: FastifyInstance): void {
   registerInternalAdminDebugLoginRoutes(app);
   registerInternalAdminReadRoutes(app);
   registerInternalAdminAuthFunnelRoutes(app);
+  registerAdminOnboarding(app);
   registerInternalAdminOrganisationRoutes(app);
   registerInternalAdminAppRoutes(app);
   registerInternalAdminBanRoutes(app);

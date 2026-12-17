@@ -99,6 +99,13 @@ export function registerRootRoute(app: FastifyInstance): void {
       embedded_kelpie: { issue: '/org/me/kelpie/session', account: '/embedded/kelpie/me', validate: '/embedded/kelpie/connect/validate', ttl_seconds: 120, original_proof_required: true },
       kelpie_connect: { issue: '/oauth/kelpie/connect', validate: '/oauth/kelpie/connect/validate', scope: 'kelpie.connect', app_id: 'com.unlikeotherai.kelpie', ticket_ttl_seconds: 120, configuration: 'KELPIE_CONNECT_RESOURCE; exact HTTPS /api/kelpie/connect gateway, absent disables' },
       kelpie_pair: { issue: '/oauth/kelpie/pair', validate: '/oauth/kelpie/pair/validate', scope: 'kelpie.connect', receiver_scope: 'profile', ticket_ttl_seconds: 120, same_subject_required: true },
+      admin_onboarding: {
+        authority: 'Current MFA-verified platform SUPERUSER. Private, no-store.',
+        search: 'POST /internal/admin/onboarding/search {kind: organisation|team|service|owner, term, orgId? (team), domain? (owner)} returns {total, items}.',
+        review: 'POST /internal/admin/onboarding/review {organisation: {id} or {name, domain, ownerId}, team: {id}, {default:true} for a new organisation or {name, description?}, people: [{email, role: member|admin}]} returns rows and revision. Maximum 200 unique addresses.',
+        apply: 'POST /internal/admin/onboarding/apply {draft, revision, requestId: UUID, confirmAdmins: boolean} returns {target, failed}. Recheck before changing roles, adding members or replacing invitations. No public registration.',
+        status: 'POST /internal/admin/onboarding/status {requestId} returns {committed, target} for the same operator. Delivery is separate from commit.',
+      },
       admin_team_membership: 'POST /internal/admin/users/:userId/teams atomically adds an existing user to the selected organisation/team through the admin superuser boundary; see endpoints for its request and lifecycle rules.',
       admin_password_login: 'POST /auth/login, /auth/reset-password/request and /2fa/reset/request select the unique Admin-domain SUPERUSER for the email only with the verified first-party Admin password config. Mandatory TOTP and live role checks still apply.',
       admin_user_creation: 'POST /internal/admin/users creates a global email/password identity with optional accountExpiresAt. Expiry blocks new UOA sign-ins and token/refresh use; the password is never returned. Expired users verify email through POST /auth/account-renewal/start and /request; superusers review it on Admin Users > Security.',
