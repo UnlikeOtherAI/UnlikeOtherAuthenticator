@@ -1,4 +1,5 @@
 import { Prisma, type PrismaClient } from '@prisma/client';
+import { crossProductTeamAuthorityWhere } from './guest-membership.js';
 
 import { getAdminPrisma } from '../db/prisma.js';
 import { AppError } from '../utils/errors.js';
@@ -35,7 +36,9 @@ async function activeTeamScopeExists(
 
   return Boolean(await deps.prisma.team.findFirst({where:{id:teamId,orgId,
     org:params.allowCrossDomain?undefined:{domain:params.domain},
-    AND:[activeTeamAuthorityWhere(params.userId)]},select:{id:true}}));
+    AND:[activeTeamAuthorityWhere(params.userId),
+      ...(params.allowCrossDomain?[crossProductTeamAuthorityWhere(params.userId,params.domain)]:[])]},
+    select:{id:true}}));
 }
 
 /** Lock a team container before a destructive operation reaches membership rows. */

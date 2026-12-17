@@ -93,6 +93,8 @@ const TeamInviteeSchema = z.object({
   email: z.string().trim().toLowerCase().email(),
   name: z.string().trim().max(120).optional(),
   teamRole: z.string().trim().min(1).optional(),
+  // The inviting product's opaque reference for this invitation; a repeat create with it is a no-op.
+  clientReference: z.string().trim().min(1).max(200).optional(),
 });
 
 // Member-initiated invite (Phase 4 Task 4, design §4.7) — the user-token variant of the bulk-invite
