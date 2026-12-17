@@ -79,8 +79,10 @@ export async function resolveTwoFaPolicy(
   },
   deps?: { prisma?: PolicyPrisma },
 ): Promise<TwoFaPolicyValue> {
+  // Two-factor is off for the first-party Admin domain (owner decision, 2026-12-17). Admin
+  // sign-in still needs Google or email + password and a SUPERUSER role on the Admin domain.
   if (normalizeDomain(params.config.domain) === normalizeDomain(getAdminAuthDomain())) {
-    return 'REQUIRED';
+    return 'OFF';
   }
   if (params.config['2fa_enabled'] !== true) {
     return 'OFF';

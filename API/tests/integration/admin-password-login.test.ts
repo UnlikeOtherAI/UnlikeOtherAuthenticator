@@ -6,7 +6,6 @@ import { disconnectPrisma } from '../../src/db/prisma.js';
 import * as mail from '../../src/services/email.service.js';
 import { hashPassword } from '../../src/services/password.service.js';
 import { createTestDb } from '../helpers/test-db.js';
-import { computeTotp } from '../helpers/totp.js';
 import { baseClientConfigPayload, createTestConfigFetchHandler, signTestConfigJwt } from '../helpers/test-config.js';
 
 const domain = 'admin.example.com';
@@ -82,24 +81,23 @@ describe.skipIf(!process.env.DATABASE_URL).each(['global', 'per_domain'])(
   async function passwordAdminLogin(email: string, password: string): Promise<string> {
     const started = await login(configUrl, email, password);
     expect(started.statusCode, started.body).toBe(200);
-    const setup = started.json<{ twofa_enroll_required?: boolean; setup_token: string; manual_secret: string }>();
-    expect(setup.twofa_enroll_required).toBe(true);
-    expect(started.json()).not.toHaveProperty('code');
+    // Admin two-factor is off: the password alone yields the authorization code.
+    expect(started.json()).not.toHaveProperty('twofa_enroll_required');
+    expect(started.json()).not.toHaveProperty('twofa_required');
     expect(started.json()).not.toHaveProperty('access_token');
-    const enrolled = await app.inject({ method: 'POST', remoteAddress: `192.0.2.${ip++}`, url: `/2fa/enroll?config_url=${encodeURIComponent(configUrl)}`,
-      payload: { setup_token: setup.setup_token, code: computeTotp({ secret: setup.manual_secret, nowMs: Date.now() }) } });
-    expect(enrolled.statusCode, enrolled.body).toBe(200);
+    const { code } = started.json<{ code: string }>();
+    expect(code).toEqual(expect.any(String));
     const exchange = await app.inject({ method: 'POST', remoteAddress: `192.0.2.${ip++}`,
       url: `/internal/admin/token?config_url=${encodeURIComponent(configUrl)}`,
       headers: { origin, 'content-type': 'application/json' },
-      payload: { code: enrolled.json<{ code: string }>().code, redirect_url: redirectUrl, code_verifier: verifier } });
+      payload: { code, redirect_url: redirectUrl, code_verifier: verifier } });
     expect(exchange.statusCode, exchange.body).toBe(200);
     const bearer = exchange.json<{ access_token: string }>().access_token;
-    expect(decodeJwt(bearer)).toMatchObject({ role: 'superuser', twofa: true });
+    expect(decodeJwt(bearer)).toMatchObject({ role: 'superuser', twofa: false });
     return bearer;
   }
 
-  it('lets a created-then-granted administrator sign in with password and TOTP', async () => {
+  it('lets a created-then-granted administrator sign in with a password alone', async () => {
     const operator = await passwordAdminLogin('operator@example.com', 'operator-password');
     const created = await admin('POST', 'users', operator, { email: 'new-admin@example.net', password: 'new-admin-password' });
     expect(created.statusCode, created.body).toBe(200);
@@ -109,9 +107,9 @@ describe.skipIf(!process.env.DATABASE_URL).each(['global', 'per_domain'])(
     const bearer = await passwordAdminLogin('new-admin@example.net', 'new-admin-password');
     const returning = await login(configUrl, 'new-admin@example.net', 'new-admin-password');
     expect(returning.statusCode).toBe(200);
-    expect(returning.json()).toMatchObject({ twofa_required: true, twofa_token: expect.any(String) });
+    expect(returning.json()).toMatchObject({ code: expect.any(String) });
+    expect(returning.json()).not.toHaveProperty('twofa_required');
     expect(returning.json()).not.toHaveProperty('setup_token');
-    expect(returning.json()).not.toHaveProperty('code');
     const session = await admin('GET', 'session', bearer);
     expect(session.statusCode, session.body).toBe(200);
     expect(session.json()).toMatchObject({ adminUser: { id, email: 'new-admin@example.net', role: 'superuser' } });
@@ -184,7 +182,7 @@ describe.skipIf(!process.env.DATABASE_URL).each(['global', 'per_domain'])(
     }
     expect((await login(configUrl, email, scope === 'global' ? scoped : global)).statusCode).toBe(401);
     const started = await login(configUrl, email, scope === 'global' ? global : scoped);
-    expect(started.json()).toMatchObject({ twofa_enroll_required: true });
+    expect(started.json()).toMatchObject({ code: expect.any(String) });
   });
 
   it('does not use a product-only grant to look outside the Admin scope', async () => {

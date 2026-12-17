@@ -422,6 +422,7 @@ The default remains strict no-enumeration: existing users receive the same gener
 - Email-link and verify-email continuations run team choices/placement, exact policy finalization, and immediate code issuance in one admin transaction. Its per-user first-placement lock remains held through commit, so concurrent first use from two products binds one canonical team; code-issuance failure rolls placement and code back while the already-consumed one-time email token stays consumed.
 - Service/domain policy supports Off, Optional, and Required. Organisation policy supports Inherit, Optional, and Required in Admin; inherited policy does not weaken the domain policy.
 - The first-party `ADMIN_AUTH_DOMAIN` is always Required when its signed config enables 2FA, and that config must enable it. Unenrolled operators must complete setup before code issuance. Admin access tokens carry the completed interactive TOTP verdict as `twofa`; Admin token exchange and every protected Admin route require `twofa: true` in addition to the current SUPERUSER role.
+  - **Amended 2026-12-17: two-factor is off for Admin.** At the owner's request the first-party `ADMIN_AUTH_DOMAIN` resolves to Off. Admin sign-in (Google or email + password) no longer asks for TOTP setup or a code, Admin access tokens carry `twofa: false`, and Admin token exchange and protected Admin routes require only the current Admin-domain SUPERUSER role. The signed Admin config still carries `2fa_enabled: true`. Product domains keep their own policy.
 - Optional policy lets users self-enroll and requires TOTP verification only for enrolled users. Required policy forces an unenrolled user to complete setup before an OAuth code is granted.
 - Self-service setup returns an `otpauth://` URI, a self-contained logo QR, and a short-lived setup token. Enrollment trusts the encrypted secret in the setup token, not any client-submitted plaintext secret.
 - Users may disable 2FA only when the effective policy is not Required. Admins may reset a user's 2FA enrollment but cannot view secrets or enroll on the user's behalf.
@@ -3686,7 +3687,8 @@ Admin sign-in is no longer Google-only. The signed Admin config may set
 method fails Admin configuration validation with
 `ADMIN_CONFIG_AUTH_METHODS_INVALID`. Registration stays disabled and every method
 still ends in mandatory TOTP and the admin-domain `SUPERUSER` role check, so a
-password alone never reaches Admin. This lets an operator create a user with
+password alone never reaches Admin (superseded 2026-12-17: Admin two-factor is
+off, so the password and the `SUPERUSER` role are enough). This lets an operator create a user with
 Admin → Create user, grant Administrators access, and have that person sign in
 with the password they were given when they have no Google account. Deployments
 that keep a Google-only config are unchanged. To enable passwords, add
