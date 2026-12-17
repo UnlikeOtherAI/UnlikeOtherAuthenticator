@@ -145,7 +145,7 @@ describe('admin-domain token issuance', () => {
     expect(claims.clientId).not.toBe(createClientId(config.domain, sharedSecret));
   });
 
-  it('refuses to issue an Admin token without completed TOTP proof', async () => {
+  it('issues an Admin token without TOTP proof now that Admin two-factor is off', async () => {
     const prisma = {
       $queryRaw: vi.fn().mockResolvedValue([]),
       enterpriseProductReadiness: { findUnique: vi.fn().mockResolvedValue(null) },
@@ -165,9 +165,8 @@ describe('admin-domain token issuance', () => {
       refreshToken: 'refresh-token',
       refreshTokenExpiresInSeconds: 3600,
       twoFaCompleted: false,
-    }, { prisma, sharedSecret: process.env.SHARED_SECRET })).rejects.toMatchObject({
-      statusCode: 401,
-      message: 'INVALID_AUTH_CODE',
+    }, { prisma, sharedSecret: process.env.SHARED_SECRET })).resolves.toMatchObject({
+      accessToken: expect.any(String),
     });
   });
 

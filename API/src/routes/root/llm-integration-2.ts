@@ -388,10 +388,10 @@ The first-party Admin UI is served from [/admin](/admin). It dogfoods the same a
 
 - \`/admin/login\` redirects into \`/auth\` with PKCE.
 - The admin config is served from \`/internal/admin/config\` and verified against the public JWKS at \`/.well-known/jwks.json\`.
-- The admin config uses the admin domain, disables registration, requires \`2fa_enabled: true\`, and allows Google and/or email + password (\`enabled_auth_methods\` limited to \`google\` and \`email_password\`). Every method ends in mandatory TOTP and needs an admin-domain SUPERUSER role. The legacy Admin config defaults an omitted flag to true. Explicit false is rejected. Unenrolled operators must complete TOTP setup before code issuance.
+- The admin config uses the admin domain, disables registration, requires \`2fa_enabled: true\`, and allows Google and/or email + password (\`enabled_auth_methods\` limited to \`google\` and \`email_password\`). Every method needs an admin-domain SUPERUSER role. Two-factor is off for Admin since 2026-12-17: no method prompts for TOTP setup or a code. The legacy Admin config defaults an omitted flag to true. Explicit false is rejected.
 - \`/admin/auth/callback\` exchanges the authorization code at \`POST /internal/admin/token\`.
-- Admin access tokens are signed with \`ADMIN_ACCESS_TOKEN_SECRET\` and carry \`twofa: true\` only after completed interactive TOTP proof.
-- Only \`role: "superuser"\` tokens with \`twofa: true\` for \`ADMIN_AUTH_DOMAIN\` can access \`/internal/admin/*\`. The sole exception is the feature-flag/kill-switch/apps-list subset, which **also** accepts a scoped **Admin API key** (\`X-API-Key\`) for terminal/CI use — see "Admin API keys" below.
+- Admin access tokens are signed with \`ADMIN_ACCESS_TOKEN_SECRET\`. With Admin two-factor off they carry \`twofa: false\`.
+- Only \`role: "superuser"\` tokens for \`ADMIN_AUTH_DOMAIN\` can access \`/internal/admin/*\`. The sole exception is the feature-flag/kill-switch/apps-list subset, which **also** accepts a scoped **Admin API key** (\`X-API-Key\`) for terminal/CI use — see "Admin API keys" below.
 - \`ADMIN_AUTH_DOMAIN\` defaults to the resolved auth service identifier (inferred from \`PUBLIC_BASE_URL\` unless \`AUTH_SERVICE_IDENTIFIER\` overrides it).
 - DB-backed deployments also require a \`SUPERUSER\` row in \`domain_roles\` for that admin domain.
 

@@ -940,4 +940,4 @@ verify an actual profile and membership change. See
 
 ### Existing Google Admin configuration
 
-The signed Google-only Admin configuration may predate `2fa_enabled`. For the Admin domain alone, UOA treats an omitted flag as true and requires TOTP. The original signed JWT stays unchanged. Explicit false still fails Admin configuration validation. Set true when issuing a replacement. Other products retain their existing defaults.
+The signed Google-only Admin configuration may predate `2fa_enabled`. For the Admin domain alone, UOA treats an omitted flag as true and requires TOTP. The original signed JWT stays unchanged. Explicit false still fails Admin configuration validation. Set true when issuing a replacement. Other products retain their existing defaults. Since 2026-12-17 the flag no longer turns on TOTP for Admin: two-factor is off for the Admin domain.

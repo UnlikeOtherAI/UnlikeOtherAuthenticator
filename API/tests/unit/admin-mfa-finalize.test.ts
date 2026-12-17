@@ -45,7 +45,7 @@ function params(overrides: Record<string, unknown> = {}) {
   } as Parameters<typeof finalizeWithTwoFaPolicy>[0];
 }
 
-describe('Admin MFA finalization', () => {
+describe('Admin finalization with two-factor off', () => {
   beforeEach(() => {
     process.env.ADMIN_AUTH_DOMAIN = 'admin.example.com';
     process.env.SHARED_SECRET = 'test-shared-secret-with-enough-length';
@@ -59,19 +59,31 @@ describe('Admin MFA finalization', () => {
     Reflect.deleteProperty(process.env, 'ADMIN_AUTH_DOMAIN');
   });
 
-  it('requires enrollment without issuing an authorization code', async () => {
+  it('finalizes Admin sign-in without TOTP enrollment', async () => {
     const result = await finalizeWithTwoFaPolicy(params(), {
       policyLockHeld: true,
       prisma: {} as never,
       currentTwoFaEnabled: false,
     });
 
-    expect(result).toMatchObject({ kind: 'twofa_enroll_required' });
-    expect(startSetup).toHaveBeenCalledTimes(1);
-    expect(finalizeUser).not.toHaveBeenCalled();
+    expect(result).toMatchObject({ kind: 'granted' });
+    expect(startSetup).not.toHaveBeenCalled();
+    expect(finalizeUser).toHaveBeenCalledTimes(1);
+    expect(finalizeUser.mock.calls[0]?.[0]).toMatchObject({ twoFaCompleted: false });
   });
 
-  it('does not accept upstream SSO MFA as a substitute for UOA TOTP', async () => {
+  it('does not challenge an Admin who enrolled TOTP before it was turned off', async () => {
+    await finalizeWithTwoFaPolicy(params({ twoFaEnabled: true }), {
+      policyLockHeld: true,
+      prisma: {} as never,
+      currentTwoFaEnabled: true,
+    });
+
+    expect(startSetup).not.toHaveBeenCalled();
+    expect(finalizeUser).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not start TOTP setup after upstream SSO either', async () => {
     requireEvidence.mockResolvedValue({
       provenance: 'sso',
       mfaCompletedAt: new Date(),
@@ -84,8 +96,8 @@ describe('Admin MFA finalization', () => {
       policyLockHeld: true,
       prisma: {} as never,
       currentTwoFaEnabled: false,
-    })).rejects.toMatchObject({ statusCode: 403, message: 'INDEPENDENT_REAUTH_REQUIRED' });
+    })).resolves.toMatchObject({ kind: 'granted' });
     expect(startSetup).not.toHaveBeenCalled();
-    expect(finalizeUser).not.toHaveBeenCalled();
+    expect(finalizeUser).toHaveBeenCalledTimes(1);
   });
 });

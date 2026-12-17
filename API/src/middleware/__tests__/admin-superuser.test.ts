@@ -210,7 +210,7 @@ describe('admin superuser middleware', () => {
     expect(domainRoleFindUnique).not.toHaveBeenCalled();
   });
 
-  it('rejects Admin tokens without completed TOTP proof', async () => {
+  it('accepts Admin tokens without TOTP proof now that Admin two-factor is off', async () => {
     process.env.SHARED_SECRET = sharedSecret;
     process.env.AUTH_SERVICE_IDENTIFIER = issuer;
     process.env.ADMIN_AUTH_DOMAIN = adminDomain;
@@ -218,11 +218,7 @@ describe('admin superuser middleware', () => {
     Reflect.deleteProperty(process.env, 'DATABASE_URL');
     const request = requestWithToken(await accessToken('superuser', adminDomain, adminSecret, false));
 
-    await expect(requireAdminSuperuser(request, {} as never)).rejects.toMatchObject({
-      code: 'FORBIDDEN',
-      statusCode: 403,
-      message: 'ADMIN_MFA_REQUIRED',
-    });
+    await expect(requireAdminSuperuser(request, {} as never)).resolves.toBeUndefined();
   });
 
   it('rejects RS256 Admin tokens even when the relying-party key is enabled', async () => {

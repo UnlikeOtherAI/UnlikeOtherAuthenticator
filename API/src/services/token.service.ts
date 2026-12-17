@@ -159,9 +159,6 @@ export async function issueTokenPairForUser(
     clientId: params.clientId,
     sharedSecret,
   });
-  if (!accessTokenContext.relyingPartyToken && params.twoFaCompleted !== true) {
-    throw new AppError('UNAUTHORIZED', 401, 'INVALID_AUTH_CODE');
-  }
   const accessTokenClientId = accessTokenContext.relyingPartyToken
     ? params.clientDomainId ?? normalizeDomain(params.config.domain)
     : accessTokenContext.clientId;

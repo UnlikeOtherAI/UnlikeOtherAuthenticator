@@ -26,8 +26,9 @@ export function adminCallbackUrl(): string {
   return `${publicBaseUrl()}/admin/auth/callback`;
 }
 
-// Admin sign-in is Google, email + password, or both. Every method still ends in mandatory TOTP
-// (resolveTwoFaPolicy returns REQUIRED for the Admin domain) and a SUPERUSER domain role.
+// Admin sign-in is Google, email + password, or both, and needs a SUPERUSER domain role.
+// Two-factor is off for Admin (resolveTwoFaPolicy returns OFF for the Admin domain). The
+// signed config still carries 2fa_enabled: true so existing Admin configs stay valid.
 const ADMIN_AUTH_METHODS: ReadonlySet<string> = new Set(['google', 'email_password']);
 
 function assertAdminAuthMethods(config: ClientConfig): void {

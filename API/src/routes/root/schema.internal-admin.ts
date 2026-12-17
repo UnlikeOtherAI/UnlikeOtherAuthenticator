@@ -37,7 +37,7 @@ export const internalAdminEndpoints: EndpointSchema[] = [
     method: 'GET',
     path: '/internal/admin/config',
     description: 'Serve the signed first-party Admin config JWT used by /admin/login',
-    auth: 'Public, no-store. The returned JWT must verify through CONFIG_JWKS_URL and contain the admin domain, enabled_auth_methods limited to "google" and/or "email_password", allow_registration=false and mandatory TOTP. An omitted 2fa_enabled defaults to true for Admin only. Explicit false is rejected.',
+    auth: 'Public, no-store. The returned JWT must verify through CONFIG_JWKS_URL and contain the admin domain, enabled_auth_methods limited to "google" and/or "email_password", allow_registration=false and 2fa_enabled=true. Admin itself never prompts for TOTP (two-factor is off for the Admin domain). An omitted 2fa_enabled defaults to true for Admin only. Explicit false is rejected.',
     response: { 200: 'Signed RS256 config JWT as text/plain' },
   },
   {
@@ -53,7 +53,7 @@ export const internalAdminEndpoints: EndpointSchema[] = [
     },
     query: { config_url: 'string (required)' },
     response: { 200: '{ access_token, expires_in, token_type }; HttpOnly SameSite=Strict exact-bearer private session cookie' },
-    notes: 'The Admin domain forces TOTP enrollment/completion before code issuance. The returned access token must carry twofa=true; token exchange and every protected Admin route reject SUPERUSER tokens without that completed-factor proof.',
+    notes: 'Two-factor is off for the Admin domain: code issuance needs no TOTP enrollment or code, and the returned access token carries twofa=false. Token exchange and every protected Admin route require an Admin-domain SUPERUSER role.',
   },
   {
     method: 'GET',

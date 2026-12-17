@@ -189,6 +189,7 @@ Production contract:
 - `/admin/login` starts the normal UOA auth flow with PKCE and the signed config served from `/internal/admin/config`.
 - The first-party admin config must disable registration, require 2FA (`2fa_enabled: true`), and allow only Google and/or email + password (`enabled_auth_methods` is a non-empty subset of `["google", "email_password"]`, `allow_registration: false`). See "Admin password sign-in" below. The Admin domain resolves to REQUIRED regardless of the weaker default used by customer domains.
 - Admin token exchange and every protected Admin route require the access token's `twofa` claim to be `true`, proving that interactive TOTP enrollment/challenge completed; a SUPERUSER role alone is insufficient.
+- **Amended 2026-12-17: two-factor is off for Admin.** At the owner's request the first-party `ADMIN_AUTH_DOMAIN` resolves to Off. Admin sign-in (Google or email + password) no longer asks for TOTP setup or a code, Admin access tokens carry `twofa: false`, and Admin token exchange and protected Admin routes require only the current Admin-domain SUPERUSER role. The signed Admin config still carries `2fa_enabled: true`. Product domains keep their own policy. The REQUIRED and `twofa: true` rules in the two bullets above describe the earlier behaviour.
 - `/admin/auth/callback` exchanges the returned authorization code with `POST /internal/admin/token`.
 - Admin access tokens are issued by `POST /internal/admin/token` when the verified config domain is `ADMIN_AUTH_DOMAIN`.
 - The admin token exchange accepts an authorization code and PKCE verifier, does not require browser code to know the domain-hash shared secret, and never returns refresh tokens.
@@ -365,7 +366,7 @@ Paid usage exceptions. Both require the platform superuser boundary. See
 
 ### Existing Google Admin configuration
 
-The signed Google-only Admin configuration may predate `2fa_enabled`. For the Admin domain alone, UOA treats an omitted flag as true and requires TOTP. The original signed JWT stays unchanged. Explicit false still fails Admin configuration validation. Set true when issuing a replacement. Other products retain their existing defaults.
+The signed Google-only Admin configuration may predate `2fa_enabled`. For the Admin domain alone, UOA treats an omitted flag as true and requires TOTP. The original signed JWT stays unchanged. Explicit false still fails Admin configuration validation. Set true when issuing a replacement. Other products retain their existing defaults. Since 2026-12-17 the flag no longer turns on TOTP for Admin: two-factor is off for the Admin domain.
 
 
 ### Admin password sign-in (2026-12-16)
@@ -375,7 +376,8 @@ Admin sign-in is no longer Google-only. The signed Admin config may set
 method fails Admin configuration validation with
 `ADMIN_CONFIG_AUTH_METHODS_INVALID`. Registration stays disabled and every method
 still ends in mandatory TOTP and the admin-domain `SUPERUSER` role check, so a
-password alone never reaches Admin. This lets an operator create a user with
+password alone never reaches Admin (superseded 2026-12-17: Admin two-factor is
+off, so the password and the `SUPERUSER` role are enough). This lets an operator create a user with
 Admin → Create user, grant Administrators access, and have that person sign in
 with the password they were given when they have no Google account. Deployments
 that keep a Google-only config are unchanged. To enable passwords, add

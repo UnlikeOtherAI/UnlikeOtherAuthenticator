@@ -217,7 +217,7 @@ describe('POST /internal/admin/token', () => {
     }
   });
 
-  it('rejects exchanged Admin tokens without completed TOTP proof', async () => {
+  it('exchanges Admin tokens without TOTP proof now that Admin two-factor is off', async () => {
     exchangeAuthorizationCodeForTokensMock.mockImplementationOnce(async () => ({
       accessToken: await accessToken('superuser', false),
       expiresInSeconds: 900,
@@ -240,7 +240,7 @@ describe('POST /internal/admin/token', () => {
         },
       });
 
-      expect(response.statusCode).toBe(403);
+      expect(response.statusCode, response.body).toBe(200);
     } finally {
       await app.close();
     }

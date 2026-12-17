@@ -11,7 +11,7 @@ describe('resolveTwoFaPolicy Admin boundary', () => {
     else process.env.ADMIN_AUTH_DOMAIN = originalAdminDomain;
   });
 
-  it('requires enrollment and TOTP completion on the Admin domain', async () => {
+  it('turns two-factor off on the Admin domain', async () => {
     process.env.ADMIN_AUTH_DOMAIN = 'admin.example.com';
     const prisma = {
       clientDomain: { findUnique: vi.fn() },
@@ -20,15 +20,15 @@ describe('resolveTwoFaPolicy Admin boundary', () => {
 
     await expect(resolveTwoFaPolicy({
       config: { domain: 'admin.example.com', '2fa_enabled': true } as ClientConfig,
-    }, { prisma: prisma as never })).resolves.toBe('REQUIRED');
+    }, { prisma: prisma as never })).resolves.toBe('OFF');
     expect(prisma.clientDomain.findUnique).not.toHaveBeenCalled();
   });
 
-  it('fails required on the Admin domain even when its config omits the master flag', async () => {
+  it('keeps the Admin domain off when its config omits the master flag', async () => {
     process.env.ADMIN_AUTH_DOMAIN = 'admin.example.com';
     await expect(resolveTwoFaPolicy({
       config: { domain: 'admin.example.com', '2fa_enabled': false } as ClientConfig,
-    }, { prisma: {} as never })).resolves.toBe('REQUIRED');
+    }, { prisma: {} as never })).resolves.toBe('OFF');
   });
 
   it('keeps the customer-domain default optional', async () => {
