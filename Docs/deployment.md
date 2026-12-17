@@ -50,7 +50,14 @@ WebSocket upgrades; clients retain polling when upgrades or connections fail. Da
 state and original HttpOnly registration cookies remain authoritative across replicas.
 No production credentials or operator records are provisioned by this change.
 
-**UOA (this repo) runs on Google Cloud.** Cloud Run service `uoa-auth`, fronted by
+**UOA (this repo) runs on Scaleway since 2026-12-10.** One instance runs the Docker container
+`uoa-scaleway-production` behind Caddy, with PostgreSQL on the same host. Merging to `main` does
+**not** deploy: the Deploy workflow is disabled and still points at the deleted Google Cloud
+project. Deploy by hand as described in
+[deploy.md](deploy.md#production-on-scaleway-since-2026-12-10). The rest of this paragraph
+describes the retired Google Cloud setup.
+
+**Before 2026-12-10, UOA ran on Google Cloud.** Cloud Run service `uoa-auth`, fronted by
 `authentication.unlikeotherai.com`, with Cloud SQL `gen-lang-client-0561071620:europe-west1:uoa-auth-db`.
 Pushing to `main` triggers [`deploy-main.yml`](../.github/workflows/deploy-main.yml), which builds,
 migrates and shifts traffic. `authentication.unlikeotherai.com` resolves to `ghs.googlehosted.com` —
@@ -81,7 +88,7 @@ key and a fresh exact-endpoint actor. A UOA outage denies this provider.
 
 | Product | Repo | Trigger | Mechanism |
 | --- | --- | --- | --- |
-| UOA | `UnlikeOtherAuthenticator` | push to `main` | GitHub Actions → Cloud Run `uoa-auth` |
+| UOA | `UnlikeOtherAuthenticator` | manual (Deploy workflow disabled) | Builderella image → Scaleway host → recreate `uoa-scaleway-production` ([deploy.md](deploy.md#deploying-a-release-by-hand)) |
 | Nessie | `Nessie` | push to `main` (`deploy.yml`) | GitHub Actions → SSH to Hetzner → `deploy.sh` |
 | DeepWater | `water` | push to `main` (`deploy.yml`) | GitHub Actions → SSH → `docker compose` |
 | DeepSignal | `deepsignal.live` | push to `main` (`deploy.yml`) | GitHub Actions → SSH → `docker compose` |
@@ -249,7 +256,12 @@ the server catch up, never a way to run something `main` does not contain.
 
 ## Database access
 
-UOA's database is Cloud SQL, reachable through the Auth Proxy without opening the instance to your
+Since 2026-12-10 UOA's database is PostgreSQL 16 on the Scaleway host, reachable only on loopback.
+SSH to the host and use `sudo -u postgres psql` against the database named in the container's
+`DATABASE_URL`; never print the URL itself. The Cloud SQL instance below belonged to the deleted
+Google Cloud project.
+
+Before the move, UOA's database was Cloud SQL, reachable through the Auth Proxy without opening the instance to your
 IP. The instance has an authorized-networks allowlist; use the proxy rather than adding yourself.
 
 ```bash
