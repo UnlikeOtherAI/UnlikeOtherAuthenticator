@@ -3,6 +3,7 @@ import { decodeJwt } from 'jose';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { createApp } from '../../src/app.js';
 import { disconnectPrisma } from '../../src/db/prisma.js';
+import * as mail from '../../src/services/email.service.js';
 import { hashPassword } from '../../src/services/password.service.js';
 import { createTestDb } from '../helpers/test-db.js';
 import { computeTotp } from '../helpers/totp.js';
@@ -136,6 +137,38 @@ describe.skipIf(!process.env.DATABASE_URL).each(['global', 'per_domain'])(
     await db.prisma.domainRole.delete({ where: { domain_userId: { domain, userId: granted.id } } });
     expect((await admin('GET', 'session', bearer)).statusCode).toBe(403);
     expect((await login(configUrl, email, correct)).statusCode).toBe(401);
+  });
+
+  it('targets the same granted account for both recovery emails, even with a same-address account', async () => {
+    const email = `recover-${scope}@example.net`;
+    const passwordMail = vi.spyOn(mail, 'sendPasswordResetEmail').mockResolvedValue(undefined);
+    const factorMail = vi.spyOn(mail, 'sendTwoFaResetEmail').mockResolvedValue(undefined);
+    try {
+      const globalUser = await db.prisma.user.create({ data: {
+        email, userKey: email, twoFaEnabled: true, passwordHash: await hashPassword(randomUUID()),
+      } });
+      const scopedUser = await db.prisma.user.create({ data: {
+        email, userKey: `${domain}|${email}`, domain, twoFaEnabled: true, passwordHash: await hashPassword(randomUUID()),
+      } });
+      const grant = scope === 'global' ? scopedUser : globalUser;
+      await db.prisma.domainRole.create({ data: { domain, userId: grant.id, role: 'SUPERUSER' } });
+      for (const path of ['/auth/reset-password/request', '/2fa/reset/request']) {
+        const response = await app.inject({ method: 'POST', remoteAddress: `192.0.2.${ip++}`,
+          url: `${path}?config_url=${encodeURIComponent(configUrl)}`, payload: { email } });
+        expect(response.statusCode).toBe(200);
+      }
+      const proofs = await db.prisma.verificationToken.findMany({ where: { email },
+        select: { type: true, userId: true, userKey: true, domain: true, configUrl: true } });
+      const expected = { userId: grant.id, userKey: grant.userKey, domain: grant.domain, configUrl };
+      expect(proofs).toHaveLength(2);
+      expect(proofs).toContainEqual({ ...expected, type: 'PASSWORD_RESET' });
+      expect(proofs).toContainEqual({ ...expected, type: 'TWOFA_RESET' });
+      expect(passwordMail).toHaveBeenCalledOnce();
+      expect(factorMail).toHaveBeenCalledOnce();
+    } finally {
+      passwordMail.mockRestore();
+      factorMail.mockRestore();
+    }
   });
 
   it('uses only the configured scope if two granted accounts share an email', async () => {
