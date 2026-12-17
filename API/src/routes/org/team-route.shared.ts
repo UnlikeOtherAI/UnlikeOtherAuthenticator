@@ -104,6 +104,8 @@ export const MemberInviteBodySchema = z.object({
   email: z.string().trim().toLowerCase().email(),
   name: z.string().trim().max(120).optional(),
   teamRole: z.string().trim().min(1).optional(),
+  // The inviting product's opaque reference for this invitation (1-200 characters; blank is none).
+  clientReference: z.string().trim().max(200).optional(),
 });
 
 // Team invite links (Phase 5, design §4.7) — create body. `roleToAssign`/`maxUses`/`expiresInDays`
