@@ -360,3 +360,14 @@ responses, not production credentials or proof of deployed issuance.
 Browser tariffs live in Billing → product → Cloud browsers; unusual receipts reuse
 Paid usage exceptions. Both require the platform superuser boundary. See
 [browser billing](../Auth/browser-billing.md).
+
+### Admin password identity across account scopes
+
+Only the verified first-party Admin password flow resolves an existing
+`SUPERUSER` grant on the Admin domain before checking the password. When one
+account has that grant for the submitted email, both credential reads use its
+ID and user key, even if Admin uses `per_domain` and Create user made a global
+account. With zero or multiple grants the configured scope still selects one
+identity, preserving bootstrap and avoiding ambiguous credential retries.
+TOTP, account status, expiry and current Admin role checks still apply.
+Product sign-in and workspace membership are unchanged.
