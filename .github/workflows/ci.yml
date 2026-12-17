@@ -3,9 +3,11 @@ name: CI
 on:
   pull_request:
     branches:
+      - delivery
       - main
   push:
     branches:
+      - delivery
       - main
 
 permissions:
@@ -32,6 +34,9 @@ jobs:
         uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020  # v4
         with:
           node-version: 22
+
+      - name: Check cadeom deployment routing
+        run: node --test deploy/server/resolve-deployment.test.mjs
 
       - name: Audit (fail on high/critical)
         run: pnpm audit --audit-level high
@@ -61,7 +66,7 @@ jobs:
         run: |
           docker exec "$POSTGRES_CONTAINER" psql -U postgres -c 'ALTER SYSTEM SET max_locks_per_transaction = 512'
           docker restart "$POSTGRES_CONTAINER"
-          for attempt in $(seq 1 30); do
+          for _ in $(seq 1 30); do
             if docker exec "$POSTGRES_CONTAINER" pg_isready -U postgres; then break; fi
             sleep 1
           done

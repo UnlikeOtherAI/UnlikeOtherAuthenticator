@@ -1,34 +1,76 @@
 name: Deploy cadeom UOA
 
 on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [delivery, main]
+  release:
+    types: [published]
   workflow_dispatch:
     inputs:
       environment:
-        description: cadeom provider environment
+        description: Redeploy from the current delivery or main tip, or a published release tag. Run from main.
         required: true
         type: choice
         options:
           - dev
           - staging
           - production
+      tag:
+        description: Published GitHub Release tag (production only)
+        required: false
+        type: string
 
 permissions:
   contents: read
 
-concurrency:
-  group: uoa-${{ inputs.environment }}
-  cancel-in-progress: false
-
 jobs:
-  deploy:
-    if: github.repository == 'cadeom/UnlikeOtherAuthenticator'
+  resolve:
+    if: >-
+      github.repository == 'cadeom/UnlikeOtherAuthenticator' &&
+      ((github.event_name == 'workflow_run' && github.event.workflow_run.event == 'push' &&
+        github.event.workflow_run.conclusion == 'success' &&
+        github.event.workflow_run.head_repository.id == github.event.repository.id) ||
+       (github.event_name == 'release' && !github.event.release.prerelease && !github.event.release.draft) ||
+       (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'))
     runs-on: ubuntu-latest
-    environment: ${{ inputs.environment }}
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      environment: ${{ steps.route.outputs.environment }}
+      sha: ${{ steps.route.outputs.sha }}
+      policy: ${{ steps.policy.outputs.commit }}
+    steps:
+      - name: Check out the trusted routing policy from main
+        id: policy
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          ref: refs/heads/main
+          persist-credentials: false
+      - name: Verify the release owner, source and successful push CI
+        id: route
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node deploy/server/resolve-deployment.mjs
+
+  deploy:
+    needs: resolve
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+    concurrency:
+      group: uoa-${{ needs.resolve.outputs.environment }}
+      cancel-in-progress: false
+    environment: ${{ needs.resolve.outputs.environment }}
     env:
       DEPLOY_HOST: ${{ secrets.UOA_DEPLOY_HOST }}
       DEPLOY_KNOWN_HOSTS: ${{ secrets.UOA_DEPLOY_KNOWN_HOSTS }}
       DEPLOY_SSH_KEY: ${{ secrets.UOA_DEPLOY_SSH_KEY }}
-      DEPLOY_ENVIRONMENT: ${{ inputs.environment }}
+      DEPLOY_ENVIRONMENT: ${{ needs.resolve.outputs.environment }}
+      DEPLOY_SHA: ${{ needs.resolve.outputs.sha }}
       SHARED_SECRET: ${{ secrets.SHARED_SECRET }}
       ADMIN_ACCESS_TOKEN_SECRET: ${{ secrets.ADMIN_ACCESS_TOKEN_SECRET }}
       CONFIG_SIGNING_PRIVATE_JWK: ${{ secrets.CONFIG_SIGNING_PRIVATE_JWK }}
@@ -48,21 +90,29 @@ jobs:
       SMTP_PASSWORD: ${{ secrets.SMTP_PASSWORD }}
       SENDGRID_API_KEY: ${{ secrets.SENDGRID_API_KEY }}
     steps:
-      - name: Check out the requested release
-        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+      - name: Check out the trusted environment renderer
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
         with:
-          ref: ${{ github.sha }}
-          fetch-depth: 0
+          ref: ${{ needs.resolve.outputs.policy }}
+          persist-credentials: false
 
-      - name: Enforce reviewed main-branch release
+      - name: Check out the selected commit as archive input only
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          ref: ${{ needs.resolve.outputs.sha }}
+          path: candidate
+          persist-credentials: false
+
+      - name: Recheck the selected commit after environment approval
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node deploy/server/resolve-deployment.mjs verify
+
+      - name: Validate deployment inputs
         shell: bash
         run: |
           set -Eeuo pipefail
-          test "$GITHUB_REF" = "refs/heads/main"
-          case "$GITHUB_ACTOR" in
-            JDJ82|richsalt) ;;
-            *) echo "Actor is not an authorised cadeom releaser." >&2; exit 1 ;;
-          esac
+          test "$(git -C candidate rev-parse HEAD)" = "$DEPLOY_SHA"
           test -n "$DEPLOY_HOST"
           test -n "$DEPLOY_KNOWN_HOSTS"
           test -n "$DEPLOY_SSH_KEY"
@@ -76,10 +126,10 @@ jobs:
         shell: bash
         run: |
           set -Eeuo pipefail
-          git archive --format=tar.gz --output="$RUNNER_TEMP/uoa-release.tar.gz" "$GITHUB_SHA"
-          test "$(gzip -dc "$RUNNER_TEMP/uoa-release.tar.gz" | git get-tar-commit-id)" = "$GITHUB_SHA"
-          git cat-file commit "$GITHUB_SHA" > "$RUNNER_TEMP/uoa-release-commit"
-          test "$(git hash-object -t commit "$RUNNER_TEMP/uoa-release-commit")" = "$GITHUB_SHA"
+          git -C candidate archive --format=tar.gz --output="$RUNNER_TEMP/uoa-release.tar.gz" "$DEPLOY_SHA"
+          test "$(gzip -dc "$RUNNER_TEMP/uoa-release.tar.gz" | git get-tar-commit-id)" = "$DEPLOY_SHA"
+          git -C candidate cat-file commit "$DEPLOY_SHA" > "$RUNNER_TEMP/uoa-release-commit"
+          test "$(git hash-object -t commit "$RUNNER_TEMP/uoa-release-commit")" = "$DEPLOY_SHA"
 
       - name: Configure locked-down SSH transport
         shell: bash
@@ -124,6 +174,6 @@ jobs:
             < "$RUNNER_TEMP/uoa-deploy-bundle.tar.gz" | tee "$RUNNER_TEMP/uoa-deploy.log"
 
           grep -Fx "deployment_environment=$DEPLOY_ENVIRONMENT" "$RUNNER_TEMP/uoa-deploy.log"
-          grep -Fx "release_source_sha=$GITHUB_SHA" "$RUNNER_TEMP/uoa-deploy.log"
+          grep -Fx "release_source_sha=$DEPLOY_SHA" "$RUNNER_TEMP/uoa-deploy.log"
           curl --fail --silent --show-error --retry 12 --retry-all-errors --retry-delay 5 \
             "$public_origin/health" | jq -e '.ok == true'
