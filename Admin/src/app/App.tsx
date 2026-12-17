@@ -1,3 +1,4 @@
+import { OnboardingPage, OnboardingProvider } from '../features/onboarding/OnboardingPage';
 import { DeletionJobPage } from '../pages/DeletionJobPage';
 import { Navigate, Route, Routes } from 'react-router';
 import { NativeAppsPage } from '../pages/NativeAppsPage';
@@ -38,7 +39,7 @@ export function App() {
         element={
           <AdminSessionGuard>
             <AdminUiProvider>
-              <AdminLayout />
+              <OnboardingProvider><AdminLayout /></OnboardingProvider>
             </AdminUiProvider>
           </AdminSessionGuard>
         }
@@ -54,6 +55,7 @@ export function App() {
         <Route path="organisations/:orgId" element={<OrganisationDetailPage />} />
         <Route path="organisations/:orgId/teams/:teamId" element={<TeamDetailPage />} />
         <Route path="teams" element={<TeamsPage />} />
+        <Route path="onboarding" element={<OnboardingPage />} />
         <Route path="users" element={<UsersPage />} />
         <Route path="users/:userId" element={<UserDetailPage />} />
         <Route path="superusers" element={<SuperUsersPage />} />

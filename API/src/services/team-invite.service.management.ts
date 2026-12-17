@@ -51,6 +51,8 @@ export async function createTeamInvites(
   },
   deps?: InviteDeps & {
     sendTeamInviteEmail?: typeof sendTeamInviteEmail;
+    /** An operator reviewed a new account. Never convert it to a resend or existing user. */
+    requireNewRecipient?: boolean;
   },
 ): Promise<{ results: TeamInviteCreateResult[] }> {
   const env = deps?.env ?? getEnv();
@@ -111,6 +113,9 @@ export async function createTeamInvites(
       select: { id: true, tokenVersion: true },
     });
 
+    if (deps?.requireNewRecipient && (existingUser || existingInvite)) {
+      throw new AppError('BAD_REQUEST', 409, 'ONBOARDING_CHANGED');
+    }
     if (existingUser) {
       const existingTeamMembership = await prisma.teamMember.findFirst({
         where: {
