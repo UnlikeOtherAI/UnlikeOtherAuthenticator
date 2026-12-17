@@ -12,11 +12,12 @@ import { AppError } from '../utils/errors.js';
 import { generateEmailToken, hashEmailToken } from '../utils/verification-token.js';
 import { sendTwoFaResetEmail } from './email.service.js';
 import { revokeAllRefreshTokensForUser } from './refresh-token-revocation.service.js';
+import { resolveAdminPasswordIdentity } from './admin-password-identity.service.js';
 import { buildUserIdentity } from './user-scope.service.js';
 import { lockAndReadVerificationTokenEpoch } from './verification-token-epoch.service.js';
 
 type TwoFaResetRequestPrisma = {
-  user: Pick<PrismaClient['user'], 'findUnique'>;
+  user: Pick<PrismaClient['user'], 'findMany' | 'findUnique'>;
   verificationToken: Pick<PrismaClient['verificationToken'], 'create'>;
 };
 
@@ -122,7 +123,7 @@ export async function requestTwoFaReset(
   const env = deps?.env ?? getEnv();
   if (!env.DATABASE_URL) return;
 
-  const { userKey, domain, email } = buildUserIdentity({
+  const scoped = buildUserIdentity({
     userScope: params.config.user_scope,
     email: params.email,
     domain: params.config.domain,
@@ -131,8 +132,14 @@ export async function requestTwoFaReset(
   // This pre-context account-recovery path must use the BYPASSRLS client. A global user can have
   // refresh families on sibling product domains, and the request path has no tenant transaction.
   const prisma = deps?.prisma ?? (getAdminPrisma() as unknown as TwoFaResetRequestPrisma);
+  const { email } = scoped;
+  const admin = await resolveAdminPasswordIdentity(prisma, params.config, params.configUrl, email);
+  const { userKey, domain } = admin ?? scoped;
   const existing = await prisma.user.findUnique({
-    where: { lifecycleStatus: 'ACTIVE', userKey },
+    where: {
+      lifecycleStatus: 'ACTIVE', userKey,
+      ...(admin && { id: admin.id, email, domainRoles: { some: { domain: params.config.domain, role: 'SUPERUSER' } } }),
+    },
     select: { id: true, tokenVersion: true, twoFaEnabled: true },
   });
 

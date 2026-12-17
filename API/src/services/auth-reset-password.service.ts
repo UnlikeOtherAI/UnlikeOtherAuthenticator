@@ -19,6 +19,7 @@ import {
 } from './password-reset-continuation.service.js';
 import { hashPassword } from './password.service.js';
 import { revokeAllRefreshTokensForUser } from './refresh-token-revocation.service.js';
+import { resolveAdminPasswordIdentity } from './admin-password-identity.service.js';
 import { buildUserIdentity } from './user-scope.service.js';
 import {
   lockAndReadVerificationTokenEpoch,
@@ -27,7 +28,7 @@ import {
 
 type ResetPasswordPrisma = Pick<PrismaClient, '$transaction'> & {
   $queryRaw: PrismaClient['$queryRaw'];
-  user: Pick<PrismaClient['user'], 'findUnique' | 'update'>;
+  user: Pick<PrismaClient['user'], 'findMany' | 'findUnique' | 'update'>;
   verificationToken: Pick<
     PrismaClient['verificationToken'],
     'create' | 'findUnique' | 'updateMany'
@@ -133,15 +134,21 @@ export async function requestPasswordReset(
   if (!env.DATABASE_URL) return;
 
   const identityBuilder = deps?.buildUserIdentity ?? buildUserIdentity;
-  const { userKey, domain, email } = identityBuilder({
+  const scoped = identityBuilder({
     userScope: params.config.user_scope,
     email: params.email,
     domain: params.config.domain,
   });
 
   const prisma = deps?.prisma ?? (getPrisma() as unknown as ResetPasswordPrisma);
+  const { email } = scoped;
+  const admin = await resolveAdminPasswordIdentity(prisma, params.config, params.configUrl, email);
+  const { userKey, domain } = admin ?? scoped;
   const existing = await prisma.user.findUnique({
-    where: { lifecycleStatus: 'ACTIVE', userKey },
+    where: {
+      lifecycleStatus: 'ACTIVE', userKey,
+      ...(admin && { id: admin.id, email, domainRoles: { some: { domain: params.config.domain, role: 'SUPERUSER' } } }),
+    },
     select: { id: true, tokenVersion: true },
   });
 

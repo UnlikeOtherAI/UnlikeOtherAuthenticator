@@ -3678,5 +3678,7 @@ account has that grant for the submitted email, both credential reads use its
 ID and user key, even if Admin uses `per_domain` and Create user made a global
 account. With zero or multiple grants the configured scope still selects one
 identity, preserving bootstrap and avoiding ambiguous credential retries.
+Password and authenticator recovery use the same selection and bind each
+one-use proof to that user ID, user key, credential version and config URL.
 TOTP, account status, expiry and current Admin role checks still apply.
 Product sign-in and workspace membership are unchanged.
