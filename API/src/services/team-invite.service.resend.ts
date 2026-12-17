@@ -136,6 +136,9 @@ export async function resendTeamInvite(
   };
   const resentInvite = successor ?? await replace();
 
+  // The preparation transaction has closed by the time the queued mail runs.
+  // Read the label here while the caller's admin client is still in scope.
+  const inviterName = (await resolveInviterName(resentInvite, { prisma: deps?.inviterPrisma })) ?? undefined;
   const deliver = async (prisma: InvitePrisma) => {
     if (deps?.afterCommit) {
       await prisma.$queryRaw`SELECT id FROM team_invites WHERE id=${resentInvite.id} FOR UPDATE`;
@@ -176,7 +179,7 @@ export async function resendTeamInvite(
       organisationName: org.name,
       teamName: team.name,
       inviteeName: resentInvite.inviteName ?? undefined,
-      inviterName: (await resolveInviterName(resentInvite, { prisma: deps?.inviterPrisma })) ?? undefined,
+      inviterName,
       theme: extractEmailTheme(params.config),
     });
   };

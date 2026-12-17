@@ -4,6 +4,7 @@ export type NavSection = { label: string; items: NavItem[] };
 export const navSections: NavSection[] = [
   { label: '', items: [{ label: 'Dashboard', path: '/dashboard', icon: 'grid' }] },
   { label: 'Directory', items: [
+    { label: 'Onboarding', path: '/onboarding', icon: 'plus' },
     { label: 'Users', path: '/users', icon: 'user' },
     { label: 'Organisations', path: '/organisations', icon: 'building' },
     { label: 'Teams', path: '/teams', icon: 'users' },
