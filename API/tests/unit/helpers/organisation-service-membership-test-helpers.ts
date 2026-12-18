@@ -63,6 +63,7 @@ export function makePrismaMock(): PrismaClient {
     },
     user: {
       findUnique: vi.fn(),
+      findMany: vi.fn().mockResolvedValue([]),
     },
     refreshToken: {
       findMany: vi.fn().mockResolvedValue([]),
