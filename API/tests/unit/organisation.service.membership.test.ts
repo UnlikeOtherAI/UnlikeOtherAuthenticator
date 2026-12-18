@@ -37,7 +37,6 @@ describe('Organisation service: membership', () => {
         status: 'ACTIVE',
         createdAt: now,
         updatedAt: now,
-        user: { id: 'u-new', name: 'New Member', email: 'new@example.com' },
       },
       {
         id: 'member-old',
@@ -47,8 +46,10 @@ describe('Organisation service: membership', () => {
         status: 'ACTIVE',
         createdAt: now,
         updatedAt: now,
-        user: { id: 'u-old', name: 'Old Member', email: 'old@example.com' },
       },
+    ]);
+    prisma.user.findMany.mockResolvedValue([
+      { id: 'u-new', name: 'New Member', email: 'new@example.com' },
     ]);
     prisma.orgMember.count.mockResolvedValue(2);
 
@@ -88,7 +89,6 @@ describe('Organisation service: membership', () => {
         status: 'ACTIVE',
         createdAt: now,
         updatedAt: now,
-        user: { id: 'u-later-tie', name: 'Later tie', email: 'later-tie@example.com' },
       },
       {
         id: 'member-newest',
@@ -98,8 +98,11 @@ describe('Organisation service: membership', () => {
         status: 'ACTIVE',
         createdAt: newer,
         updatedAt: newer,
-        user: { id: 'u-newest', name: 'Newest', email: 'newest@example.com' },
       },
+    ]);
+    prisma.user.findMany.mockResolvedValue([
+      { id: 'u-later-tie', name: 'Later tie', email: 'later-tie@example.com' },
+      { id: 'u-newest', name: 'Newest', email: 'newest@example.com' },
     ]);
     prisma.orgMember.count.mockResolvedValue(3);
 

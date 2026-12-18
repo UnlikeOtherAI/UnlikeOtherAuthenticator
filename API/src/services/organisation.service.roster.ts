@@ -33,14 +33,13 @@ const ROSTER_MEMBER_SELECT = {
   status: true,
   createdAt: true,
   updatedAt: true,
-  user: {
-    select: {
-      id: true,
-      name: true,
-      email: true,
-    },
-  },
 } as const;
+
+type VisibleRosterUser = {
+  id: string;
+  name: string | null;
+  email: string | null;
+};
 
 export type MemberIdentity = {
   displayName: string | null;
@@ -94,22 +93,22 @@ function toRosterMember(
     status: MembershipStatus;
     createdAt: Date;
     updatedAt: Date;
-    user: { id: string; name: string | null; email: string | null };
   },
+  user: VisibleRosterUser | undefined,
   domain: string,
   includeEmail: boolean,
 ): OrganisationRosterMember {
-  const avatarImageUrl = memberAvatarImageUrl(domain, row.user.id);
+  const avatarImageUrl = memberAvatarImageUrl(domain, row.userId);
   return {
     id: row.id,
     orgId: row.orgId,
-    userId: row.user.id,
-    subject: row.user.id,
+    userId: row.userId,
+    subject: row.userId,
     avatarImageUrl,
     identity: {
-      displayName: row.user.name,
+      displayName: user?.name ?? null,
       avatarImageUrl,
-      ...(includeEmail && row.user.email ? { email: row.user.email } : {}),
+      ...(includeEmail && user?.email ? { email: user.email } : {}),
     },
     role: row.role,
     status: row.status,
@@ -209,6 +208,17 @@ export async function listOrganisationMembers(
   const hasMore = rows.length > limit;
   const pageRows = rows.slice(0, limit);
   const displayRows = direction === 'backward' ? [...pageRows].reverse() : pageRows;
+  // Load visible user profiles on the same tenant-scoped client instead of a required
+  // Prisma relation include: under users_select RLS, a member whose user row belongs to
+  // another domain is legitimately invisible and must not crash the entire roster page.
+  const userIds = [...new Set(displayRows.map((row) => row.userId))];
+  const visibleUsers = userIds.length > 0
+    ? await prisma.user.findMany({
+        where: { id: { in: userIds } },
+        select: { id: true, name: true, email: true },
+      })
+    : [];
+  const usersById = new Map(visibleUsers.map((user) => [user.id, user]));
   const meta = rosterPaginationMeta({
     direction,
     rows: displayRows,
@@ -225,7 +235,9 @@ export async function listOrganisationMembers(
   });
 
   return {
-    data: displayRows.map((row) => toRosterMember(row, org.domain, permissions.viewMemberEmail)),
+    data: displayRows.map((row) =>
+      toRosterMember(row, usersById.get(row.userId), org.domain, permissions.viewMemberEmail),
+    ),
     total,
     meta,
     next_cursor: meta.nextCursor,

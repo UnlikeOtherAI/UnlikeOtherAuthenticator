@@ -50,6 +50,9 @@ export function makePrismaMock(): PrismaClient {
       findMany: vi.fn(),
       count: vi.fn(),
     },
+    user: {
+      findMany: vi.fn().mockResolvedValue([]),
+    },
     refreshToken: {
       findMany: vi.fn().mockResolvedValue([]),
       updateMany: vi.fn().mockResolvedValue({ count: 0 }),
