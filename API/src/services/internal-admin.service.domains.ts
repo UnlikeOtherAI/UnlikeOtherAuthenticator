@@ -1,4 +1,6 @@
+import { Prisma } from '@prisma/client';
 import { requireIdentityEmail } from './entity-lifecycle.service.js';
+import { getAdminAuthDomain } from '../config/env.js';
 import { getAdminPrisma } from '../db/prisma.js';
 import { adminAvatarImageUrl, avatarImageBaseUrl } from '../utils/avatar-url.js';
 import {
@@ -22,12 +24,21 @@ export async function getAdminDomains(limit?: number) {
   if (!isDatabaseEnabled()) return [];
 
   const prisma = getAdminPrisma();
-  const [roles, orgs, logs, registries] = await Promise.all([
-    prisma.domainRole.groupBy({
-      by: ['domain'],
-      _count: { userId: true },
-      _min: { createdAt: true },
-    }),
+  const [userCounts, orgs, logs, registries] = await Promise.all([
+    prisma.$queryRaw<Array<{ domain: string; user_count: bigint; min_created_at: Date | null }>>(Prisma.sql`
+      SELECT domain, COUNT(DISTINCT user_id)::bigint AS user_count, MIN(created_at) AS min_created_at
+      FROM (
+        SELECT LOWER(dr."domain") AS domain, dr."user_id" AS user_id, dr."created_at" AS created_at
+        FROM "domain_roles" dr
+        JOIN "users" u ON u."id" = dr."user_id"
+        WHERE u."lifecycle_status" <> 'DELETED'
+        UNION
+        SELECT LOWER(u."domain") AS domain, u."id" AS user_id, u."created_at" AS created_at
+        FROM "users" u
+        WHERE u."domain" IS NOT NULL AND u."lifecycle_status" <> 'DELETED'
+      ) combined
+      GROUP BY domain
+    `),
     prisma.organisation.groupBy({
       by: ['domain'],
       _count: { id: true },
@@ -49,10 +60,12 @@ export async function getAdminDomains(limit?: number) {
     return next;
   };
 
-  roles.forEach((role) => {
-    const entry = ensure(role.domain);
-    entry.users = role._count.userId;
-    if (role._min.createdAt) entry.createdAt = role._min.createdAt;
+  userCounts.forEach((row) => {
+    const entry = ensure(row.domain);
+    entry.users = Number(row.user_count);
+    if (row.min_created_at && (!entry.createdAt || row.min_created_at < entry.createdAt)) {
+      entry.createdAt = row.min_created_at;
+    }
   });
   orgs.forEach((org) => {
     ensure(org.domain).orgs = org._count.id;
@@ -63,17 +76,24 @@ export async function getAdminDomains(limit?: number) {
     if (!entry.createdAt || registry.createdAt < entry.createdAt) entry.createdAt = registry.createdAt;
   });
 
+  const adminAuthDomain = normalizeDomain(getAdminAuthDomain());
+  ensure(adminAuthDomain);
   return Array.from(domains.entries())
-    .filter(([domain]) => registryByDomain.has(domain))
+    .filter(([domain, entry]) => registryByDomain.has(domain) || domain === adminAuthDomain || entry.orgs > 0)
     .sort(([a], [b]) => a.localeCompare(b))
     .slice(0, listLimit(limit))
     .map(([domain, entry]) => {
       const registry = registryByDomain.get(domain);
       const activeSecret = registry?.secrets[0] ?? null;
+      const isInternalPlatform = domain === adminAuthDomain;
+      const registered = Boolean(registry);
       return {
         id: domain,
         name: domain,
-        label: registry?.label ?? domain,
+        label: registry?.label ?? (isInternalPlatform ? 'Platform admin service (internal)' : domain),
+        kind: isInternalPlatform ? 'platform_admin' : registered ? 'client' : 'unregistered',
+        registered,
+        isInternalPlatform,
         secretAge: secretAge(activeSecret?.createdAt ?? null),
         secretOld: activeSecret ? Date.now() - activeSecret.createdAt.getTime() > SECRET_OLD_MS : false,
         users: entry.users,
@@ -82,7 +102,7 @@ export async function getAdminDomains(limit?: number) {
         allowedEmailDomains: registry?.allowedEmailDomains ?? [],
         allowedEmails: registry?.allowedEmails ?? [],
         allowedRedirectUrls: registry?.allowedRedirectUrls ?? [],
-        twoFaPolicy: toPublicTwoFaPolicy(registry?.twoFaPolicy ?? 'OPTIONAL'),
+        twoFaPolicy: toPublicTwoFaPolicy(isInternalPlatform ? 'REQUIRED' : (registry?.twoFaPolicy ?? 'OPTIONAL')),
         created: entry.createdAt ? displayDate(entry.createdAt) : '',
         hash: activeSecret ? `sha256:${activeSecret.hashPrefix}...` : 'not configured',
       };
@@ -94,7 +114,9 @@ export async function getAdminDomain(domain: string) {
 
   const normalized = normalizeDomain(domain);
   const prisma = getAdminPrisma();
-  const [registry, roles, orgs, userIdsRaw] = await Promise.all([
+  const adminAuthDomain = normalizeDomain(getAdminAuthDomain());
+  const isInternalPlatform = normalized === adminAuthDomain;
+  const [registry, roles, orgs, userIdsRaw, scopedUsersRaw] = await Promise.all([
     prisma.clientDomain.findUnique({
       where: { domain: normalized },
       include: { secrets: { where: { active: true }, orderBy: { createdAt: 'desc' }, take: 1 } },
@@ -104,14 +126,25 @@ export async function getAdminDomain(domain: string) {
       where: { domain: normalized },
       ...adminOrganisationArgs,
     }),
-    prisma.domainRole.findMany({ where: { domain: normalized }, select: { userId: true }, distinct: ['userId'] }),
+    prisma.domainRole.findMany({
+      where: { domain: normalized, user: { lifecycleStatus: { not: 'DELETED' } } },
+      select: { userId: true },
+      distinct: ['userId'],
+    }),
+    prisma.user.findMany({
+      where: { domain: normalized, lifecycleStatus: { not: 'DELETED' } },
+      select: { id: true },
+    }),
   ]);
-  const orgRoleDomainPresent = orgs.length > 0 || roles.length > 0 || Boolean(registry);
+  const orgRoleDomainPresent =
+    orgs.length > 0 || roles.length > 0 || scopedUsersRaw.length > 0 || Boolean(registry) || isInternalPlatform;
   if (!orgRoleDomainPresent) return null;
 
-  const userIds = userIdsRaw.map((row) => row.userId);
+  const userIds = Array.from(new Set([...userIdsRaw.map((row) => row.userId), ...scopedUsersRaw.map((row) => row.id)]));
   const [users, logs, uploadedAvatars] = await Promise.all([
-    userIds.length ? prisma.user.findMany({ where: { id: { in: userIds } } }) : Promise.resolve([]),
+    userIds.length
+      ? prisma.user.findMany({ where: { id: { in: userIds }, lifecycleStatus: { not: 'DELETED' } } })
+      : Promise.resolve([]),
     userIds.length
       ? prisma.loginLog.findMany({
           where: { userId: { in: userIds } },
@@ -135,7 +168,8 @@ export async function getAdminDomain(domain: string) {
     rolesByUser.set(role.userId, list);
   });
 
-  const organisations = orgs.map((org) => formatAdminOrganisation(org, latestByUser));
+  const registered = Boolean(registry);
+  const organisations = orgs.map((org) => formatAdminOrganisation(org, latestByUser, registry));
   const teams = organisations.flatMap((org) => org.teams.map((team) => ({ ...team, orgName: org.name })));
   const userSummaries = users.map((user) => {
     const latestLog = latestByUser.get(user.id);
@@ -143,6 +177,7 @@ export async function getAdminDomain(domain: string) {
       id: user.id,
       name: user.name,
       email: requireIdentityEmail(user.email),
+      userDomain: user.domain,
       domains: [normalized],
       twofa: user.twoFaEnabled,
       avatarSource: adminAvatarSource(uploadedAvatarUserIds.has(user.id), user.avatarUrl),
@@ -159,7 +194,10 @@ export async function getAdminDomain(domain: string) {
   const domainSummary = {
     id: normalized,
     name: normalized,
-    label: registry?.label ?? normalized,
+    label: registry?.label ?? (isInternalPlatform ? 'Platform admin service (internal)' : normalized),
+    kind: isInternalPlatform ? 'platform_admin' : registered ? 'client' : 'unregistered',
+    registered,
+    isInternalPlatform,
     secretAge: secretAge(activeSecret?.createdAt ?? null),
     secretOld: activeSecret ? Date.now() - activeSecret.createdAt.getTime() > SECRET_OLD_MS : false,
     users: userSummaries.length,
@@ -168,7 +206,7 @@ export async function getAdminDomain(domain: string) {
     allowedEmailDomains: registry?.allowedEmailDomains ?? [],
     allowedEmails: registry?.allowedEmails ?? [],
     allowedRedirectUrls: registry?.allowedRedirectUrls ?? [],
-    twoFaPolicy: toPublicTwoFaPolicy(registry?.twoFaPolicy ?? 'OPTIONAL'),
+    twoFaPolicy: toPublicTwoFaPolicy(isInternalPlatform ? 'REQUIRED' : (registry?.twoFaPolicy ?? 'OPTIONAL')),
     created: registry ? displayDate(registry.createdAt) : '',
     hash: activeSecret ? `sha256:${activeSecret.hashPrefix}...` : 'not configured',
   };

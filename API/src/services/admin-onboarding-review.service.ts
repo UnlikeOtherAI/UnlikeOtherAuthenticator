@@ -98,7 +98,7 @@ export async function reviewOnboarding(db: PrismaClient, draft: Draft, service: 
       name: true,
       accountExpiresAt: true,
       lifecycleStatus: true,
-      orgMembers: { where: { org: { domain } }, select: { orgId: true, status: true } },
+      orgMembers: { where: { org: { domain } }, select: { orgId: true, status: true, role: true } },
       teamMembers: {
         where: { teamId: { in: teamId ? [teamId] : [] } },
         select: { status: true, teamRole: true },
@@ -108,12 +108,13 @@ export async function reviewOnboarding(db: PrismaClient, draft: Draft, service: 
   const invitations = teamId
     ? await db.teamInvite.findMany({
         where: { ...ACTIONABLE_TEAM_INVITE_WHERE, orgId, teamId, email: { in: emails } },
-        select: { id: true, email: true, teamRole: true, approvalStatus: true, expiresAt: true },
+        select: { id: true, email: true, teamRole: true, orgRole: true, expectedUserKey: true, approvalStatus: true, expiresAt: true },
       })
     : [];
   const registry = await db.clientDomain.findUnique({ where: { domain }, select: restrictions });
   const rows = draft.people.map((person) => {
     const { email, role } = person;
+    const orgRole = person.orgRole ?? 'member';
     const user = users.find((u) => u.userKey === identity(email));
     const seat = user?.teamMembers[0];
     const pending = invitations.find((inv) => inv.email === email);
@@ -121,24 +122,57 @@ export async function reviewOnboarding(db: PrismaClient, draft: Draft, service: 
     const warning = [registry, org, team].some((rule) => restricted(email, rule))
       ? 'Sign-in restrictions may prevent access.'
       : null;
-    const row = { ...person, userId: user?.id ?? null, name: user?.name ?? null, warning };
+    const existingOrgRole = member?.status === 'ACTIVE' ? member.role : null;
+    const row = { ...person, orgRole, existingOrgRole, userId: user?.id ?? null, name: user?.name ?? null, warning };
     const block = (reason: string) => ({ ...row, action: 'blocked' as const, reason });
     if (!config.org_features?.team_roles.includes(role))
       return block('This service does not support that team role.');
+    if (member?.status === 'REMOVED' && orgRole === 'admin') {
+      return block(
+        'Previously removed from this organisation. Add as Member first, then change organisation roles on the organisation Members tab.',
+      );
+    }
+    const effectiveWrittenOrgRole =
+      member?.status === 'ACTIVE' ? null : member?.status === 'REMOVED' ? 'member' : orgRole;
+    if (
+      effectiveWrittenOrgRole &&
+      config.org_features?.org_roles &&
+      !config.org_features.org_roles.includes(effectiveWrittenOrgRole)
+    )
+      return block('This service does not support that organisation role.');
     if (user && (!isActiveUser(user) || user.email?.toLowerCase() !== email))
       return block('Account unavailable or expired.');
     if (seat?.status === 'DEACTIVATED' || member?.status === 'DEACTIVATED')
       return block('Membership deactivated. Check the user first.');
-    if (seat?.status === 'ACTIVE')
+    if (banned(email, user?.id)) return block('Access restricted for this destination.');
+    if (
+      member?.status === 'ACTIVE' &&
+      orgRole === 'admin' &&
+      member.role !== 'admin' &&
+      member.role !== 'owner'
+    ) {
+      return block(
+        'Already in this organisation as ' +
+          member.role +
+          '. Change organisation roles on the organisation Members tab.',
+      );
+    }
+    if (seat?.status === 'ACTIVE') {
       return seat.teamRole === role
         ? { ...row, action: 'skip' as const, reason: 'Already in this team.' }
         : block('Already in this team as ' + seat.teamRole + '. Change roles on the team page.');
+    }
     if (owner?.id === user?.id && owner && 'default' in draft.team)
       return block('The owner already controls the default team.');
-    if (banned(email, user?.id)) return block('Access restricted for this destination.');
     if (pending) {
       if (pending.approvalStatus === 'PENDING') return block('An invitation is awaiting approval.');
-      if (pending.teamRole !== role) return block('A pending invitation has a different role.');
+      if (pending.expectedUserKey && pending.expectedUserKey !== identity(email))
+        return block(
+          'A pending invitation was created under a different identity scope. Revoke it on the organisation Invitations tab and invite again.',
+        );
+      const pendingOrgRole = pending.orgRole ?? 'member';
+      if (pending.teamRole !== role || pendingOrgRole !== orgRole)
+        return block('A pending invitation has a different role.');
       return {
         ...row,
         action: 'resend' as const,
@@ -153,18 +187,24 @@ export async function reviewOnboarding(db: PrismaClient, draft: Draft, service: 
         action: 'add' as const,
         reason: member
           ? 'Add to this team.'
-          : 'Add to the organisation and its default team as well.',
+          : orgRole === 'admin'
+            ? 'Add as Organisation admin and join the default team.'
+            : 'Add to the organisation and its default team as well.',
       };
     return {
       ...row,
       action: 'invite' as const,
-      reason: 'Send an email to set up an account and join.',
+      reason:
+        orgRole === 'admin'
+          ? 'Send an email to set up an account and join as Organisation admin.'
+          : 'Send an email to set up an account and join.',
     };
   });
   const review = { domain, ownerEmail: owner?.email ?? null, rows };
-  // Bind the review to the actual identities, destination, roles and proposed side effects.
+  // Bind the review to the actual identities, user_scope, destination, roles and proposed side effects.
+  const identityKeys = draft.people.map((p) => ({ email: p.email, userKey: identity(p.email) }));
   const revision = createHash('sha256')
-    .update(JSON.stringify({ draft, org, team, review }))
+    .update(JSON.stringify({ draft, userScope: config.user_scope, identityKeys, org, team, review }))
     .digest('hex');
   return { ...review, revision };
 }

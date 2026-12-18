@@ -1,6 +1,7 @@
 import { useLocation, useParams, useSearchParams } from 'react-router';
 
 import { Avatar } from '../components/ui/Avatar';
+import { Badge } from '../components/ui/Badge';
 import { PageHeader } from '../components/ui/PageHeader';
 import { StatusBadge } from '../components/ui/Status';
 import { UnderlineTabs } from '../components/ui/Tabs';
@@ -63,6 +64,11 @@ export function DomainDetailPage() {
   }
 
   const { domain, organisations, teams, users } = data;
+  const isRegistered = domain.registered !== false;
+  const activeTab: DomainTab =
+    !isRegistered && (tab === 'credentials' || tab === 'agreements' || tab === 'keys' || tab === 'email')
+      ? 'overview'
+      : tab;
 
   return (
     <>
@@ -70,11 +76,17 @@ export function DomainDetailPage() {
         title={domain.label || domain.name}
         description={domain.label && domain.label !== domain.name ? domain.name : ''}
         leading={<Avatar label={domain.name} shape="square" size="md" />}
-        badges={<StatusBadge status={domain.status} />}
+        badges={
+          <>
+            <StatusBadge status={domain.status} />
+            {domain.isInternalPlatform ? <Badge variant="blue">Platform admin</Badge> : null}
+            {!isRegistered && !domain.isInternalPlatform ? <Badge variant="amber">Unregistered</Badge> : null}
+          </>
+        }
         onBack={goBack}
       />
       <UnderlineTabs<DomainTab>
-        value={tab}
+        value={activeTab}
         onChange={selectTab}
         options={[
           { label: 'Overview', value: 'overview' },
@@ -82,30 +94,34 @@ export function DomainDetailPage() {
           { label: 'Teams', value: 'teams' },
           { label: 'Users', value: 'users' },
           { label: 'Access', value: 'access' },
-          { label: 'Credentials', value: 'credentials' },
-          { label: 'Agreements', value: 'agreements' },
-          { label: 'Signing keys', value: 'keys' },
-          { label: 'Email', value: 'email' },
+          ...(isRegistered
+            ? [
+                { label: 'Credentials', value: 'credentials' as const },
+                { label: 'Agreements', value: 'agreements' as const },
+                { label: 'Signing keys', value: 'keys' as const },
+                { label: 'Email', value: 'email' as const },
+              ]
+            : []),
         ]}
       />
-      {tab === 'overview' || tab === 'credentials' ? (
+      {activeTab === 'overview' || (isRegistered && activeTab === 'credentials') ? (
         <DomainOverviewTab
           domain={domain}
-          section={tab}
+          section={activeTab}
           counts={{ organisations: organisations.length, teams: teams.length, users: users.length }}
         />
       ) : null}
-      {tab === 'organisations' ? <DomainOrganisationsTab organisations={organisations} /> : null}
-      {tab === 'teams' ? <DomainTeamsTab teams={teams} /> : null}
-      {tab === 'users' ? <DomainUsersTab users={users} /> : null}
-      {tab === 'access' ? <DomainAccessTab domain={domain} /> : null}
-      {tab === 'agreements' ? <DomainAgreementsTab domain={domain.name} /> : null}
-      {tab === 'keys' ? (
+      {activeTab === 'organisations' ? <DomainOrganisationsTab organisations={organisations} /> : null}
+      {activeTab === 'teams' ? <DomainTeamsTab teams={teams} /> : null}
+      {activeTab === 'users' ? <DomainUsersTab users={users} /> : null}
+      {activeTab === 'access' ? <DomainAccessTab domain={domain} /> : null}
+      {isRegistered && activeTab === 'agreements' ? <DomainAgreementsTab domain={domain.name} /> : null}
+      {isRegistered && activeTab === 'keys' ? (
         <Card className="p-5">
           <DomainSigningKeysSection domain={domain.name} />
         </Card>
       ) : null}
-      {tab === 'email' ? <DomainEmailSection domain={domain.name} /> : null}
+      {isRegistered && activeTab === 'email' ? <DomainEmailSection domain={domain.name} /> : null}
     </>
   );
 }

@@ -14,6 +14,9 @@ export type Domain = {
   id: string;
   name: string;
   label: string;
+  kind?: 'client' | 'platform_admin' | 'unregistered';
+  registered?: boolean;
+  isInternalPlatform?: boolean;
   secretAge: string | null;
   secretOld: boolean;
   users: number;
@@ -115,6 +118,7 @@ export type UserSummary = {
   id: string;
   name: string | null;
   email: string | null;
+  userDomain?: string | null;
   deleted?: boolean;
   domains: string[];
   twofa: boolean;
@@ -141,11 +145,16 @@ export type Organisation = {
   id: string;
   name: string;
   slug: string;
+  domain?: string;
+  domainLabel?: string;
+  allowedRedirectUrls?: string[];
   allowedEmailDomains: string[];
   allowedEmails: string[];
   created: string;
   owner: Pick<UserSummary, 'id' | 'name' | 'email'> | null;
   twoFaPolicy: OrganisationTwoFaPolicy;
+  domainTwoFaPolicy?: TwoFaPolicy;
+  effectiveTwoFaPolicy?: TwoFaPolicy;
   teams: Team[];
   members: OrganisationMember[];
   preapprovedMembers: PreapprovedMember[];
@@ -155,6 +164,7 @@ export type PreapprovedMember = {
   id: string;
   email: string;
   role: UoaRole;
+  orgRole?: 'member' | 'admin';
   targetTeam: string;
   method: 'ANY' | 'EMAIL' | 'GOOGLE' | 'GITHUB' | 'MICROSOFT' | 'APPLE';
   status: 'pending' | 'claimed' | 'accepted' | 'declined' | 'replaced' | 'revoked' | 'expired';

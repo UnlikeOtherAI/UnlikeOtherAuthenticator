@@ -25,11 +25,14 @@ export async function addAdminUserToTeam(
     orgId: string;
     teamId: string;
     teamRole: 'member' | 'admin';
+    orgRole?: 'member' | 'admin';
     actor: Extract<OrgActorProvenance, { via: 'admin_superuser' }> & { tokenVersion: number };
   },
   deps: { prisma?: PrismaClient } = {},
 ) {
   if (!['member', 'admin'].includes(input.teamRole)) throw new AppError('BAD_REQUEST', 400);
+  const requestedOrgRole = input.orgRole ?? 'member';
+  if (!['member', 'admin'].includes(requestedOrgRole)) throw new AppError('BAD_REQUEST', 400);
   const prisma = deps.prisma ?? getAdminPrisma();
   return runInTransaction(prisma, async (tx) => {
     await lockProductTeamPolicyExclusive(tx);
@@ -57,7 +60,12 @@ export async function addAdminUserToTeam(
     if (addingOrg && org.ownerId === input.userId)
       throw new AppError('BAD_REQUEST', 400, 'OWNER_PROTECTED');
     if (!org.ownerId) throw new AppError('FORBIDDEN', 403, 'ACCESS_DENIED');
-    if (addingOrg && member) assertMutableOrganisationMember(member, org.ownerId);
+    if (addingOrg && member) {
+      assertMutableOrganisationMember(member, org.ownerId);
+      if (member.status === 'REMOVED' && requestedOrgRole === 'admin') {
+        throw new AppError('BAD_REQUEST', 400, 'REACTIVATED_MEMBER_ROLE_RESTRICTED');
+      }
+    }
 
     const targetTeams = [{ id: team.id, role: input.teamRole }];
     if (addingOrg) {
@@ -97,9 +105,12 @@ export async function addAdminUserToTeam(
     const now = new Date();
     const audit = { orgId: org.id, actor: input.actor };
     if (addingOrg) {
+      // Admin membership contract: reactivating a REMOVED organisation membership
+      // always restores it as 'member'; promotion requires an explicit role edit.
+      const effectiveOrgRole = member?.status === 'REMOVED' ? 'member' : requestedOrgRole;
       const orgMember = await tx.orgMember.upsert({
         where: { orgId_userId: { orgId: org.id, userId: input.userId } },
-        create: { orgId: org.id, userId: input.userId, role: 'member' },
+        create: { orgId: org.id, userId: input.userId, role: effectiveOrgRole },
         update: { role: 'member', status: 'ACTIVE', statusChangedAt: now },
       });
       await writeOrgAuditLog(
@@ -108,7 +119,7 @@ export async function addAdminUserToTeam(
           action: 'member.added',
           targetType: 'org_member',
           targetId: orgMember.id,
-          metadata: { userId: input.userId, role: 'member', reactivated: Boolean(member) },
+          metadata: { userId: input.userId, role: effectiveOrgRole, reactivated: Boolean(member) },
         },
         { prisma: tx },
       );
@@ -151,6 +162,11 @@ export async function addAdminUserToTeam(
             orgId: org.id,
             teamId: team.id,
             teamRole: input.teamRole,
+            orgRole: addingOrg
+              ? member?.status === 'REMOVED'
+                ? 'member'
+                : requestedOrgRole
+              : (member?.role ?? 'member'),
             addedOrganisation: addingOrg,
             addedTeamIds,
           },

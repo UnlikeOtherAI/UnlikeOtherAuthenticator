@@ -12,6 +12,18 @@ export type ApiClient = {
   putForm<T>(path: string, body: FormData, init?: RequestInit): Promise<T>;
 };
 
+type AuthExpiredListener = (failedAccessToken: string) => void;
+const authExpiredListeners = new Set<AuthExpiredListener>();
+
+export function subscribeAdminSessionExpired(listener: AuthExpiredListener): () => void {
+  authExpiredListeners.add(listener);
+  return () => authExpiredListeners.delete(listener);
+}
+
+function notifyAdminSessionExpired(failedAccessToken: string) {
+  for (const listener of authExpiredListeners) listener(failedAccessToken);
+}
+
 export class ApiRequestError extends Error {
   public constructor(
     public readonly status: number,
@@ -69,7 +81,13 @@ export function createApiClient(baseUrl = adminEnv.apiBaseUrl): ApiClient {
     });
 
     if (!response.ok) {
-      throw new ApiRequestError(response.status, await readPublicErrorCode(response));
+      const code = await readPublicErrorCode(response);
+      // Reserve global sign-out for invalid/expired sessions; step-up 401s
+      // (e.g. BILLING_CREDIT_GRANT_FRESH_SESSION_REQUIRED) stay scoped to their caller.
+      if (response.status === 401 && accessToken && !code?.endsWith('_FRESH_SESSION_REQUIRED')) {
+        notifyAdminSessionExpired(accessToken);
+      }
+      throw new ApiRequestError(response.status, code);
     }
 
     return response;

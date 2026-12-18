@@ -185,7 +185,7 @@ describe('buildSessionChoices', () => {
     const prisma = {
       orgMember: { findMany: vi.fn(async () => []) },
       user: {
-        findUnique: vi.fn(async () => ({ email: 'jane@acme.com' })),
+        findUnique: vi.fn(async () => ({ email: 'jane@acme.com', userKey: 'jane@acme.com' })),
         // The inviter of a member-initiated invitation is recorded as a user id alone.
         findMany: vi.fn(async () => [{ id: 'user-9', name: 'Carol Owner' }]),
       },
@@ -245,6 +245,9 @@ describe('buildSessionChoices', () => {
         AND: [
           { email: 'jane@acme.com' },
           {
+            OR: [{ expectedUserKey: null }, { expectedUserKey: 'jane@acme.com' }],
+          },
+          {
             acceptedAt: null,
             declinedAt: null,
             revokedAt: null,
@@ -292,7 +295,7 @@ describe('buildSessionChoices', () => {
     const where = prisma.teamInvite.findMany.mock.calls[0]![0]!.where as {
       AND: Record<string, unknown>[];
     };
-    expect(where.AND[2]).toEqual({
+    expect(where.AND[3]).toEqual({
       OR: [
         { org: { domain: 'client.example.com' } },
         { org: { members: { some: { userId: 'user-1', status: 'ACTIVE' } } } },

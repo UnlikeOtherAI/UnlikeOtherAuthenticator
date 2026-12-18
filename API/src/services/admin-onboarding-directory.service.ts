@@ -40,6 +40,7 @@ export const draftSchema = z
           .object({
             email: z.string().trim().toLowerCase().max(254).email(),
             role: z.enum(['member', 'admin']),
+            orgRole: z.enum(['member', 'admin']).optional(),
           })
           .strict(),
       )

@@ -29,7 +29,16 @@ const TeamParamsSchema = z.object({
 const UserParamsSchema = z.object({ userId: z.string().trim().min(1) });
 const DomainParamsSchema = z.object({ domain: z.string().trim().min(3).transform(normalizeDomain) });
 const LimitQuerySchema = z.object({ limit: z.coerce.number().int().positive().optional() }).strict();
-const UsersQuerySchema = LimitQuerySchema.extend({ deletionRequested: z.literal('true').optional() });
+const OrganisationsQuerySchema = LimitQuerySchema.extend({
+  q: z.string().trim().max(254).optional(),
+  domain: z.string().trim().max(253).optional(),
+}).strict();
+const UsersQuerySchema = LimitQuerySchema.extend({
+  deletionRequested: z.literal('true').optional(),
+  q: z.string().trim().max(254).optional(),
+  domain: z.string().trim().max(253).optional(),
+  status: z.enum(['active', 'expired', 'banned', 'disabled']).optional(),
+}).strict();
 const LogsQuerySchema = LimitQuerySchema.extend({ userId: z.string().trim().min(1).optional() });
 const SearchQuerySchema = z.object({ q: z.string().trim().default('') }).strict();
 
@@ -91,16 +100,16 @@ export function registerInternalAdminReadRoutes(app: FastifyInstance): void {
     return getAdminDomains(limit);
   });
   app.get('/internal/admin/organisations', adminRoute(arraySchema), async (request) => {
-    const { limit } = LimitQuerySchema.parse(request.query);
-    return getAdminOrganisations(limit);
+    const { limit, q, domain } = OrganisationsQuerySchema.parse(request.query);
+    return getAdminOrganisations(limit, { q, domain });
   });
   app.get('/internal/admin/teams', adminRoute(arraySchema), async (request) => {
     const { limit } = LimitQuerySchema.parse(request.query);
     return getAdminTeams(limit);
   });
   app.get('/internal/admin/users', adminRoute(arraySchema), async (request) => {
-    const { limit, deletionRequested } = UsersQuerySchema.parse(request.query);
-    return getAdminUsers(limit, deletionRequested === 'true');
+    const { limit, deletionRequested, q, domain, status } = UsersQuerySchema.parse(request.query);
+    return getAdminUsers(limit, deletionRequested === 'true', { q, domain, status });
   });
   app.get('/internal/admin/settings', adminRoute(settingsSchema), async () => getAdminSettings());
 

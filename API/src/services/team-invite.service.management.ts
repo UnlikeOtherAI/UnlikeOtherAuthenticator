@@ -47,6 +47,7 @@ export async function createTeamInvites(
       email: string;
       name?: string;
       teamRole?: string;
+      orgRole?: 'member' | 'admin';
     }>;
   },
   deps?: InviteDeps & {
@@ -90,6 +91,10 @@ export async function createTeamInvites(
     const email = normalizeEmail(input.email);
     const inviteName = normalizeInviteName(input.name);
     const teamRole = normalizeInviteGrantRole(input.teamRole, params.config);
+    const orgRole = input.orgRole === 'admin' ? 'admin' : input.orgRole === 'member' ? 'member' : null;
+    if (orgRole === 'admin' && params.config.org_features?.org_roles && !params.config.org_features.org_roles.includes('admin')) {
+      throw new AppError('BAD_REQUEST', 400);
+    }
     // Only the one actionable invite counts as "existing": a terminal row (accepted, declined,
     // revoked, or DENIED) must never be treated as the live invite for this email.
     const existingInvite = await prisma.teamInvite.findFirst({
@@ -176,6 +181,8 @@ export async function createTeamInvites(
         email,
         inviteName,
         teamRole,
+        orgRole,
+        expectedUserKey: orgRole === 'admin' ? identity.userKey : null,
         redirectUrl: redirectUrl ?? null,
         invitedByUserId,
         invitedByName,
