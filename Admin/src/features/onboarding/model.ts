@@ -3,9 +3,10 @@ import { createApiClient } from '../../services/api-client';
 
 export type Choice = { id: string; name: string; detail: string; domain?: string };
 export type Kind = 'organisation' | 'team' | 'service' | 'owner';
-export type Person = { email: string; role: 'member' | 'admin' };
+export type Person = { email: string; role: 'member' | 'admin'; orgRole?: 'member' | 'admin' };
 export type Row = Person & {
   name: string | null;
+  existingOrgRole?: string | null;
   action: 'add' | 'invite' | 'skip' | 'blocked' | 'resend';
   reason: string;
   warning: string | null;
@@ -65,7 +66,7 @@ export function peopleFrom(f: Form) {
     .filter(Boolean)) {
     if (!z.email().max(254).safeParse(email).success) invalid.push(email);
     else if (people.some((p) => p.email === email)) duplicates++;
-    else if (people.length < 200) people.push({ email, role: 'member' });
+    else if (people.length < 200) people.push({ email, role: 'member', orgRole: 'member' });
     else invalid.push(email);
   }
   return { people, addresses: invalid.join('\n'), duplicates };

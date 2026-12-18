@@ -7,7 +7,7 @@ import { lockProductTeamPolicyExclusive } from './product-team-policy-lock.servi
 import { requireLifecycleActor, type LifecycleActor } from './internal-admin-lifecycle.service.js';
 import { lockRefreshSessionUser } from './refresh-session-lock.service.js';
 import { Prisma, type PrismaClient, type ProductErasurePolicy } from '@prisma/client';
-import { previewEntityDeletion } from './entity-deletion-preview.service.js';
+import { previewEntityDeletion, stripDeletionPreviewPii } from './entity-deletion-preview.service.js';
 import { AppError } from '../utils/errors.js';
 import { markDeleting } from './entity-deletion-job.service.js';
 import { refreshClientIdCandidates } from './refresh-token-replay.service.js';
@@ -65,12 +65,15 @@ async function beginOwnedContainerErasure(tx: Prisma.TransactionClient, target: 
   const db = tx as PrismaClient;
   const preview = await previewEntityDeletion(db, target.scope, target.id, 'ERASE_REFERENCE');
   if (preview.digest !== expectedDigest || preview.blockers.length) throw new AppError('BAD_REQUEST', 409, 'DELETION_PREVIEW_CHANGED');
-  preview.candidates = preview.candidates.map(c => ({ ...c, eligible: false, reasons: ['Product-only consent preserves the UOA identity'] }));
-  await markDeleting(db, preview);
+  const persistedPreview = stripDeletionPreviewPii({
+    ...preview,
+    candidates: preview.candidates.map(c => ({ ...c, eligible: false, reasons: ['Product-only consent preserves the UOA identity'] })),
+  });
+  await markDeleting(db, persistedPreview);
   const job = await tx.entityDeletionJob.create({ data: { scope: target.scope, targetId: target.id,
-    mode: preview.mode, actorUserId: subject, requestKey: randomUUID(), status: 'WAITING_FOR_PRODUCTS',
-    preview: preview as unknown as Prisma.InputJsonValue,
-    participants: { create: preview.participants.map(({ clientDomainId, domain }) => ({ clientDomainId, domain })) } } });
+    mode: persistedPreview.mode, actorUserId: subject, requestKey: randomUUID(), status: 'WAITING_FOR_PRODUCTS',
+    preview: persistedPreview as unknown as Prisma.InputJsonValue,
+    participants: { create: persistedPreview.participants.map(({ clientDomainId, domain }) => ({ clientDomainId, domain })) } } });
   return job.id;
 }
 

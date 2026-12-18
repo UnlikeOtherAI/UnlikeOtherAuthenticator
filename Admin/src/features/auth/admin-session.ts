@@ -1,4 +1,4 @@
-import { ApiRequestError } from '../../services/api-client';
+import { ApiRequestError, subscribeAdminSessionExpired } from '../../services/api-client';
 import { logoutAdminSession } from '../../services/admin-debug-login-service';
 import {
   Fragment,
@@ -15,6 +15,7 @@ import { Navigate, useLocation } from 'react-router';
 import { adminEnv } from '../../config/env';
 import {
   clearStoredAdminSession,
+  readAdminAccessToken,
   readStoredAdminSession,
   readStoredAdminSessionForLogout,
   writeStoredAdminSession,
@@ -31,6 +32,7 @@ type AdminSessionContextValue = {
   adminUser: AdminUser | null;
   isLoading: boolean;
   isAuthenticated: boolean;
+  sessionExpired: boolean;
   completeSignIn: (accessToken: string, expiresInSeconds: number) => Promise<AdminUser>;
   signOut: () => Promise<void>;
   clearFailedSignIn: () => void;
@@ -43,6 +45,37 @@ export function AdminSessionProvider({ children }: PropsWithChildren) {
     adminEnv.bypassAuth ? { email: 'admin@system.local', role: 'superuser' } : null,
   );
   const [isLoading, setIsLoading] = useState(() => !adminEnv.bypassAuth && Boolean(readStoredAdminSession()));
+  const [sessionExpired, setSessionExpired] = useState(false);
+
+  useEffect(() => {
+    if (adminEnv.bypassAuth || !adminUser) return;
+    const stored = readStoredAdminSession();
+    if (!stored) {
+      clearStoredAdminSession();
+      setAdminUser(null);
+      setSessionExpired(true);
+      return;
+    }
+    const msUntilExpiry = Math.max(0, stored.expiresAt - Date.now() - 5_000);
+    const timer = window.setTimeout(() => {
+      if (readAdminAccessToken() !== stored.accessToken && readStoredAdminSession()) return;
+      clearStoredAdminSession();
+      setAdminUser(null);
+      setSessionExpired(true);
+    }, msUntilExpiry);
+    return () => window.clearTimeout(timer);
+  }, [adminUser]);
+
+  useEffect(() => {
+    if (adminEnv.bypassAuth) return;
+    return subscribeAdminSessionExpired((failedAccessToken) => {
+      const currentToken = readAdminAccessToken();
+      if (!currentToken || currentToken !== failedAccessToken) return;
+      clearStoredAdminSession();
+      setAdminUser(null);
+      setSessionExpired(true);
+    });
+  }, []);
 
   useEffect(() => {
     if (adminEnv.bypassAuth) return;
@@ -77,14 +110,17 @@ export function AdminSessionProvider({ children }: PropsWithChildren) {
       adminUser,
       isAuthenticated: Boolean(adminUser),
       isLoading,
+      sessionExpired,
       async completeSignIn(accessToken, expiresInSeconds) {
         const nextUser = await fetchAdminUser(accessToken);
         writeStoredAdminSession(accessToken, expiresInSeconds);
+        setSessionExpired(false);
         setAdminUser(nextUser);
         return nextUser;
       },
       clearFailedSignIn() {
         clearStoredAdminSession();
+        setSessionExpired(false);
         setAdminUser(null);
       },
       async signOut() {
@@ -96,22 +132,24 @@ export function AdminSessionProvider({ children }: PropsWithChildren) {
           }
         }
         clearStoredAdminSession();
+        setSessionExpired(false);
         setAdminUser(null);
       },
     }),
-    [adminUser, isLoading],
+    [adminUser, isLoading, sessionExpired],
   );
 
   return createElement(AdminSessionContext.Provider, { value }, children);
 }
 
-export function useAdminSession(): Pick<AdminSessionContextValue, 'adminUser' | 'isLoading' | 'isAuthenticated'> {
+export function useAdminSession(): Pick<AdminSessionContextValue, 'adminUser' | 'isLoading' | 'isAuthenticated' | 'sessionExpired'> {
   const session = useRequiredAdminSessionContext();
 
   return {
     adminUser: session.adminUser,
     isLoading: session.isLoading,
     isAuthenticated: session.isAuthenticated,
+    sessionExpired: session.sessionExpired,
   };
 }
 
@@ -134,7 +172,11 @@ export function AdminSessionGuard({ children }: PropsWithChildren) {
   }
 
   if (!session.isAuthenticated) {
-    return createElement(Navigate, { to: '/login', replace: true, state: { from: location.pathname + location.search } });
+    return createElement(Navigate, {
+      to: '/login',
+      replace: true,
+      state: { from: location.pathname + location.search, expired: session.sessionExpired },
+    });
   }
 
   return createElement(Fragment, null, children);

@@ -52,6 +52,8 @@ export async function acceptTeamInviteWithinTransaction(params: {
       email: true,
       inviteName: true,
       teamRole: true,
+      orgRole: true,
+      expectedUserKey: true,
       acceptedUserId: true,
       acceptedAt: true,
       declinedAt: true,
@@ -108,13 +110,16 @@ export async function acceptTeamInviteWithinTransaction(params: {
 
   const user = await params.prisma.user.findUnique({
     where: { lifecycleStatus: 'ACTIVE', id: params.userId },
-    select: { id: true, email: true, name: true },
+    select: { id: true, email: true, name: true, userKey: true },
   });
   if (!user) {
     throw new AppError('BAD_REQUEST', 400);
   }
 
   if (requireIdentityEmail(user.email).toLowerCase() !== invite.email.toLowerCase()) {
+    throw new AppError('BAD_REQUEST', 400);
+  }
+  if (invite.orgRole === 'admin' && invite.expectedUserKey && user.userKey !== invite.expectedUserKey) {
     throw new AppError('BAD_REQUEST', 400);
   }
 
@@ -128,7 +133,7 @@ export async function acceptTeamInviteWithinTransaction(params: {
     });
   }
 
-  ensureOrgRole('member', parseOrgFeatureRoles(params.config));
+  const invitedOrgRole = invite.orgRole === 'admin' ? 'admin' : 'member';
   await lockTeamMembershipRows(
     {
       userId: params.userId,
@@ -181,17 +186,19 @@ export async function acceptTeamInviteWithinTransaction(params: {
   }
 
   if (!existingMembershipInOrganisation) {
+    ensureOrgRole(invitedOrgRole, parseOrgFeatureRoles(params.config));
     await params.prisma.orgMember.create({
       data: {
         orgId: invite.orgId,
         userId: params.userId,
-        role: 'member',
+        role: invitedOrgRole,
       },
       select: { id: true },
     });
   } else if (existingMembershipInOrganisation.status === 'REMOVED') {
-    // The invitation grants the default member role. A role held before removal (admin, owner,
-    // a custom role) is never silently restored; an owner re-grants it deliberately.
+    // Re-invitation contract (Docs/brief.md): reactivating a REMOVED organisation row
+    // always restores it as 'member'; promotion to 'admin' requires the explicit role editor.
+    ensureOrgRole('member', parseOrgFeatureRoles(params.config));
     await params.prisma.orgMember.update({
       where: { id: existingMembershipInOrganisation.id },
       data: { role: 'member', status: 'ACTIVE', statusChangedAt: params.now },
@@ -319,6 +326,7 @@ export async function declineTeamInviteForUser(params: {
     select: {
       id: true,
       email: true,
+      expectedUserKey: true,
       acceptedAt: true,
       declinedAt: true,
       revokedAt: true,
@@ -338,9 +346,12 @@ export async function declineTeamInviteForUser(params: {
 
   const user = await params.prisma.user.findUnique({
     where: { lifecycleStatus: 'ACTIVE', id: params.userId },
-    select: { email: true },
+    select: { email: true, userKey: true },
   });
   if (!user || requireIdentityEmail(user.email).toLowerCase() !== invite.email.toLowerCase()) {
+    throw new AppError('BAD_REQUEST', 400);
+  }
+  if (invite.expectedUserKey && user.userKey !== invite.expectedUserKey) {
     throw new AppError('BAD_REQUEST', 400);
   }
 

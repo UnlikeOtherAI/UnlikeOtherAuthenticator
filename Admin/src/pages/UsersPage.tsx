@@ -23,24 +23,26 @@ export function UsersPage() {
   const [selectedDomain, setSelectedDomain] = useDirectoryParam('domain', 'all');
   const [selectedStatus, setSelectedStatus] = useDirectoryParam('status', 'all');
   const deletionRequested = selectedStatus === 'deletion-requested';
-  const { data: users = [], isLoading, isError, refetch } = useUsersQuery(deletionRequested);
+  const statusFilter = deletionRequested ? undefined : selectedStatus;
+  const { data: users = [], isLoading, isError, refetch } = useUsersQuery(
+    deletionRequested,
+    searchQuery,
+    selectedDomain,
+    statusFilter,
+  );
   const domainOptions = useMemo(() => domains.map((domain) => ({ label: domain.name, meta: domain.label, value: domain.name })), [domains]);
+  // Text, domain, and status filtering run server-side before the 100-row result limit.
   const filteredUsers = useMemo(() => {
-    const normalizedQuery = searchQuery.trim().toLowerCase();
-
     return users.filter((user) => {
-      const matchesSearch = !normalizedQuery || [user.name ?? '', user.email].some((value) => (value ?? '').toLowerCase().includes(normalizedQuery));
-      const matchesDomain = selectedDomain === 'all' || user.domains.includes(selectedDomain);
-      const matchesStatus = deletionRequested || selectedStatus === 'all' || user.status === selectedStatus;
-      return matchesSearch && matchesDomain && matchesStatus;
+      return deletionRequested || selectedStatus === 'all' || user.status === selectedStatus;
     });
-  }, [deletionRequested, searchQuery, selectedDomain, selectedStatus, users]);
+  }, [deletionRequested, selectedStatus, users]);
   const { pageItems, pagination } = usePagination(filteredUsers);
   const [creatingUser, setCreatingUser] = useState(false);
 
   return (
     <>
-      <PageHeader title="Users" description={deletionRequested ? 'Review account deletion requests, oldest first.' : 'Search the latest 100 users.'} actions={<Button icon="plus" variant="primary" onClick={() => setCreatingUser(true)}>New user</Button>} />
+      <PageHeader title="Users" description={deletionRequested ? 'Review account deletion requests, oldest first.' : 'Search users by name, email, or website service.'} actions={<Button icon="plus" variant="primary" onClick={() => setCreatingUser(true)}>New user</Button>} />
       <Card>
         <div className="flex flex-wrap items-end gap-3 border-b border-gray-100 px-4 py-3">
           <label className="block w-64 max-w-full">
@@ -82,7 +84,7 @@ export function UsersPage() {
                       <UserAvatar userId={user.id} label={user.name ?? user.email ?? 'Deleted user'} />
                       <div>
                         <Link state={recordState} to={`/users/${user.id}`} onClick={(event) => event.stopPropagation()} className="font-medium text-indigo-600">{user.name ?? user.email ?? 'Deleted user'}</Link>
-                        <p className="text-xs text-gray-400">{user.email}</p>
+                        <p className="text-xs text-gray-400">{user.email}{user.userDomain ? ` · scoped to ${user.userDomain}` : ''}</p>
                       </div>
                     </div>
                   </Td>
@@ -102,6 +104,11 @@ export function UsersPage() {
               ))}
             {pageItems.length === 0 ? <tr><Td colSpan={6}>No users match these filters.</Td></tr> : null}
             </DataTable>
+            {users.length >= 100 ? (
+              <p className="border-t border-gray-100 px-4 py-2 text-xs text-gray-500">
+                Showing up to 100 matching users. Narrow your search or filters to inspect older accounts.
+              </p>
+            ) : null}
             <PaginationFooter {...pagination} />
           </>
         )}

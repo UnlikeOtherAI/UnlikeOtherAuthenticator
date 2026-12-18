@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { ApiRequestError, createApiClient } from './api-client';
+import { ApiRequestError, createApiClient, subscribeAdminSessionExpired } from './api-client';
 
 const origin = 'https://admin.example.com';
 const fetchMock = vi.fn();
@@ -99,5 +99,39 @@ describe('Admin API client binary transport', () => {
         code: 'ORG_HAS_PROTECTED_RECORDS',
       }),
     );
+  });
+
+  it('notifies unauthorized subscribers with the failed bearer only when a stored token was sent', async () => {
+    const onUnauthorized = vi.fn();
+    const unsubscribe = subscribeAdminSessionExpired(onUnauthorized);
+    try {
+      fetchMock.mockResolvedValue(new Response(JSON.stringify({ error: 'Expired' }), { status: 401 }));
+      await expect(createApiClient(origin).get('/internal/admin/organisations')).rejects.toThrow(
+        'Request failed with HTTP 401',
+      );
+      expect(onUnauthorized).toHaveBeenCalledTimes(1);
+      expect(onUnauthorized).toHaveBeenCalledWith('admin-access-token');
+
+      sessionStorage.getItem.mockReturnValueOnce(null as unknown as string);
+      await expect(createApiClient(origin).post('/internal/admin/debug-login/redeem', { token: 'bad' })).rejects.toThrow(
+        'Request failed with HTTP 401',
+      );
+      expect(onUnauthorized).toHaveBeenCalledTimes(1);
+
+      // Step-up 401s (e.g. fresh session required for credit grant) must NOT trigger global sign-out.
+      fetchMock.mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({ error: 'Fresh session required', code: 'BILLING_CREDIT_GRANT_FRESH_SESSION_REQUIRED' }),
+          { status: 401, headers: { 'Content-Type': 'application/json' } },
+        ),
+      );
+      await expect(createApiClient(origin).post('/internal/admin/billing/credit-grants', {})).rejects.toMatchObject({
+        status: 401,
+        code: 'BILLING_CREDIT_GRANT_FRESH_SESSION_REQUIRED',
+      });
+      expect(onUnauthorized).toHaveBeenCalledTimes(1);
+    } finally {
+      unsubscribe();
+    }
   });
 });

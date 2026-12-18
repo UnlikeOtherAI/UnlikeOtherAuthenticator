@@ -8,13 +8,16 @@ import { beginAdminSystemSignIn } from '../features/auth/admin-oauth';
 import { useAdminSession } from '../features/auth/admin-session';
 
 export function LoginPage() {
-  const { isAuthenticated } = useAdminSession();
+  const { isAuthenticated, sessionExpired } = useAdminSession();
   const location = useLocation();
   const [error, setError] = useState(false);
   const from =
     typeof location.state === 'object' && location.state && 'from' in location.state
       ? String(location.state.from)
       : '/dashboard';
+  const expired =
+    sessionExpired ||
+    (typeof location.state === 'object' && location.state !== null && 'expired' in location.state && Boolean(location.state.expired));
 
 
   if (isAuthenticated) {
@@ -26,6 +29,11 @@ export function LoginPage() {
       <div className="mx-auto flex w-full max-w-md flex-col items-center gap-3 text-center">
         <img src={adminAssets.appIcon} width="140" height="140" className="h-32 w-32 rounded-[20px]" alt="UOA" />
         <h1 className="text-2xl font-semibold tracking-tight text-white">UOA Admin</h1>
+        {expired && !error ? (
+          <p role="alert" className="rounded-lg border border-amber-400/40 bg-amber-500/10 px-3 py-2 text-sm text-amber-200">
+            Your admin session has expired. Sign in again to return to your previous page.
+          </p>
+        ) : null}
         <p className="text-sm text-slate-400">
           {error ? 'Unable to start system sign-in.' : 'Sign in to manage UOA.'}
         </p>

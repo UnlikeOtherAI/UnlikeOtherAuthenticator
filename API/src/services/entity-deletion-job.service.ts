@@ -5,7 +5,7 @@ import { Prisma, type LifecycleScope, type IdentityDeletionMode, type PrismaClie
 import { getAdminPrisma } from '../db/prisma.js';
 import { runInTransaction } from '../db/tenant-context.js';
 import { AppError } from '../utils/errors.js';
-import { assertTeamDeletionScope,previewEntityDeletion, type DeletionPreview } from './entity-deletion-preview.service.js';
+import { assertTeamDeletionScope, previewEntityDeletion, stripDeletionPreviewPii, type DeletionPreview } from './entity-deletion-preview.service.js';
 import { sweepDeletion, eraseOperationalIdentity } from './entity-deletion-sweep.service.js';
 import { lockProductTeamPolicyExclusive, lockProductTeamPolicyShared } from './product-team-policy-lock.service.js';
 import { verifyDomainAuthToken } from './domain-secret.service.js';
@@ -62,10 +62,12 @@ export async function beginEntityDeletion(params: {
     if (params.confirmation !== preview.confirmation || params.previewDigest !== preview.digest) throw new AppError('BAD_REQUEST', 409, 'DELETION_PREVIEW_CHANGED');
     if (preview.blockers.length) throw new AppError('BAD_REQUEST', 409, 'DELETION_BLOCKED');
     await markDeleting(tx, preview);
+    // Never persist interactive candidate display PII (name/email) on the durable job record.
+    const persistedPreview = stripDeletionPreviewPii(preview);
     const job = await tx.entityDeletionJob.create({ data: {
       scope: params.scope, targetId: params.id, mode: params.mode, requestKey: params.requestKey,
       actorUserId: params.actor.userId, status: preview.participants.length ? 'WAITING_FOR_PRODUCTS' : 'READY',
-      preview: preview as unknown as Prisma.InputJsonValue,
+      preview: persistedPreview as unknown as Prisma.InputJsonValue,
       participants: { create: preview.participants.map(p => ({ clientDomainId: p.clientDomainId, domain: p.domain })) },
     }, include: { participants: true } });
     await tx.adminAuditLog.create({ data: { actorEmail, action: 'entity.deletion_started', metadata: { jobId: job.id, scope: params.scope, targetId: params.id, mode: params.mode } } });
@@ -133,7 +135,9 @@ export async function executeEntityDeletion(id: string, actor: LifecycleActor) {
             }
           } else {
             const erased = preview.mode === 'ERASE_REFERENCE';
+            const scrubbedCandidates = preview.candidates.map(({ id: candidateId, eligible, reasons }) => ({ id: candidateId, eligible, reasons }));
             const finalPreview = { ...preview, name: preview.scope === 'USER' ? 'Deleted user' : preview.scope === 'TEAM' ? 'Deleted team' : 'Deleted organisation',
+              candidates: scrubbedCandidates,
               ...(erased ? { targetId: preview.scope === 'USER' ? null : preview.targetId,
                 effectiveTargetId: preview.scope === 'USER' ? null : preview.effectiveTargetId,
                 candidates: [], confirmation: '', digest: '', receiptTargetDigest: targetDigest(preview.targetId) } : {}) };

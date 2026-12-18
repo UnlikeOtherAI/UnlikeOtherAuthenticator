@@ -50,7 +50,10 @@ export function PeopleStep({
           <ul className="divide-y divide-gray-100 border-y border-gray-200">
             {f.people.map((person, i) => {
               const row = review?.rows.find(
-                (r) => r.email === person.email && r.role === person.role,
+                (r) =>
+                  r.email === person.email &&
+                  r.role === person.role &&
+                  (r.orgRole ?? 'member') === (person.orgRole ?? 'member'),
               );
               return (
                 <li key={person.email} className="flex flex-wrap items-center gap-2 py-3">
@@ -67,12 +70,33 @@ export function PeopleStep({
                         {row.reason} {row.warning}
                       </p>
                     )}
+                    {person.orgRole === 'admin' && (
+                      <p className="mt-1 text-xs text-amber-800">
+                        Organisation admin — can establish initial Organisation Administrator access in connected products.
+                      </p>
+                    )}
                     {person.role === 'admin' && (
                       <p className="mt-1 text-xs text-amber-800">
-                        Can manage this team and its members.
+                        Team admin — can manage this team and its members.
                       </p>
                     )}
                   </div>
+                  <SelectField
+                    aria-label={'Organisation role for ' + person.email}
+                    value={person.orgRole ?? 'member'}
+                    onChange={(e) =>
+                      edit({
+                        people: f.people.map((p, j) =>
+                          j === i
+                            ? { ...p, orgRole: e.target.value as 'member' | 'admin' }
+                            : p,
+                        ),
+                      })
+                    }
+                  >
+                    <option value="member">Org member</option>
+                    <option value="admin">Organisation admin</option>
+                  </SelectField>
                   <SelectField
                     aria-label={'Role for ' + person.email}
                     value={person.role}
@@ -84,7 +108,7 @@ export function PeopleStep({
                       })
                     }
                   >
-                    <option value="member">Member</option>
+                    <option value="member">Team member</option>
                     <option value="admin">Team admin</option>
                   </SelectField>
                   <Button

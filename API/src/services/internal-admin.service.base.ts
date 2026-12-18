@@ -1,6 +1,6 @@
 import type { Prisma } from '@prisma/client';
 
-import { getEnv } from '../config/env.js';
+import { getAdminAuthDomain, getEnv } from '../config/env.js';
 import { getAdminPrisma } from '../db/prisma.js';
 import {
   adminAvatarImageUrl,
@@ -10,7 +10,7 @@ import {
 import { normalizeDomain } from '../utils/domain.js';
 import type { AvatarSource } from './avatar.service.js';
 import { deriveInviteStatus } from './team-invite-state-machine.js';
-import { toPublicTwoFaPolicy } from './twofactor-policy.service.js';
+import { strongestTwoFaPolicy, toPublicTwoFaPolicy, type TwoFaPolicyValue } from './twofactor-policy.service.js';
 
 export { normalizeDomain };
 
@@ -95,12 +95,27 @@ export function latestLogsByUser(logs: AdminLoginLogRow[]): Map<string, AdminLog
   return latestByUser;
 }
 
+export type AdminDomainSummary = {
+  domain: string;
+  label: string;
+  allowedRedirectUrls: string[];
+  twoFaPolicy: TwoFaPolicyValue;
+};
+
 export function formatAdminOrganisation(
   org: AdminOrganisationRow,
   latestByUser: Map<string, AdminLoginLogRow>,
+  domainRegistry?: AdminDomainSummary | null,
 ) {
   // Docs/Auth/avatars.md §9/§11 — admin-bearer URL form, resolved once for the whole org block.
   const baseUrl = avatarImageBaseUrl();
+  const isAdminDomain = org.domain
+    ? normalizeDomain(org.domain) === normalizeDomain(getAdminAuthDomain())
+    : false;
+  const domainTwoFaRaw: TwoFaPolicyValue = isAdminDomain
+    ? 'REQUIRED'
+    : (domainRegistry?.twoFaPolicy ?? 'OPTIONAL');
+  const effectiveTwoFaRaw = strongestTwoFaPolicy(domainTwoFaRaw, org.twoFaPolicy ?? 'OFF');
 
   const teams = org.teams.map((team) => ({
     id: team.id,
@@ -136,7 +151,7 @@ export function formatAdminOrganisation(
       ),
       twofa: member.user.twoFaEnabled,
       lastLogin: latestLog ? displayTimestamp(latestLog.createdAt) : 'Never',
-      status: 'active',
+      status: member.status.toLowerCase(),
       method: method(latestLog?.authMethod),
     };
   });
@@ -145,7 +160,12 @@ export function formatAdminOrganisation(
     id: org.id,
     name: org.name,
     slug: org.slug,
+    domain: org.domain,
+    domainLabel: domainRegistry?.label ?? org.domain,
+    allowedRedirectUrls: domainRegistry?.allowedRedirectUrls ?? [],
     twoFaPolicy: org.twoFaPolicy ? toPublicTwoFaPolicy(org.twoFaPolicy) : 'inherit',
+    domainTwoFaPolicy: toPublicTwoFaPolicy(domainTwoFaRaw),
+    effectiveTwoFaPolicy: toPublicTwoFaPolicy(effectiveTwoFaRaw),
     allowedEmailDomains: org.allowedEmailDomains,
     allowedEmails: org.allowedEmails,
     created: displayDate(org.createdAt),
@@ -161,6 +181,7 @@ export function formatAdminOrganisation(
       id: invite.id,
       email: invite.email,
       role: invite.teamRole,
+      orgRole: invite.orgRole ?? 'member',
       targetTeam: invite.team.name,
       targetTeamId: invite.teamId,
       approvalStatus: invite.approvalStatus.toLowerCase(),
@@ -255,7 +276,7 @@ export async function getAdminStats() {
   const [users, orgs, domains, loginsToday] = await Promise.all([
     prisma.user.count(),
     prisma.organisation.count(),
-    prisma.clientDomain.count({ where: { status: 'ACTIVE' } }),
+    prisma.clientDomain.count({ where: { status: 'active' } }),
     prisma.loginLog.count({ where: { createdAt: { gte: today } } }),
   ]);
   return { users, domains, orgs, loginsToday };
