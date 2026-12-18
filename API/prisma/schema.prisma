@@ -1727,7 +1727,9 @@ model TeamMember {
   teamRole        String           @default("member") @map("team_role") // "owner" | "admin" | "member"
   status          MembershipStatus @default(ACTIVE) // lifecycle (design §4.1)
   statusChangedAt DateTime?        @map("status_changed_at")
-  isGuest         Boolean          @default(false) @map("is_guest") // design §4.8 — dormant until guests ship
+  // design §4.8 reserved this flag; guests shipped as the fixed `guest` team role instead
+  // (role-grants.ts GUEST_ROLE), so the column stays unused.
+  isGuest         Boolean          @default(false) @map("is_guest")
   createdAt       DateTime         @default(now()) @map("created_at")
   updatedAt       DateTime         @updatedAt @map("updated_at")
 
@@ -1760,6 +1762,8 @@ model TeamInvite {
   email             String
   inviteName        String?              @map("invite_name") @db.VarChar(120)
   teamRole          String               @default("member") @map("team_role")
+  // Opaque reference from the inviting product (migration 20261217120000_team_guest_role).
+  clientReference   String?              @map("client_reference")
   redirectUrl       String?              @map("redirect_url")
   invitedByUserId   String?              @map("invited_by_user_id")
   invitedByName     String?              @map("invited_by_name") @db.VarChar(120)

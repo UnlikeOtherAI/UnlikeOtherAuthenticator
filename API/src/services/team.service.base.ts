@@ -3,6 +3,7 @@ import { getEnv } from '../config/env.js';
 import { getPrisma } from '../db/prisma.js';
 import { AppError } from '../utils/errors.js';
 import {
+  GUEST_ROLE,
   resolveRoleGrants,
   resolveTeamRoleVocabulary,
   roleHoldsCapability,
@@ -215,9 +216,16 @@ export async function ensureAvailableTeamSlug(params: {
  * `ensureOrgRole('member', …)` on the org side, a domain whose vocabulary omits `member` must pass
  * one explicitly rather than have UOA invent a substitute.
  */
-export function normalizeTeamRole(value: string | undefined, config: ClientConfig): string {
+export function normalizeTeamRole(
+  value: string | undefined,
+  config: ClientConfig,
+  options: { allowGuest?: boolean } = {},
+): string {
   const role = value?.trim() ?? 'member';
   if (!resolveTeamRoleVocabulary(config).includes(role)) throw new AppError('BAD_REQUEST', 400);
+  // `guest` is granted only by a manager's named invitation (`role-grants.ts` GUEST_ROLE). Every
+  // other writer — add member, change role, invite links, access requests — is refused it here.
+  if (role === GUEST_ROLE && !options.allowGuest) throw new AppError('BAD_REQUEST', 400);
   return role;
 }
 
@@ -375,7 +383,9 @@ export async function resolveAndAuthorizeTeamOrg(
     orgId: org.id,
     userId: params.actorUserId,
   }, { activeOnly: true });
-  if (!actorMembership) {
+  // An org guest reaches no team service as an actor; `org-role-guard.ts` refuses it on the token,
+  // this on the live row.
+  if (!actorMembership || actorMembership.role === GUEST_ROLE) {
     throw new AppError('FORBIDDEN', 403);
   }
 

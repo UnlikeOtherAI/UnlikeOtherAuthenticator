@@ -13,6 +13,7 @@ import {
   resolveOrgActor,
   resolveOrganisation,
 } from './organisation.service.base.js';
+import { GUEST_ROLE } from './role-grants.js';
 import { memberInvitePermission } from './team-invite.service.permissions.js';
 import { buildUserIdentity } from './user-scope.service.js';
 import {
@@ -26,6 +27,7 @@ import {
   getEnv,
   hashEmailToken,
   issueInviteToken,
+  normalizeClientReference,
   normalizeEmail,
   normalizeInviteName,
   resolveBaseUrl,
@@ -65,7 +67,7 @@ export async function createMemberInvite(
     actorUserId: string;
     actor?: OrgActorProvenance;
     redirectUrl?: string;
-    invite: { email: string; name?: string; teamRole?: string };
+    invite: { email: string; name?: string; teamRole?: string; clientReference?: string };
   },
   deps?: InviteDeps & { sendTeamInviteEmail?: typeof sendTeamInviteEmail },
 ): Promise<{ status: 'ok' }> {
@@ -95,6 +97,16 @@ export async function createMemberInvite(
   });
   const email = normalizeEmail(params.invite.email);
   const inviteName = normalizeInviteName(params.invite.name);
+  const clientReference = normalizeClientReference(params.invite.clientReference);
+
+  // A reference names one invitation for its product. A retried create — the first may have
+  // committed before the response was lost — finds it and changes nothing.
+  if (clientReference && await prisma.teamInvite.findFirst({
+    where: { teamId: team.id, clientReference },
+    select: { id: true },
+  })) {
+    return { status: 'ok' };
+  }
 
   const identity = buildUserIdentity({
     userScope: params.config.user_scope,
@@ -107,11 +119,17 @@ export async function createMemberInvite(
   });
 
   if (existingUser) {
+    // A REMOVED row is a tombstone: inviting that person again is the re-add acceptance performs.
+    // An ACTIVE guest may still be invited to a full role, which acceptance turns into an upgrade.
     const existingTeamMembership = await prisma.teamMember.findFirst({
-      where: { teamId: team.id, userId: existingUser.id },
-      select: { id: true },
+      where: { teamId: team.id, userId: existingUser.id, status: { not: 'REMOVED' } },
+      select: { status: true, teamRole: true },
     });
-    if (existingTeamMembership) {
+    const upgradesGuest =
+      existingTeamMembership?.status === 'ACTIVE' &&
+      existingTeamMembership.teamRole === GUEST_ROLE &&
+      teamRole !== GUEST_ROLE;
+    if (existingTeamMembership && !upgradesGuest) {
       // Already a member — no invite to create, but the response must not say so.
       return { status: 'ok' };
     }
@@ -144,6 +162,8 @@ export async function createMemberInvite(
     });
   }
 
+  // A concurrent create with the same reference loses on
+  // `team_invites_one_actionable_per_team_client_reference`; its retry then takes the early return.
   const invite = await prisma.teamInvite.create({
     data: {
       orgId: org.id,
@@ -151,6 +171,7 @@ export async function createMemberInvite(
       email,
       inviteName,
       teamRole,
+      clientReference,
       redirectUrl: redirectUrl ?? null,
       invitedByUserId: params.actorUserId,
       requestedByUserId: approvalStatus === 'PENDING' ? params.actorUserId : null,

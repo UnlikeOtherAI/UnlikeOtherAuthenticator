@@ -3,6 +3,7 @@ import { z } from 'zod';
 import {
   DEFAULT_ORG_ROLES,
   DEFAULT_TEAM_ROLES,
+  GUEST_ROLE,
   OWNER_ROLE,
   ROLE_GRANT_SCOPES,
   resolveKnownCapabilities,
@@ -95,12 +96,37 @@ const BaseOrgFeaturesSchema = z.object({
 
 type ParsedOrgFeatures = z.infer<typeof BaseOrgFeaturesSchema>;
 
+function validateGuestRole(features: ParsedOrgFeatures, ctx: z.RefinementCtx): void {
+  // `guest` is fixed and two-sided: a guest team membership implies a guest-or-better org
+  // membership, so a domain naming it on one side only could mint a role the other side rejects.
+  const inOrg = features.org_roles.includes(GUEST_ROLE);
+  const inTeam = features.team_roles.includes(GUEST_ROLE);
+  if (inOrg !== inTeam) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      message: '"guest" must be named in both org_roles and team_roles, or in neither',
+      path: [inOrg ? 'team_roles' : 'org_roles'],
+    });
+  }
+  // A full team membership lifts an org guest to `member` (migration 20261217120000_team_guest_role),
+  // so that role must exist wherever guests do.
+  if (inOrg && !features.org_roles.includes('member')) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      message: 'org_roles must include "member" when it names "guest"',
+      path: ['org_roles'],
+    });
+  }
+}
+
 function validateRoleGrants(features: ParsedOrgFeatures, ctx: z.RefinementCtx): void {
+  validateGuestRole(features, ctx);
+
   for (const [index, role] of features.member_invitable_team_roles.entries()) {
-    if (role === OWNER_ROLE || !features.team_roles.includes(role)) {
+    if (role === OWNER_ROLE || role === GUEST_ROLE || !features.team_roles.includes(role)) {
       ctx.addIssue({
         code: z.ZodIssueCode.custom,
-        message: 'member_invitable_team_roles must name non-owner roles from team_roles',
+        message: 'member_invitable_team_roles must name non-owner, non-guest roles from team_roles',
         path: ['member_invitable_team_roles', index],
       });
     }
@@ -124,6 +150,16 @@ function validateRoleGrants(features: ParsedOrgFeatures, ctx: z.RefinementCtx): 
         ctx.addIssue({
           code: z.ZodIssueCode.custom,
           message: `role_grants.${scope} must not name "owner" — owner implicitly holds every capability`,
+          path: ['role_grants', scope, role],
+        });
+        continue;
+      }
+
+      if (role === GUEST_ROLE) {
+        // Guest holds nothing at any scope, structurally; a row for it could only mislead.
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          message: `role_grants.${scope} must not name "guest" — a guest holds no capability`,
           path: ['role_grants', scope, role],
         });
         continue;

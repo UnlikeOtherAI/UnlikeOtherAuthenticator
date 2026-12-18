@@ -18,7 +18,7 @@ export const orgEndpoints: EndpointSchema[] = [
       'org.teams':
         'array of team IDs — the legacy claim field, identical in shape to the JWT `org.teams` claim and the keys of `org.team_roles`, but reflecting current database state. For the renderable directory use `org.team_directory`.',
       'org.team_directory':
-        'array — one entry per ACTIVE team membership on this domain, or every active membership when this product is explicitly mapped to `all_active_memberships`: { teamId, orgId, name, slug, orgName, orgSlug, iconUrl, avatarImageUrl, role, lastLoginAt }. Each entry carries its own orgId/orgName; do not assume it belongs to the singular legacy org.org_id. avatarImageUrl is the public /teams/:teamId/avatar form (never null, no credential needed). Entries are ordered lastLoginAt DESC with nulls last, then name ASC (the sidebar order). Cross-product entries have null `lastLoginAt`.',
+        'array — one entry per ACTIVE team membership on this domain, or every active membership when this product is explicitly mapped to `all_active_memberships` (guest memberships only ever on the owning domain): { teamId, orgId, name, slug, orgName, orgSlug, iconUrl, avatarImageUrl, role, guestInvitation?, lastLoginAt }. guestInvitation is present only when role is "guest": { inviteId, clientReference } of the newest invitation this person accepted into the team, or null when none is on record; inviteId changes whenever the guest standing does (removed, then invited again). Each entry carries its own orgId/orgName; do not assume it belongs to the singular legacy org.org_id. avatarImageUrl is the public /teams/:teamId/avatar form (never null, no credential needed). Entries are ordered lastLoginAt DESC with nulls last, then name ASC (the sidebar order). Cross-product entries have null `lastLoginAt`.',
       'org.pending_invites':
         "array — every actionable invitation addressed to the caller across the organisations this product may show: { inviteId, orgId, orgName, orgSlug, teamId, teamName, invitedBy, expiresAt }. The reach is the directory's own — every organisation on this domain, plus every organisation the caller is an ACTIVE member of when this product is mapped to `all_active_memberships` — so an invitation into an organisation OTHER than the token's is listed here and must not be filed under the singular legacy org.org_id. orgId/orgName/orgSlug name the inviting organisation: label the card with them (two organisations can each own a team called \"General\") and select that organisation after acceptance. invitedBy is the inviter's NAME, and null when no name is known — never their e-mail address (an invitee is not told the sender's address anywhere else); render no inviter line when it is null. Ordered oldest invitation first.",
     },
@@ -131,6 +131,8 @@ export const orgEndpoints: EndpointSchema[] = [
     response: {
       data: 'array — { id, name, slug, avatarImageUrl, hasAccess }',
       permissions: 'object — { changeTeamAccess }; live caller verdict',
+      member:
+        'object — { orgRole }; the selected member\'s organisation role. "guest" marks a person invited to chosen teams only: adding them to any other team lifts them to "member", so a product never does that automatically',
     },
   },
   {

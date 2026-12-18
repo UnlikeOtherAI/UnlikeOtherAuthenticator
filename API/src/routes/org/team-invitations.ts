@@ -118,7 +118,10 @@ export function registerTeamInvitationRoutes(app: FastifyInstance): void {
               configUrl,
               actorUserId: caller.actorUserId,
               redirectUrl: body.redirectUrl,
-              invite: { email: body.email, name: body.name, teamRole: body.teamRole },
+              invite: {
+                email: body.email, name: body.name, teamRole: body.teamRole,
+                clientReference: body.clientReference,
+              },
             },
             { prisma: asPrismaClient(tx), afterCommit },
           ),

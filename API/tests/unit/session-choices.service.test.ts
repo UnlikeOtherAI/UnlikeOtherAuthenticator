@@ -252,6 +252,8 @@ describe('buildSessionChoices', () => {
             OR: [{ expiresAt: null }, { expiresAt: { gt: expect.any(Date) } }],
           },
           { OR: [{ org: { domain: 'client.example.com' } }] },
+          // A guest invitation is the owning product's to show.
+          { OR: [{ teamRole: { not: 'guest' } }, { org: { domain: 'client.example.com' } }] },
         ],
       },
       select: {
@@ -366,6 +368,15 @@ describe('buildSessionChoices', () => {
             },
           },
         },
+        // Guest memberships stay with the domain that owns the organisation.
+        AND: [
+          {
+            OR: [
+              { teamRole: { not: 'guest' } },
+              { team: { org: { domain: 'api.deepsignal.live' } } },
+            ],
+          },
+        ],
       },
       select: {
         teamId: true,

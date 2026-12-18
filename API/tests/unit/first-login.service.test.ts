@@ -239,6 +239,15 @@ describe('first-login.service', () => {
             members: { some: { userId: 'user-1', status: 'ACTIVE' } },
           },
         },
+        // Guest memberships stay with the domain that owns the organisation.
+        AND: [
+          {
+            OR: [
+              { teamRole: { not: 'guest' } },
+              { team: { org: { domain: 'api.deepsignal.live' } } },
+            ],
+          },
+        ],
       },
       select: {
         teamId: true,

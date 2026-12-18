@@ -25,6 +25,12 @@ export type MemberTeamAccess = {
 export type MemberTeamAccessResult = {
   data: MemberTeamAccess[];
   permissions: { changeTeamAccess: boolean };
+  /**
+   * The selected member's organisation role. A product that adds people to teams on its own
+   * (automatic membership) reads `guest` here and leaves the person alone: any full team
+   * membership would lift them out of their guest standing.
+   */
+  member: { orgRole: string };
 };
 
 /**
@@ -65,7 +71,7 @@ export async function listMemberTeamAccess(
   if (!target) throw new AppError('NOT_FOUND', 404);
 
   if (scope.teamIds?.length === 0) {
-    return { data: [], permissions: { changeTeamAccess: false } };
+    return { data: [], permissions: { changeTeamAccess: false }, member: { orgRole: target.role } };
   }
 
   const teams = await prisma.team.findMany({
@@ -94,5 +100,6 @@ export async function listMemberTeamAccess(
       hasAccess: team.members.length > 0,
     })),
     permissions: { changeTeamAccess: true },
+    member: { orgRole: target.role },
   };
 }
