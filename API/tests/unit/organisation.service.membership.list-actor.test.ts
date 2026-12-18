@@ -51,8 +51,10 @@ describe('listOrganisationMembers: actor-membership gate (defence in depth)', ()
         status: 'ACTIVE',
         createdAt: now,
         updatedAt: now,
-        user: { id: 'u-new', name: 'New Member', email: 'new@example.com' },
       },
+    ]);
+    prisma.user.findMany.mockResolvedValue([
+      { id: 'u-new', name: 'New Member', email: 'new@example.com' },
     ]);
     prisma.orgMember.count.mockResolvedValue(1);
 
@@ -90,8 +92,10 @@ describe('listOrganisationMembers: actor-membership gate (defence in depth)', ()
         status: 'ACTIVE',
         createdAt: now,
         updatedAt: now,
-        user: { id: 'u-new', name: 'New Member', email: 'new@example.com' },
       },
+    ]);
+    prisma.user.findMany.mockResolvedValue([
+      { id: 'u-new', name: 'New Member', email: 'new@example.com' },
     ]);
     prisma.orgMember.count.mockResolvedValue(1);
 
@@ -133,5 +137,44 @@ describe('listOrganisationMembers: actor-membership gate (defence in depth)', ()
       changeMemberRole: true,
       orgRoleOptions: ['registrar', 'auditor'],
     });
+  });
+
+  it('keeps the membership row without profile fields when user visibility omits the user', async () => {
+    const prisma = makePrismaMock();
+
+    prisma.organisation.findFirst.mockResolvedValue(baseOrg);
+    prisma.orgMember.findMany.mockResolvedValue([
+      {
+        id: 'member-hidden',
+        orgId: 'org-1',
+        userId: 'u-hidden',
+        role: 'owner',
+        status: 'ACTIVE',
+        createdAt: now,
+        updatedAt: now,
+      },
+    ]);
+    prisma.user.findMany.mockResolvedValue([]);
+    prisma.orgMember.count.mockResolvedValue(1);
+
+    const result = await listOrganisationMembers(
+      { orgId: 'org-1', domain: 'acme.example.com' },
+      { prisma },
+    );
+
+    expect(result).toMatchObject({
+      total: 1,
+      data: [
+        {
+          id: 'member-hidden',
+          userId: 'u-hidden',
+          subject: 'u-hidden',
+          role: 'owner',
+          status: 'ACTIVE',
+          identity: { displayName: null, avatarImageUrl: expect.any(String) },
+        },
+      ],
+    });
+    expect(result.data[0].identity.email).toBeUndefined();
   });
 });

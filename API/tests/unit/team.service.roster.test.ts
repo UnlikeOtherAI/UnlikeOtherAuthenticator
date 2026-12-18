@@ -41,8 +41,10 @@ describe('Team roster contract', () => {
         status: 'DEACTIVATED',
         createdAt: now,
         updatedAt: now,
-        user: { id: 'u-person', name: 'Person', email: 'person@example.com' },
       },
+    ]);
+    prisma.user.findMany.mockResolvedValue([
+      { id: 'u-person', name: 'Person', email: 'person@example.com' },
     ]);
     prisma.teamMember.count.mockResolvedValue(1);
     prisma.orgMember.findMany.mockResolvedValue([{ userId: 'u-person', role: 'admin' }]);
@@ -160,5 +162,53 @@ describe('Team roster contract', () => {
       ),
     ).rejects.toMatchObject({ code: 'FORBIDDEN', statusCode: 403 });
     expect(prisma.orgMember.findMany).not.toHaveBeenCalled();
+  });
+
+  it('keeps the team roster readable when a member profile is omitted by user visibility', async () => {
+    const prisma = makePrismaMock();
+    prisma.organisation.findFirst.mockResolvedValue(org);
+    prisma.team.findFirst.mockResolvedValue({ id: 'team-1' });
+    prisma.teamMember.findMany.mockResolvedValue([
+      {
+        id: 'tm-hidden',
+        teamId: 'team-1',
+        userId: 'u-hidden',
+        teamRole: 'owner',
+        status: 'ACTIVE',
+        createdAt: now,
+        updatedAt: now,
+      },
+    ]);
+    prisma.user.findMany.mockResolvedValue([]);
+    prisma.teamMember.count.mockResolvedValue(1);
+    prisma.orgMember.findMany.mockResolvedValue([{ userId: 'u-hidden', role: 'owner' }]);
+
+    const result = await listTeamMembers(
+      {
+        orgId: org.id,
+        teamId: 'team-1',
+        domain: org.domain,
+        actor: { via: 'domain_backend', sourceDomain: org.domain },
+        config: makeConfig(),
+      },
+      { prisma },
+    );
+
+    expect(result).toMatchObject({
+      total: 1,
+      data: [
+        {
+          id: 'tm-hidden',
+          subject: 'u-hidden',
+          userId: 'u-hidden',
+          role: 'owner',
+          teamRole: 'owner',
+          orgRole: 'owner',
+          status: 'ACTIVE',
+          identity: { displayName: null, avatarImageUrl: expect.any(String) },
+        },
+      ],
+    });
+    expect(result.data[0].identity.email).toBeUndefined();
   });
 });

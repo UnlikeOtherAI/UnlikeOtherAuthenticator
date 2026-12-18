@@ -36,14 +36,13 @@ const TEAM_ROSTER_SELECT = {
   status: true,
   createdAt: true,
   updatedAt: true,
-  user: {
-    select: {
-      id: true,
-      name: true,
-      email: true,
-    },
-  },
 } as const;
+
+type VisibleTeamRosterUser = {
+  id: string;
+  name: string | null;
+  email: string | null;
+};
 
 export type TeamRosterMember = {
   id: string;
@@ -118,25 +117,25 @@ function toTeamRosterMember(
     status: MembershipStatus;
     createdAt: Date;
     updatedAt: Date;
-    user: { id: string; name: string | null; email: string | null };
   },
+  user: VisibleTeamRosterUser | undefined,
   domain: string,
   includeEmail: boolean,
   orgRole: string | null,
   telephoneNumber?: string,
 ): TeamRosterMember {
-  const avatarImageUrl = memberAvatarImageUrl(domain, row.user.id);
+  const avatarImageUrl = memberAvatarImageUrl(domain, row.userId);
   return {
     id: row.id,
     teamId: row.teamId,
-    userId: row.user.id,
-    subject: row.user.id,
+    userId: row.userId,
+    subject: row.userId,
     avatarImageUrl,
     identity: {
       ...(telephoneNumber ? { telephoneNumber } : {}),
-      displayName: row.user.name,
+      displayName: user?.name ?? null,
       avatarImageUrl,
-      ...(includeEmail && row.user.email ? { email: row.user.email } : {}),
+      ...(includeEmail && user?.email ? { email: user.email } : {}),
     },
     role: row.teamRole,
     teamRole: row.teamRole,
@@ -260,8 +259,23 @@ export async function listTeamMembers(
   const hasMore = rows.length > limit;
   const pageRows = rows.slice(0, limit);
   const displayRows = direction === 'backward' ? [...pageRows].reverse() : pageRows;
-  const memberships = await prisma.orgMember.findMany({ where: { orgId: org.id, status: 'ACTIVE',
-    userId: { in: displayRows.map((row) => row.userId) } }, select: { userId: true, role: true } });
+  // Load visible user profiles on the same tenant-scoped client instead of a required
+  // Prisma relation include: under users_select RLS, a member whose user row belongs to
+  // another domain is legitimately invisible and must not crash the entire roster page.
+  const userIds = [...new Set(displayRows.map((row) => row.userId))];
+  const [visibleUsers, memberships] = userIds.length > 0
+    ? await Promise.all([
+        prisma.user.findMany({
+          where: { id: { in: userIds } },
+          select: { id: true, name: true, email: true },
+        }),
+        prisma.orgMember.findMany({
+          where: { orgId: org.id, status: 'ACTIVE', userId: { in: userIds } },
+          select: { userId: true, role: true },
+        }),
+      ])
+    : [[], []];
+  const usersById = new Map(visibleUsers.map((user) => [user.id, user]));
   const orgRoles = new Map(memberships.map((row) => [row.userId, row.role]));
   const meta = rosterPaginationMeta({
     direction,
@@ -273,10 +287,10 @@ export async function listTeamMembers(
   });
 
   const telephones = await teamTelephoneNumbers({ orgId: org.id, teamId: team.id, actorUserId,
-    userIds: displayRows.filter(row => row.status === 'ACTIVE').map(row => row.userId) });
+    userIds: displayRows.filter((row) => row.status === 'ACTIVE' && usersById.has(row.userId)).map((row) => row.userId) });
   return {
     data: displayRows.map((row) =>
-      toTeamRosterMember(row, org.domain, permissions.viewMemberEmail,
+      toTeamRosterMember(row, usersById.get(row.userId), org.domain, permissions.viewMemberEmail,
         orgRoles.get(row.userId) ?? null, telephones.get(row.userId)),
     ),
     total,
