@@ -102,7 +102,7 @@ export async function getAdminDomains(limit?: number) {
         allowedEmailDomains: registry?.allowedEmailDomains ?? [],
         allowedEmails: registry?.allowedEmails ?? [],
         allowedRedirectUrls: registry?.allowedRedirectUrls ?? [],
-        twoFaPolicy: toPublicTwoFaPolicy(isInternalPlatform ? 'REQUIRED' : (registry?.twoFaPolicy ?? 'OPTIONAL')),
+        twoFaPolicy: toPublicTwoFaPolicy(isInternalPlatform ? 'OFF' : (registry?.twoFaPolicy ?? 'OPTIONAL')),
         created: entry.createdAt ? displayDate(entry.createdAt) : '',
         hash: activeSecret ? `sha256:${activeSecret.hashPrefix}...` : 'not configured',
       };
@@ -206,7 +206,7 @@ export async function getAdminDomain(domain: string) {
     allowedEmailDomains: registry?.allowedEmailDomains ?? [],
     allowedEmails: registry?.allowedEmails ?? [],
     allowedRedirectUrls: registry?.allowedRedirectUrls ?? [],
-    twoFaPolicy: toPublicTwoFaPolicy(isInternalPlatform ? 'REQUIRED' : (registry?.twoFaPolicy ?? 'OPTIONAL')),
+    twoFaPolicy: toPublicTwoFaPolicy(isInternalPlatform ? 'OFF' : (registry?.twoFaPolicy ?? 'OPTIONAL')),
     created: registry ? displayDate(registry.createdAt) : '',
     hash: activeSecret ? `sha256:${activeSecret.hashPrefix}...` : 'not configured',
   };

@@ -373,11 +373,12 @@ describe.skipIf(!process.env.DATABASE_URL)('Phase 1 closeout admin & onboarding 
     const domains = await getAdminDomains(50);
     const adminService = domains.find((d) => d.name === getAdminAuthDomain());
     const legacyService = domains.find((d) => d.name === legacyDomain);
-    expect(adminService).toMatchObject({ kind: 'platform_admin', isInternalPlatform: true, users: 1 });
+    expect(adminService).toMatchObject({ kind: 'platform_admin', isInternalPlatform: true, twoFaPolicy: 'off', users: 1 });
     expect(legacyService).toMatchObject({ kind: 'unregistered', registered: false, orgs: 1 });
 
     const adminDetail = await getAdminDomain(getAdminAuthDomain());
     expect(adminDetail?.domain.isInternalPlatform).toBe(true);
+    expect(adminDetail?.domain.twoFaPolicy).toBe('off');
     expect(adminDetail?.users).toHaveLength(1);
     expect(adminDetail?.users[0].id).toBe(actor.userId);
   });

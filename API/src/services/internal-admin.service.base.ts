@@ -112,10 +112,14 @@ export function formatAdminOrganisation(
   const isAdminDomain = org.domain
     ? normalizeDomain(org.domain) === normalizeDomain(getAdminAuthDomain())
     : false;
+  // Two-factor is OFF for ADMIN_AUTH_DOMAIN (Docs/brief.md §5 2026-12-17 amendment,
+  // matching resolveTwoFaPolicy in twofactor-policy.service.ts).
   const domainTwoFaRaw: TwoFaPolicyValue = isAdminDomain
-    ? 'REQUIRED'
+    ? 'OFF'
     : (domainRegistry?.twoFaPolicy ?? 'OPTIONAL');
-  const effectiveTwoFaRaw = strongestTwoFaPolicy(domainTwoFaRaw, org.twoFaPolicy ?? 'OFF');
+  const effectiveTwoFaRaw: TwoFaPolicyValue = isAdminDomain
+    ? 'OFF'
+    : strongestTwoFaPolicy(domainTwoFaRaw, org.twoFaPolicy ?? 'OFF');
 
   const teams = org.teams.map((team) => ({
     id: team.id,
