@@ -40,6 +40,7 @@ export async function resendTeamInvite(
   },
   deps?: InviteDeps & {
     sendTeamInviteEmail?: typeof sendTeamInviteEmail;
+    allowPrivilegedOrgRoleResend?: boolean;
   },
 ): Promise<TeamInviteRecord> {
   const env = deps?.env ?? getEnv();
@@ -81,6 +82,9 @@ export async function resendTeamInvite(
   // check only `acceptedAt`, so it could resurrect an invite an admin had just revoked, or mail an
   // invite whose approval was still pending.
   assertTeamInviteTransition({ transition: 'resend', invite, now });
+  if (invite.orgRole === 'admin' && !deps?.allowPrivilegedOrgRoleResend) {
+    throw new AppError('FORBIDDEN', 403, 'ORG_ADMIN_AUTHORITY_REQUIRED');
+  }
   // The stored role is revalidated against the domain's *current* vocabulary and the owner rail
   // before it is copied onto the replacement row, so a role that is no longer invitable fails with
   // the generic 400 rather than a raw constraint violation.
@@ -91,6 +95,9 @@ export async function resendTeamInvite(
     email: invite.email,
     domain: params.config.domain,
   });
+  if (invite.orgRole === 'admin' && invite.expectedUserKey && invite.expectedUserKey !== identity.userKey) {
+    throw new AppError('BAD_REQUEST', 400, 'INVITE_IDENTITY_SCOPE_CHANGED');
+  }
   const existingUser = await prisma.user.findUnique({
     where: { lifecycleStatus: 'ACTIVE', userKey: identity.userKey },
     select: { id: true, tokenVersion: true },
@@ -122,6 +129,8 @@ export async function resendTeamInvite(
         email: invite.email,
         inviteName: invite.inviteName,
         teamRole,
+        orgRole: invite.orgRole ?? null,
+        expectedUserKey: invite.expectedUserKey ?? (invite.orgRole === 'admin' ? identity.userKey : null),
         redirectUrl: invite.redirectUrl,
         invitedByUserId: invite.invitedByUserId,
         invitedByName: invite.invitedByName,

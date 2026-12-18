@@ -10,7 +10,9 @@ const captions = {
   blocked: 'Needs attention',
 };
 export function adminCount(plan: Review) {
-  return plan.rows.filter((row) => row.role === 'admin' && row.action !== 'skip').length;
+  return plan.rows.filter(
+    (row) => (row.role === 'admin' || row.orgRole === 'admin') && row.action !== 'skip',
+  ).length;
 }
 export function actionLabel(f: Form, plan: Review) {
   const adds = plan.rows.filter((r) => r.action === 'add').length;
@@ -83,10 +85,20 @@ export function ReviewStep({
                     <strong className="break-all font-medium">{row.email}</strong>
                     <span
                       className={
-                        row.role === 'admin' ? 'font-medium text-amber-800' : 'text-gray-600'
+                        row.role === 'admin' ||
+                        row.orgRole === 'admin' ||
+                        row.existingOrgRole === 'admin' ||
+                        row.existingOrgRole === 'owner'
+                          ? 'font-medium text-amber-800'
+                          : 'text-gray-600'
                       }
                     >
-                      {row.role === 'admin' ? 'Team admin' : 'Member'}
+                      {row.existingOrgRole
+                        ? `${row.existingOrgRole === 'admin' ? 'Organisation admin' : row.existingOrgRole === 'owner' ? 'Organisation owner' : row.existingOrgRole === 'member' ? 'Org member' : row.existingOrgRole} (unchanged)`
+                        : row.orgRole === 'admin'
+                          ? 'Organisation admin'
+                          : 'Org member'}{' '}
+                      · {row.role === 'admin' ? 'Team admin' : 'Team member'}
                     </span>
                   </div>
                   <p className="text-xs text-gray-600">
@@ -103,7 +115,7 @@ export function ReviewStep({
       {admins > 0 && (
         <label className="flex items-center gap-2 rounded-lg bg-amber-50 p-3">
           <input type="checkbox" checked={checked} onChange={(e) => confirm(e.target.checked)} />I
-          checked who will be a team admin ({admins}).
+          checked who will receive organisation or team administrator access ({admins}).
         </label>
       )}
     </div>

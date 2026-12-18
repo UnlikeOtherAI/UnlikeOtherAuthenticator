@@ -9,6 +9,12 @@ import {
 } from '../utils/email-domain-list.js';
 import { AppError } from '../utils/errors.js';
 import { writeAuditLog, type AuditLogPrisma } from './audit-log.service.js';
+import { writeOrgAuditLog, type OrgActorProvenance } from './org-audit-log.service.js';
+import {
+  assertMutableOrganisationMember,
+  lockOrganisationMemberships,
+} from './organisation-membership-lock.service.js';
+import { lockRefreshSessionUserDomain } from './refresh-session-lock.service.js';
 import {
   DEFAULT_LIST_LIMIT,
   adminOrganisationArgs,
@@ -18,12 +24,17 @@ import {
   latestLogsByUser,
   listLimit,
   normalizeDomain,
+  type AdminDomainSummary,
 } from './internal-admin.service.base.js';
 import {
   deriveAvailableOrgSlug,
+  ensureOrgRole,
   isP2002Error,
   isP2003Error,
+  parseOrgFeatureRoles,
 } from './organisation.service.base.js';
+import { loadService } from './admin-onboarding-directory.service.js';
+import { requireLifecycleActor } from './internal-admin-lifecycle.service.js';
 import {
   deriveUniqueTeamSlug,
   normalizeTeamDescription,
@@ -32,24 +43,64 @@ import {
 import { lockProductTeamPolicyExclusive } from './product-team-policy-lock.service.js';
 import type { TwoFaPolicyValue } from './twofactor-policy.service.js';
 
-export async function getAdminOrganisations(limit?: number) {
+async function loadDomainSummaries(domains: string[]): Promise<Map<string, AdminDomainSummary>> {
+  const unique = [...new Set(domains.map(normalizeDomain).filter(Boolean))];
+  if (!unique.length) return new Map();
+  const rows = await getAdminPrisma().clientDomain.findMany({
+    where: { domain: { in: unique } },
+    select: { domain: true, label: true, allowedRedirectUrls: true, twoFaPolicy: true },
+  });
+  return new Map(rows.map((row) => [normalizeDomain(row.domain), row]));
+}
+
+export async function getAdminOrganisations(limit?: number, options?: { q?: string; domain?: string }) {
   if (!isDatabaseEnabled()) return [];
 
   const prisma = getAdminPrisma();
+  const q = options?.q?.trim();
+  const domain = options?.domain?.trim() ? normalizeDomain(options.domain) : undefined;
+  const match = q ? { contains: q, mode: 'insensitive' as const } : undefined;
+  const labelMatchedDomains = match
+    ? (
+        await prisma.clientDomain.findMany({
+          where: { label: match },
+          select: { domain: true },
+        })
+      ).map((row) => normalizeDomain(row.domain))
+    : [];
   const orgs = await prisma.organisation.findMany({
+    where: {
+      ...(domain ? { domain } : {}),
+      ...(match
+        ? {
+            OR: [
+              { name: match },
+              { slug: match },
+              { domain: match },
+              ...(labelMatchedDomains.length ? [{ domain: { in: labelMatchedDomains } }] : []),
+              { owner: { email: match } },
+              { owner: { name: match } },
+            ],
+          }
+        : {}),
+    },
     orderBy: { createdAt: 'desc' },
     take: listLimit(limit),
     ...adminOrganisationArgs,
   });
   const memberIds = [...new Set(orgs.flatMap((org) => org.members.map((member) => member.userId)))];
-  const logs = memberIds.length
-    ? await prisma.loginLog.findMany({
-        where: { userId: { in: memberIds } },
-        orderBy: { createdAt: 'desc' },
-        take: Math.max(memberIds.length * 5, DEFAULT_LIST_LIMIT),
-      })
-    : [];
-  return orgs.map((org) => formatAdminOrganisation(org, latestLogsByUser(logs)));
+  const [logs, domainMap] = await Promise.all([
+    memberIds.length
+      ? prisma.loginLog.findMany({
+          where: { userId: { in: memberIds } },
+          orderBy: { createdAt: 'desc' },
+          take: Math.max(memberIds.length * 5, DEFAULT_LIST_LIMIT),
+        })
+      : Promise.resolve([]),
+    loadDomainSummaries(orgs.map((org) => org.domain)),
+  ]);
+  const latest = latestLogsByUser(logs);
+  return orgs.map((org) => formatAdminOrganisation(org, latest, domainMap.get(normalizeDomain(org.domain))));
 }
 
 export async function getAdminOrganisation(orgId: string) {
@@ -63,15 +114,18 @@ export async function getAdminOrganisation(orgId: string) {
   if (!org) return null;
 
   const memberIds = org.members.map((member) => member.userId);
-  const logs = memberIds.length
-    ? await prisma.loginLog.findMany({
-        where: { userId: { in: memberIds } },
-        orderBy: { createdAt: 'desc' },
-        take: Math.max(memberIds.length * 5, DEFAULT_LIST_LIMIT),
-      })
-    : [];
+  const [logs, domainMap] = await Promise.all([
+    memberIds.length
+      ? prisma.loginLog.findMany({
+          where: { userId: { in: memberIds } },
+          orderBy: { createdAt: 'desc' },
+          take: Math.max(memberIds.length * 5, DEFAULT_LIST_LIMIT),
+        })
+      : Promise.resolve([]),
+    loadDomainSummaries([org.domain]),
+  ]);
 
-  return formatAdminOrganisation(org, latestLogsByUser(logs));
+  return formatAdminOrganisation(org, latestLogsByUser(logs), domainMap.get(normalizeDomain(org.domain)));
 }
 
 export async function getAdminTeams(limit?: number) {
@@ -265,4 +319,70 @@ export async function updateAdminTeam(
   }
 
   return getAdminTeam(orgId, teamId);
+}
+
+export async function updateAdminOrganisationMemberRole(input: {
+  orgId: string;
+  userId: string;
+  role: 'member' | 'admin';
+  actor: Extract<OrgActorProvenance, { via: 'admin_superuser' }> & { tokenVersion: number };
+}) {
+  if (!['member', 'admin'].includes(input.role)) throw new AppError('BAD_REQUEST', 400);
+  const prisma = getAdminPrisma();
+  const targetOrg = await prisma.organisation.findUnique({
+    where: { id: input.orgId },
+    select: { id: true, domain: true },
+  });
+  if (!targetOrg) throw new AppError('NOT_FOUND', 404, 'ORGANISATION_NOT_FOUND');
+
+  // Validate the requested role against the organisation's verified signed
+  // service org_roles vocabulary outside the DB lock transaction. Never treat
+  // missing or unverified service configuration as approval for a role write.
+  const { config } = await loadService(targetOrg.domain, prisma);
+  ensureOrgRole(input.role, parseOrgFeatureRoles(config));
+
+  await runEnterpriseAuthorityTransaction(prisma, async (tx) => {
+    await requireLifecycleActor(tx, {
+      userId: input.actor.userId,
+      tokenVersion: input.actor.tokenVersion,
+    });
+    const org = await tx.organisation.findUnique({
+      where: { id: input.orgId },
+      select: { id: true, domain: true, ownerId: true },
+    });
+    if (!org) throw new AppError('NOT_FOUND', 404, 'ORGANISATION_NOT_FOUND');
+    await lockRefreshSessionUserDomain({ userId: input.userId, domain: org.domain }, { prisma: tx });
+    await lockOrganisationMemberships(tx, org.id, [input.userId]);
+    const member = await tx.orgMember.findFirst({
+      where: { orgId: org.id, userId: input.userId, status: 'ACTIVE' },
+      select: { id: true, role: true, userId: true },
+    });
+    if (!member) throw new AppError('NOT_FOUND', 404, 'MEMBER_NOT_FOUND');
+    assertMutableOrganisationMember(member, org.ownerId ?? '');
+    if (member.role === input.role) return;
+
+    await tx.orgMember.update({ where: { id: member.id }, data: { role: input.role } });
+    await revokeEnterpriseOrganisation(tx, org.id, input.userId);
+    await writeOrgAuditLog(
+      {
+        orgId: org.id,
+        actor: { via: 'admin_superuser', userId: input.actor.userId, email: input.actor.email },
+        action: 'member.role_changed',
+        targetType: 'org_member',
+        targetId: member.id,
+        metadata: { userId: input.userId, role: input.role, previousRole: member.role },
+      },
+      { prisma: tx },
+    );
+    await writeAuditLog(
+      {
+        actorEmail: input.actor.email,
+        action: 'organisation.member_role_updated',
+        targetDomain: org.domain,
+        metadata: { orgId: org.id, userId: input.userId, role: input.role, previousRole: member.role },
+      },
+      { prisma: tx as unknown as AuditLogPrisma },
+    );
+  });
+  return getAdminOrganisation(input.orgId);
 }

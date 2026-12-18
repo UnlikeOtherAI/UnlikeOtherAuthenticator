@@ -51,12 +51,48 @@ export async function getAdminLogs(limit = 100, userId?: string) {
   }));
 }
 
-export async function getAdminUsers(limit?: number, deletionRequested = false) {
+export async function getAdminUsers(
+  limit?: number,
+  deletionRequested = false,
+  options?: { q?: string; domain?: string; status?: 'active' | 'expired' | 'banned' | 'disabled' },
+) {
   if (!isDatabaseEnabled()) return [];
+  if (options?.status === 'banned') return [];
 
   const prisma = getAdminPrisma();
+  const q = options?.q?.trim();
+  const domain = options?.domain?.trim()?.toLowerCase();
+  const status = options?.status;
+  const now = new Date();
+  const match = q ? { contains: q, mode: 'insensitive' as const } : undefined;
+  const statusFilter =
+    status === 'active'
+      ? [{ lifecycleStatus: 'ACTIVE' as const, OR: [{ accountExpiresAt: null }, { accountExpiresAt: { gt: now } }] }]
+      : status === 'expired'
+        ? [{ lifecycleStatus: 'ACTIVE' as const, accountExpiresAt: { lte: now } }]
+        : status === 'disabled'
+          ? [{ lifecycleStatus: 'DISABLED' as const }]
+          : [];
+  const filters = [
+    ...(deletionRequested ? [{ accountDeletionRequestedAt: { not: null } }] : []),
+    ...statusFilter,
+    ...(domain ? [{ OR: [{ domain }, { domainRoles: { some: { domain } } }] }] : []),
+    ...(match
+      ? [
+          {
+            OR: [
+              { email: match },
+              { name: match },
+              { id: match },
+              { domain: match },
+              { domainRoles: { some: { domain: match } } },
+            ],
+          },
+        ]
+      : []),
+  ];
   const users = await prisma.user.findMany({
-    where: deletionRequested ? { accountDeletionRequestedAt: { not: null } } : undefined,
+    where: filters.length ? { AND: filters } : undefined,
     orderBy: deletionRequested ? [{ accountDeletionRequestedAt: 'asc' }, { id: 'asc' }] : { createdAt: 'desc' },
     take: listLimit(limit),
   });
@@ -94,6 +130,7 @@ export async function getAdminUsers(limit?: number, deletionRequested = false) {
       name: user.lifecycleStatus === 'DELETED' ? 'Deleted user' : user.name,
       deleted: user.lifecycleStatus === 'DELETED',
       email: user.email,
+      userDomain: user.domain,
       domains: Array.from(domainsByUser.get(user.id) ?? []),
       twofa: user.twoFaEnabled,
       avatarSource: adminAvatarSource(uploadedAvatarUserIds.has(user.id), user.avatarUrl),
@@ -129,6 +166,7 @@ export async function getAdminUser(userId: string) {
     name: user.lifecycleStatus === 'DELETED' ? 'Deleted user' : user.name,
       deleted: user.lifecycleStatus === 'DELETED',
     email: user.email,
+    userDomain: user.domain,
     domains: roles.map((role) => role.domain),
     twofa: user.twoFaEnabled,
     deeptestNessieInferenceAllowed: user.deeptestNessieInferenceAllowed,

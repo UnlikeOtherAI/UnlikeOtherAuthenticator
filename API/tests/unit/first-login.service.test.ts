@@ -104,7 +104,7 @@ describe('first-login.service', () => {
 
   it('maps orgMember, teamMember, and pending invite rows and sets can_accept_invite', async () => {
     const prisma = {
-      user: { findUnique: vi.fn(async () => ({ email: 'jane@solo.com' })) },
+      user: { findUnique: vi.fn(async () => ({ email: 'jane@solo.com', userKey: 'jane@solo.com' })) },
       orgMember: {
         findMany: vi.fn(async () => [
           { orgId: 'org-1', role: 'owner' },
@@ -162,13 +162,20 @@ describe('first-login.service', () => {
     });
     expect(prisma.teamInvite.findMany).toHaveBeenCalledWith({
       where: {
-        email: 'jane@solo.com',
-        acceptedAt: null,
-        declinedAt: null,
-        revokedAt: null,
-        approvalStatus: { in: ['NOT_REQUIRED', 'APPROVED'] },
-        OR: [{ expiresAt: null }, { expiresAt: { gt: expect.any(Date) } }],
-        org: { domain: 'client.example.com' },
+        AND: [
+          { email: 'jane@solo.com' },
+          {
+            OR: [{ expectedUserKey: null }, { expectedUserKey: 'jane@solo.com' }],
+          },
+          { org: { domain: 'client.example.com' } },
+          {
+            acceptedAt: null,
+            declinedAt: null,
+            revokedAt: null,
+            approvalStatus: { in: ['NOT_REQUIRED', 'APPROVED'] },
+            OR: [{ expiresAt: null }, { expiresAt: { gt: expect.any(Date) } }],
+          },
+        ],
       },
       select: {
         id: true,

@@ -308,7 +308,11 @@ export const internalAdminEndpoints: EndpointSchema[] = [
     path: '/internal/admin/organisations',
     description: 'List organisations with teams, members, and pre-approval rows',
     auth: adminAuth,
-    query: listLimit,
+    query: {
+      ...listLimit,
+      q: 'optional case-insensitive server-side search matching name, slug, domain, or owner email/name',
+      domain: 'optional exact service domain filter',
+    },
     response: {
       200: 'Admin organisation summary array — owner and each members[] entry carry avatarImageUrl',
       '401/403': authFailures,
@@ -372,6 +376,16 @@ export const internalAdminEndpoints: EndpointSchema[] = [
   },
   {
     method: 'PATCH',
+    path: '/internal/admin/organisations/:orgId/members/:userId',
+    description: 'Update a non-owner organisation member role (member or admin)',
+    auth: adminAuth,
+    body: {
+      role: 'member | admin (required)',
+    },
+    response: { 200: 'Updated admin organisation object or null', '401/403': authFailures },
+  },
+  {
+    method: 'PATCH',
     path: '/internal/admin/organisations/:orgId/teams/:teamId',
     description: 'Update team name, description, and/or login access whitelist lists',
     auth: adminAuth,
@@ -399,7 +413,13 @@ export const internalAdminEndpoints: EndpointSchema[] = [
     path: '/internal/admin/users',
     description: 'List users with domains and latest login metadata, or list verified account deletion requests oldest first',
     auth: adminAuth,
-    query: { ...listLimit, deletionRequested: 'optional true to list only users with pending deletion requests' },
+    query: {
+      ...listLimit,
+      deletionRequested: 'optional true to list only users with pending deletion requests',
+      q: 'optional case-insensitive server-side search matching name, email, id, scoped domain, or domain roles',
+      domain: 'optional exact service domain filter (matches domain roles or scoped user domain)',
+      status: 'optional lifecycle status filter (active, expired, banned, disabled) applied before limit',
+    },
     response: {
       200: 'Admin user summary array with avatarSource, avatarImageUrl and accountDeletionRequestedAt',
       '401/403': authFailures,

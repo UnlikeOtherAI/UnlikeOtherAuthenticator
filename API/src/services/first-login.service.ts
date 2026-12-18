@@ -76,7 +76,7 @@ export async function buildFirstLoginBlock(
 
   const user = await prisma.user.findUnique({
     where: { lifecycleStatus: 'ACTIVE', id: params.userId },
-    select: { email: true },
+    select: { email: true, userKey: true },
   });
   if (!user || !user.email) {
     return null;
@@ -110,11 +110,19 @@ export async function buildFirstLoginBlock(
     }),
     prisma.teamInvite.findMany({
       where: {
-        email: requireIdentityEmail(user.email),
-        org: { domain },
-        // Task 3/4 (design §4.7): expired invites and invites awaiting member-invite approval are
-        // not yet real pending invites for the invitee — excluded from every pending-invite surface.
-        ...pendingInviteStatusWhere({ now }),
+        AND: [
+          { email: requireIdentityEmail(user.email) },
+          {
+            OR: [
+              { expectedUserKey: null },
+              ...(user.userKey ? [{ expectedUserKey: user.userKey }] : []),
+            ],
+          },
+          { org: { domain } },
+          // Task 3/4 (design §4.7): expired invites and invites awaiting member-invite approval are
+          // not yet real pending invites for the invitee — excluded from every pending-invite surface.
+          pendingInviteStatusWhere({ now }),
+        ],
       },
       select: {
         id: true,
