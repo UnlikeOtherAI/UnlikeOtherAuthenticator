@@ -31,8 +31,8 @@ it('retains invalid input and normalises pasted emails without promotion', () =>
   });
   expect(result).toEqual({
     people: [
-      { email: 'ana@example.org', role: 'member' },
-      { email: 'bea@example.org', role: 'member' },
+      { email: 'ana@example.org', role: 'member', orgRole: 'member' },
+      { email: 'bea@example.org', role: 'member', orgRole: 'member' },
     ],
     duplicates: 1,
     addresses: 'ben@',
@@ -83,6 +83,7 @@ it('requires an explicit destination and administrator confirmation before apply
   await user.click(button('Continue'));
   await user.type(screen.getByLabelText('Email addresses'), 'a@example.org,b@example.org');
   await user.click(button('Add to list'));
+  await user.selectOptions(await screen.findByLabelText('Organisation role for a@example.org'), 'admin');
   await user.selectOptions(await screen.findByLabelText('Role for a@example.org'), 'admin');
   await user.click(button('Review changes'));
   await user.click(await screen.findByRole('button', { name: /Add 1 person, send 1/ }));

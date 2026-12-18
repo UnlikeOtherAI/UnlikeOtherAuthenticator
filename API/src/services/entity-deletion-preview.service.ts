@@ -69,8 +69,8 @@ export async function retainedEvidence(tx: PrismaClient, scope: LifecycleScope, 
 
 export type DeletionPreview = {
   scope: LifecycleScope; targetId: string; effectiveScope: LifecycleScope; effectiveTargetId: string;
-  mode: IdentityDeletionMode; name: string; teamIds: string[]; organisationId: string | null;
-  deletesEmptyOrganisation: boolean; candidates: { id: string; eligible: boolean; reasons: string[] }[];
+  mode: IdentityDeletionMode; name: string; domain?: string | null; teamIds: string[]; organisationId: string | null;
+  deletesEmptyOrganisation: boolean; candidates: { id: string; name?: string | null; email?: string | null; eligible: boolean; reasons: string[] }[];
   retainedEvidence: RetainedEvidence[]; participants: { clientDomainId: string; domain: string }[];
   blockers: string[]; confirmation: string; digest: string;
   teamDeletionPolicy?:'preserve-org-v2';
@@ -86,9 +86,16 @@ export function assertTeamDeletionScope(preview:DeletionPreview):void {
   }
 }
 
+export function stripDeletionPreviewPii(preview: DeletionPreview): DeletionPreview {
+  return {
+    ...preview,
+    candidates: preview.candidates.map(({ id, eligible, reasons }) => ({ id, eligible, reasons })),
+  };
+}
+
 export async function orphanEligibility(tx: PrismaClient, userId: string, orgId: string | null, teamIds: string[], deleteOrg: boolean, committed = false) {
   const reasons: string[] = [];
-  const identity = await tx.user.findUnique({ where: { id: userId }, select: { lifecycleStatus: true } });
+  const identity = await tx.user.findUnique({ where: { id: userId }, select: { lifecycleStatus: true, name: true, email: true } });
   if (!identity || (identity.lifecycleStatus !== 'DELETING' || !committed) && ['DELETING', 'DELETED'].includes(identity.lifecycleStatus)) reasons.push('Account already has a terminal lifecycle');
   if (await tx.teamMember.count({ where: { userId, teamId: { notIn: teamIds } } })) reasons.push('Other team membership');
   if (await tx.orgMember.count({ where: { userId, ...(deleteOrg && orgId ? { orgId: { not: orgId } } : {}) } })) reasons.push('Retained organisation membership');
@@ -103,7 +110,7 @@ export async function orphanEligibility(tx: PrismaClient, userId: string, orgId:
   if (await tx.refreshToken.count({ where: { userId, OR: [{ orgId: null }, { orgId: { not: orgId ?? '' } }] } })) reasons.push('Standalone or other product session history');
   if (await tx.loginLog.count({ where: { userId, ...(scopeDomain ? { domain: { not: scopeDomain } } : {}) } })) reasons.push('Other product authentication history');
   if ((await retainedEvidence(tx, 'USER', userId)).length) reasons.push('Protected billing, signing or device-consent dependencies');
-  return { id: userId, eligible: reasons.length === 0, reasons };
+  return { id: userId, name: identity?.name ?? null, email: identity?.email ?? null, eligible: reasons.length === 0, reasons };
 }
 
 export async function previewEntityDeletion(tx: PrismaClient, scope: LifecycleScope, id: string, mode: IdentityDeletionMode): Promise<DeletionPreview> {
@@ -142,9 +149,11 @@ export async function previewEntityDeletion(tx: PrismaClient, scope: LifecycleSc
   const billingWhere = orgId ? { orgId, ...(effectiveScope === 'TEAM' ? { teamId: id } : {}) } : { userId: id };
   if (scope !== 'USER' && await tx.billingStripeSubscription.count({ where: { ...billingWhere, status: { notIn: ['canceled', 'incomplete_expired'] } } })) blockers.push('Cancel active Stripe subscriptions before confirming deletion.');
   if (scope !== 'USER' && await tx.billingCreditAccount.count({ where: { ...billingWhere, autoTopUpState: { not: 'DISABLED' } } })) blockers.push('Disable automatic top-up before confirming deletion.');
+  let scopeDomain: string | null;
   const domainSet = new Set<string>();
   if (scope === 'USER') {
     const identity = await tx.user.findUniqueOrThrow({ where: { id }, select: { domain: true } });
+    scopeDomain = identity.domain ?? null;
     if (identity.domain) domainSet.add(identity.domain);
     for (const membership of await tx.orgMember.findMany({ where: { userId: id }, select: { org: { select: { domain: true } } } })) domainSet.add(membership.org.domain);
     for (const role of await tx.domainRole.findMany({ where: { userId: id } })) domainSet.add(role.domain);
@@ -153,6 +162,7 @@ export async function previewEntityDeletion(tx: PrismaClient, scope: LifecycleSc
     for (const signature of await tx.agreementSignature.findMany({ where: { userId: id }, distinct: ['domain'], select: { domain: true } })) domainSet.add(signature.domain);
   } else {
     const org = await tx.organisation.findUniqueOrThrow({ where: { id: orgId ?? '' } });
+    scopeDomain = org.domain;
     domainSet.add(org.domain);
     const sessions = await tx.refreshToken.findMany({ where: effectiveScope === 'TEAM' ? { teamId: id } : { orgId: orgId ?? '' }, select: { domain: true } });
     for (const session of sessions) domainSet.add(session.domain);
@@ -183,7 +193,7 @@ export async function previewEntityDeletion(tx: PrismaClient, scope: LifecycleSc
     if (client) participants.push({ clientDomainId: client.id, domain });
     else blockers.push(`Product inventory has no registered authority for ${domain}.`);
   }
-  const base = { scope, targetId: id, effectiveScope, effectiveTargetId, mode, name: row.name ?? 'Deleted user', teamIds,
+  const base = { scope, targetId: id, effectiveScope, effectiveTargetId, mode, name: row.name ?? 'Deleted user', domain: scopeDomain, teamIds,
     organisationId: orgId, deletesEmptyOrganisation, candidates, retainedEvidence: evidence, participants, blockers,
     ...(scope==='TEAM'?{teamDeletionPolicy:'preserve-org-v2' as const}:{}),confirmation: `DELETE ${id}` };
   return { ...base, digest: createHash('sha256').update(JSON.stringify(base)).digest('hex') };

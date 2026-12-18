@@ -102,11 +102,11 @@ export function registerRootRoute(app: FastifyInstance): void {
       admin_onboarding: {
         authority: 'Current MFA-verified platform SUPERUSER. Private, no-store.',
         search: 'POST /internal/admin/onboarding/search {kind: organisation|team|service|owner, term, orgId? (team), domain? (owner)} returns {total, items}.',
-        review: 'POST /internal/admin/onboarding/review {organisation: {id} or {name, domain, ownerId}, team: {id}, {default:true} for a new organisation or {name, description?}, people: [{email, role: member|admin}]} returns rows and revision. Maximum 200 unique addresses.',
+        review: 'POST /internal/admin/onboarding/review {organisation: {id} or {name, domain, ownerId}, team: {id}, {default:true} for a new organisation or {name, description?}, people: [{email, role: member|admin, orgRole?: member|admin}]} returns rows and revision. Maximum 200 unique addresses.',
         apply: 'POST /internal/admin/onboarding/apply {draft, revision, requestId: UUID, confirmAdmins: boolean} returns {target, failed}. Recheck before changing roles, adding members or replacing invitations. No public registration.',
         status: 'POST /internal/admin/onboarding/status {requestId} returns {committed, target} for the same operator. Delivery is separate from commit.',
       },
-      admin_team_membership: 'POST /internal/admin/users/:userId/teams atomically adds an existing user to the selected organisation/team through the admin superuser boundary; see endpoints for its request and lifecycle rules.',
+      admin_team_membership: 'POST /internal/admin/users/:userId/teams atomically adds an existing user to the selected organisation/team through the admin superuser boundary; PATCH /internal/admin/organisations/:orgId/members/:userId updates an active member organisation role between member and admin (validated against the service org_roles); see endpoints for request and lifecycle rules.',
       admin_password_login: 'POST /auth/login, /auth/reset-password/request and /2fa/reset/request select the unique Admin-domain SUPERUSER for the email only with the verified first-party Admin password config. Mandatory TOTP and live role checks still apply.',
       admin_user_creation: 'POST /internal/admin/users creates a global email/password identity with optional accountExpiresAt. Expiry blocks new UOA sign-ins and token/refresh use; the password is never returned. Expired users verify email through POST /auth/account-renewal/start and /request; superusers review it on Admin Users > Security.',
       ledger_runtime_keys: 'Admin Billing > selected product > Ledger runtime keys; existing platform-superuser metadata/issue/revoke API, one-time plaintext only, no installation or bootstrap authority.',

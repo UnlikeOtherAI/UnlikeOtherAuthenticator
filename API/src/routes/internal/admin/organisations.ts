@@ -5,6 +5,7 @@ import { requireAdminSuperuser } from '../../../middleware/admin-superuser.js';
 import {
   createAdminOrganisation,
   updateAdminOrganisation,
+  updateAdminOrganisationMemberRole,
   updateAdminTeam,
 } from '../../../services/internal-admin.service.js';
 import type { OrgActorProvenance } from '../../../services/org-audit-log.service.js';
@@ -14,6 +15,11 @@ import { normalizeDomain } from '../../../utils/domain.js';
 import { AppError } from '../../../utils/errors.js';
 
 const OrgParamsSchema = z.object({ orgId: z.string().trim().min(1) });
+const OrgMemberParamsSchema = z.object({
+  orgId: z.string().trim().min(1),
+  userId: z.string().trim().min(1),
+});
+const OrgMemberRoleUpdateSchema = z.object({ role: z.enum(['member', 'admin']) }).strict();
 const TeamParamsSchema = z.object({
   orgId: z.string().trim().min(1),
   teamId: z.string().trim().min(1),
@@ -59,10 +65,27 @@ function requireActorEmail(request: { adminAccessTokenClaims?: { email: string }
 
 function requireAdminActor(request: {
   adminAccessTokenClaims?: { userId: string; email: string };
-}): OrgActorProvenance {
+}): Extract<OrgActorProvenance, { via: 'admin_superuser' }> {
   const claims = request.adminAccessTokenClaims;
   if (!claims) throw new AppError('INTERNAL', 500, 'MISSING_ADMIN_CLAIMS');
-  return { via: 'admin_superuser', userId: claims.userId, email: claims.email };
+  return {
+    via: 'admin_superuser',
+    userId: claims.userId,
+    email: claims.email,
+  };
+}
+
+function requireAdminLifecycleActor(request: {
+  adminAccessTokenClaims?: { userId: string; email: string; tokenVersion: number };
+}): Extract<OrgActorProvenance, { via: 'admin_superuser' }> & { tokenVersion: number } {
+  const claims = request.adminAccessTokenClaims;
+  if (!claims) throw new AppError('INTERNAL', 500, 'MISSING_ADMIN_CLAIMS');
+  return {
+    via: 'admin_superuser',
+    userId: claims.userId,
+    email: claims.email,
+    tokenVersion: claims.tokenVersion,
+  };
 }
 
 export function registerInternalAdminOrganisationRoutes(app: FastifyInstance): void {
@@ -101,6 +124,21 @@ export function registerInternalAdminOrganisationRoutes(app: FastifyInstance): v
     async (request) => {
       const { orgId } = OrgParamsSchema.parse(request.params);
       return deleteOrganisation({ orgId, actor: requireAdminActor(request) });
+    },
+  );
+
+  app.patch(
+    '/internal/admin/organisations/:orgId/members/:userId',
+    adminRoute(nullableObjectSchema),
+    async (request) => {
+      const { orgId, userId } = OrgMemberParamsSchema.parse(request.params);
+      const body = OrgMemberRoleUpdateSchema.parse(request.body);
+      return updateAdminOrganisationMemberRole({
+        orgId,
+        userId,
+        role: body.role,
+        actor: requireAdminLifecycleActor(request),
+      });
     },
   );
 

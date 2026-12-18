@@ -17,7 +17,9 @@ import { StatusBadge } from '../components/ui/Status';
 import { DataTable, PaginationFooter, Td, usePagination } from '../components/ui/Table';
 import { SegmentedTabs } from '../components/ui/Tabs';
 import { LoginRestrictionSection } from '../components/sections/LoginRestrictionSection';
+import { SelectField } from '../components/ui/FormFields';
 import { adminService } from '../services/admin-service';
+import { adminDirectoryService } from '../services/admin-directory-service';
 import { useOrganisationQuery } from '../features/admin/admin-queries';
 import type { OrganisationTwoFaPolicy } from '../features/admin/types';
 import { TeamTable } from '../features/admin/TeamTable';
@@ -45,6 +47,11 @@ export function OrganisationDetailPage() {
       adminService.updateOrganisation(orgId ?? '', { twoFaPolicy }),
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ['admin'] }),
   });
+  const updateMemberRole = useMutation({
+    mutationFn: (input: { userId: string; role: 'member' | 'admin' }) =>
+      adminDirectoryService.updateOrganisationMemberRole(orgId ?? '', input.userId, input.role),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['admin'] }),
+  });
   const [rawTab, setTab] = useDirectoryParam('tab', 'members');
   const tab: OrgTab = ['teams', 'invitations', 'access','billing'].includes(rawTab) ? rawTab as OrgTab : 'members';
   const { pageItems: teamPageItems, pagination: teamPagination } = usePagination(org?.teams ?? [], 10, { key: 'teamsPage' });
@@ -69,8 +76,13 @@ export function OrganisationDetailPage() {
         leading={<Avatar label={org.name} shape="square" size="md" />}
         onBack={goBack}
       />
-      <div className="mb-5 grid gap-3 md:grid-cols-[2fr_1fr_1fr]">
+      <div className="mb-5 grid gap-3 md:grid-cols-[2fr_2fr_1fr_1fr]">
         <MetricCard label="Owner" value={org.owner?.name ?? (org.owner?.email || 'Owner unavailable')} action={org.owner?.id ? <Link state={recordState} className="text-xs text-indigo-600" to={`/users/${org.owner?.id}`}>{org.owner?.email}</Link> : undefined} />
+        <MetricCard
+          label="Website service"
+          value={org.domain ?? 'Unavailable'}
+          action={org.domain ? <Link state={recordState} className="text-xs text-indigo-600 hover:underline" to={`/domains/${encodeURIComponent(org.domain)}`}>Open service settings</Link> : undefined}
+        />
         <MetricCard label="Members" value={String(org.members.length)} />
         <MetricCard label="Teams" value={String(org.teams.length)} />
       </div>
@@ -87,10 +99,10 @@ export function OrganisationDetailPage() {
           onSave={(next) => updateRestriction.mutateAsync(next)}
         />
       </div>
-      <div className="mb-5">
+      <div className="mb-5 space-y-3">
         <TwoFactorPolicySelect
           title="Two-factor authentication"
-          description="Organisation policy is combined with the service domain policy at login; required always wins."
+          description={`Configured policy: ${(org.effectiveTwoFaPolicy ?? 'optional').toUpperCase()} (service registry ${org.domain ?? 'domain'} is ${(org.domainTwoFaPolicy ?? 'optional').toUpperCase()}; organisation is ${org.twoFaPolicy.toUpperCase()}). Inherit follows the service; Required always wins (Off < Optional < Required). Sign-in enforcement also depends on the service's signed 2fa_enabled config.`}
           value={org.twoFaPolicy}
           options={ORGANISATION_TWOFA_POLICY_OPTIONS}
           saving={updateTwoFaPolicy.isPending}
@@ -113,6 +125,11 @@ export function OrganisationDetailPage() {
           <CardHeader>
             <span className="text-sm font-semibold text-gray-900">Members</span>
           </CardHeader>
+          {updateMemberRole.isError ? (
+            <p role="alert" className="border-b border-red-100 bg-red-50 px-5 py-2.5 text-xs text-red-700">
+              Could not update organisation role. Only active non-owner members with a supported role can be changed here.
+            </p>
+          ) : null}
           <DataTable headers={['User', 'Role', 'Teams', 'Last Login']}>
             {memberPageItems.map((member) => (
               <tr
@@ -135,7 +152,28 @@ export function OrganisationDetailPage() {
                     </div>
                   </div>
                 </Td>
-                <Td><StatusBadge status={member.role} /></Td>
+                <Td onClick={(event) => event.stopPropagation()}>
+                  {(member.status && member.status !== 'active') || (member.role !== 'member' && member.role !== 'admin') ? (
+                    <div className="flex items-center gap-1.5">
+                      <StatusBadge status={member.role} />
+                      {member.status && member.status !== 'active' ? <StatusBadge status={member.status} /> : null}
+                    </div>
+                  ) : (
+                    <SelectField
+                      aria-label={`Organisation role for ${member.email ?? member.name ?? member.id}`}
+                      className="h-8 text-xs"
+                      disabled={updateMemberRole.isPending}
+                      value={member.role}
+                      onChange={(event) => {
+                        const nextRole = event.target.value === 'admin' ? 'admin' : 'member';
+                        updateMemberRole.mutate({ userId: member.id, role: nextRole });
+                      }}
+                    >
+                      <option value="member">Member</option>
+                      <option value="admin">Organisation admin</option>
+                    </SelectField>
+                  )}
+                </Td>
                 <Td>
                   <div className="flex flex-wrap gap-1">
                     {member.teams.map((teamName) => {
@@ -161,13 +199,14 @@ export function OrganisationDetailPage() {
               <p className="mt-0.5 text-xs text-gray-400">Invitations and their current status.</p>
             </div>
           </CardHeader>
-          <DataTable headers={['Email', 'Target Team', 'Role', 'Status', 'Approval', 'Created']}>
+          <DataTable headers={['Email', 'Target Team', 'Org Role', 'Team Role', 'Status', 'Approval', 'Created']}>
             {preapprovalPageItems.map((preapproval) => (
               <tr
                 key={preapproval.id}
               >
                 <Td><code className="text-xs">{preapproval.email}</code></Td>
                 <Td>{preapproval.targetTeamId ? <Link state={recordState} to={`/organisations/${org.id}/teams/${preapproval.targetTeamId}`} className="text-indigo-600">{preapproval.targetTeam}</Link> : preapproval.targetTeam}</Td>
+                <Td><StatusBadge status={preapproval.orgRole ?? 'member'} /></Td>
                 <Td><StatusBadge status={preapproval.role} /></Td>
                 <Td><Badge variant={['claimed', 'accepted'].includes(preapproval.status) ? 'green' : 'amber'}>{preapproval.status}</Badge></Td>
                 <Td>{preapproval.approvalStatus?.replaceAll('_', ' ') ?? 'Not applicable'}</Td>
@@ -175,7 +214,7 @@ export function OrganisationDetailPage() {
 
               </tr>
             ))}
-          {preapprovalPageItems.length === 0 ? <tr><Td colSpan={6}>No invitations found.</Td></tr> : null}
+          {preapprovalPageItems.length === 0 ? <tr><Td colSpan={7}>No invitations found.</Td></tr> : null}
           </DataTable>
           <PaginationFooter {...preapprovalPagination} />
         </Card>

@@ -62,7 +62,11 @@ export function DirectoryDomainsPage() {
                   className="cursor-pointer transition-colors hover:bg-gray-50"
                 >
                   <Td>
-                    <Link state={recordState} className="font-semibold text-indigo-600 hover:underline" to={`/domains/${encodeURIComponent(domain.id)}`}>{domain.label || domain.name}</Link>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <Link state={recordState} className="font-semibold text-indigo-600 hover:underline" to={`/domains/${encodeURIComponent(domain.id)}`}>{domain.label || domain.name}</Link>
+                      {domain.isInternalPlatform ? <Badge variant="slate">Platform admin</Badge> : null}
+                      {domain.registered === false && !domain.isInternalPlatform ? <Badge variant="amber">Unregistered</Badge> : null}
+                    </div>
                     {domain.label && domain.label !== domain.name ? (
                       <p className="mt-0.5 text-xs text-gray-400">{domain.name}</p>
                     ) : null}

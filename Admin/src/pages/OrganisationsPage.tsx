@@ -16,24 +16,30 @@ import { useCreateOrganisationMutation, useOrganisationsQuery } from '../feature
 import { NewOrganisationFormSchema, type NewOrganisationFormValues } from '../schemas/admin';
 
 export function OrganisationsPage() {
-  const { data = [], isLoading, isError, refetch } = useOrganisationsQuery();
-  const { recordState, openRecord } = useDirectoryNavigation('/organisations');
   const [search, setSearch] = useDirectoryParam('q');
+  const { data = [], isLoading, isError, refetch } = useOrganisationsQuery(search);
+  const { recordState, openRecord } = useDirectoryNavigation('/organisations');
   const [isModalOpen, setIsModalOpen] = useState(false);
-  const { pageItems, pagination } = usePagination(data.filter((org) => [org.name, org.slug, org.owner?.email].some((value) => (value ?? '').toLowerCase().includes(search.trim().toLowerCase()))));
+  const { pageItems, pagination } = usePagination(
+    data.filter((org) =>
+      [org.name, org.slug, org.domain, org.domainLabel, org.owner?.email, org.owner?.name].some((value) =>
+        (value ?? '').toLowerCase().includes(search.trim().toLowerCase()),
+      ),
+    ),
+  );
 
   return (
     <>
-      <PageHeader title="Organisations" description="Search the latest 100 organisations." actions={<Button icon="plus" variant="primary" onClick={() => setIsModalOpen(true)}>New organisation</Button>} />
+      <PageHeader title="Organisations" description="Search organisations by name, slug, owner, or website service." actions={<Button icon="plus" variant="primary" onClick={() => setIsModalOpen(true)}>New organisation</Button>} />
       <Card>
         <div className="flex gap-2 border-b border-gray-100 px-4 py-3">
-          <TextField className="w-64" aria-label="Search organisations" placeholder="Search organisations..." type="search" value={search} onChange={(event) => setSearch(event.target.value)} />
+          <TextField className="w-80" aria-label="Search organisations" placeholder="Search by name, slug, owner, or service..." type="search" value={search} onChange={(event) => setSearch(event.target.value)} />
         </div>
         {isError ? <div role="alert" className="p-5">Could not load organisations. <Button onClick={() => void refetch()}>Retry</Button></div> : isLoading ? (
           <p className="px-5 py-6 text-sm text-gray-400">Loading organisations...</p>
         ) : (
           <>
-            <DataTable headers={['Organisation', 'Owner', 'Members', 'Teams', 'Created']}>
+            <DataTable headers={['Organisation', 'Service', 'Owner', 'Members', 'Teams', 'Created']}>
               {pageItems.map((org) => (
                 <tr
                   key={org.id}
@@ -56,6 +62,13 @@ export function OrganisationsPage() {
                     </div>
                   </Td>
                   <Td>
+                    {org.domain ? (
+                      <Link state={recordState} className="font-mono text-xs text-indigo-600 hover:underline" to={`/domains/${encodeURIComponent(org.domain)}`} onClick={(event) => event.stopPropagation()}>{org.domain}</Link>
+                    ) : (
+                      <span className="text-xs text-gray-400">—</span>
+                    )}
+                  </Td>
+                  <Td>
                     {org.owner?.id ? <Link state={recordState} className="text-indigo-600" to={`/users/${org.owner?.id}`} onClick={(event) => event.stopPropagation()}>{org.owner?.name ?? org.owner?.email}</Link> : <span>Owner unavailable</span>}
                     <p className="text-xs text-gray-400">{org.owner?.email}</p>
                   </Td>
@@ -65,7 +78,7 @@ export function OrganisationsPage() {
 
                 </tr>
               ))}
-            {pageItems.length === 0 ? <tr><Td colSpan={5}>No organisations match this search.</Td></tr> : null}
+            {pageItems.length === 0 ? <tr><Td colSpan={6}>No organisations match this search.</Td></tr> : null}
             </DataTable>
             <PaginationFooter {...pagination} />
           </>
