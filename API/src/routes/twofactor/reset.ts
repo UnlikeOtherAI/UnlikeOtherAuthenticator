@@ -4,6 +4,7 @@ import { z } from 'zod';
 import { configVerifier } from '../../middleware/config-verifier.js';
 import { requestTwoFaReset, resetTwoFaWithToken } from '../../services/twofactor-reset.service.js';
 import { AppError } from '../../utils/errors.js';
+import { clearCredentialFailures, recoveryMailboxLimit } from '../auth/credential-attempts.js';
 import { resetRequestRateLimiter, tokenConsumeRateLimiter } from '../auth/rate-limit-keys.js';
 
 const SUCCESS_MESSAGE = 'We sent instructions to your email';
@@ -25,7 +26,7 @@ export function registerTwoFactorResetRoutes(app: FastifyInstance): void {
   app.post(
     '/2fa/reset/request',
     {
-      preHandler: [resetRequestRateLimiter, configVerifier],
+      preHandler: [resetRequestRateLimiter, configVerifier, recoveryMailboxLimit],
     },
     async (request, reply) => {
       const parsed = RequestBodySchema.safeParse(request.body);
@@ -60,12 +61,14 @@ export function registerTwoFactorResetRoutes(app: FastifyInstance): void {
         throw new AppError('BAD_REQUEST', 400, 'MISSING_CONFIG');
       }
 
-      await resetTwoFaWithToken({
+      const { userId } = await resetTwoFaWithToken({
         token,
         config: request.config,
         configUrl: request.configUrl,
       });
 
+      clearCredentialFailures('verify', userId);
+      clearCredentialFailures('enroll', userId);
       reply.status(200).send({ ok: true });
     },
   );

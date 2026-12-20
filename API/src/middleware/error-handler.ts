@@ -11,7 +11,7 @@ import {
 import { renderClaimInvalidHtml } from '../services/integration-claim-page.service.js';
 import { renderIntegrationStatusHtml } from '../services/integration-status-page.service.js';
 import { getEnv } from '../config/env.js';
-import { AppError, isAppError } from '../utils/errors.js';
+import { AppError, isAppError, RateLimitError } from '../utils/errors.js';
 import { buildPublicErrorBody } from '../utils/error-response.js';
 import { PRODUCTION_PUBLIC_ERROR_CODES } from '../utils/public-error-codes.js';
 
@@ -92,7 +92,17 @@ export function registerErrorHandler(app: FastifyInstance): void {
   app.setErrorHandler((originalError, request, reply) => {
     const error = billingFinancialAuthorityDatabaseRefusal(originalError) ?? billingModeDatabaseRefusal(originalError) ?? originalError;
     // Internal logs can contain specifics; user-facing responses must remain generic.
-    request.log.error({ err: error }, 'request failed');
+    if (error instanceof RateLimitError) {
+      reply.header('Retry-After', error.retryAfter);
+      request.log.warn({ route: request.routeOptions.url, scope: error.scope, retryAfter: error.retryAfter },
+        'request rate limited');
+    } else if (request.routeOptions.url === '/2fa/verify') {
+      const status = isAppError(error) ? error.statusCode : error instanceof ZodError ? 400 : 500;
+      request.log.warn({ status, category: status >= 500 ? 'service' : 'verification' },
+        'two-factor verification failed');
+    } else {
+      request.log.error({ err: error }, 'request failed');
+    }
 
     // Prisma wraps a trigger's custom SQLSTATE in an unknown-request error.
     // Keep one mapping here so every membership writer returns the same 409.

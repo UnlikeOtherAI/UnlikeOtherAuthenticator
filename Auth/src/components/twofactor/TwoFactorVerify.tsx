@@ -1,8 +1,9 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 
 import { TwoFactorInput } from '../form/TwoFactorInput.js';
 import { Button } from '../ui/Button.js';
 import { usePopup } from '../../hooks/use-popup.js';
+import { signInFeedback } from '../../utils/sign-in-feedback.js';
 import { useTranslation } from '../../i18n/use-translation.js';
 import { postJson } from '../../utils/api.js';
 
@@ -13,7 +14,13 @@ type VerifyResponse = {
 
 export function TwoFactorVerify(): React.JSX.Element {
   const { t } = useTranslation();
-  const { configUrl, redirectTo, twoFaToken } = usePopup();
+  const { configUrl, redirectTo, twoFaToken, setView, pendingEmail } = usePopup();
+  const [expired, setExpired] = useState(false);
+  useEffect(() => {
+    setExpired(false);
+    const timer = window.setTimeout(() => setExpired(true), 5 * 60_000);
+    return () => window.clearTimeout(timer);
+  }, [twoFaToken]);
   const [code, setCode] = useState('');
   const [done, setDone] = useState(false);
   const [submitting, setSubmitting] = useState(false);
@@ -21,6 +28,7 @@ export function TwoFactorVerify(): React.JSX.Element {
 
   async function handleSubmit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
+    if (expired || submitting || done) return;
     if (!twoFaToken) {
       setError(t('twoFactor.verify.error'));
       return;
@@ -36,7 +44,8 @@ export function TwoFactorVerify(): React.JSX.Element {
     setSubmitting(false);
 
     if (!result.ok) {
-      setError(t('twoFactor.verify.error'));
+      setCode('');
+      setError(signInFeedback(t, result, t('twoFactor.verify.error')));
       return;
     }
 
@@ -48,6 +57,7 @@ export function TwoFactorVerify(): React.JSX.Element {
 
   return (
     <div className="mt-6 flex flex-col gap-4">
+      {pendingEmail && <p className="break-words text-sm font-medium">{pendingEmail}</p>}
       <p className="text-sm text-[var(--uoa-color-muted)]">
         {t('twoFactor.verify.instructions')}
       </p>
@@ -57,18 +67,26 @@ export function TwoFactorVerify(): React.JSX.Element {
           value={code}
           onChange={setCode}
           digits={6}
-          disabled={done || submitting}
+          disabled={expired || done || submitting}
           label={t('twoFactor.code.label')}
         />
 
-        {error ? <p className="text-sm text-[var(--uoa-color-danger)]">{error}</p> : null}
+        {expired && !done ? (
+          <p role="alert" className="text-sm text-[var(--uoa-color-danger)]">{t('auth.challengeExpired')}</p>
+        ) : error ? (
+          <p role="alert" className="text-sm text-[var(--uoa-color-danger)]">{error}</p>
+        ) : null}
 
         <div className="mt-2">
-          <Button variant="primary" type="submit" disabled={done || submitting || code.length !== 6}>
+          <Button variant="primary" type="submit" disabled={expired || done || submitting || code.length !== 6}>
             {submitting ? '...' : t('twoFactor.verify.submit')}
           </Button>
         </div>
 
+        {!done && !submitting && (
+          <button type="button" className="text-sm text-[var(--uoa-color-primary)] hover:underline"
+            onClick={() => setView('login')}>{t('nav.backToLogin')}</button>
+        )}
         {done ? (
           <p
             role="status"
