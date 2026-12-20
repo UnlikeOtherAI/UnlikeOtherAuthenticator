@@ -179,6 +179,7 @@ const EnvSchema = z
     // permitted until the gate is enabled and both credentials are present.
     STRIPE_BILLING_ENABLED: z.preprocess(normalizeBoolean, z.boolean().default(false)),
     STRIPE_SECRET_KEY: z.string().min(1).optional(),
+    STRIPE_IDENTITY_SECRET_KEY: z.string().min(1).optional(),
     STRIPE_WEBHOOK_SECRET: z.string().min(1).optional(),
     STRIPE_LIVE_SECRET_KEY: z.string().min(1).optional(),
     STRIPE_LIVE_WEBHOOK_SECRET: z.string().min(1).optional(),
