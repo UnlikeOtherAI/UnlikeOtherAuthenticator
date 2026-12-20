@@ -91,6 +91,10 @@ export function registerLlmRoute(app: FastifyInstance): void {
       'Hosted sign-in may narrow its chooser with signed config login_flow.organization_id. Carry the same config URL through code exchange. Teams, invites and creation choices stay within that organization; no eligible team leaves a recoverable empty chooser. Omit the field for all organizations. This grants no membership and does not constrain later workspace-switch grants.\n' +
       'Nessie Ledger dispatch and replay refuse uncollected PAYG or a nonregular default with 402 NESSIE_PREPAID_SETUP_REQUIRED. Free usage requires an explicit organisation/team assignment. Paid admission still requires the separate funded atomic reservation. Settlement/reconciliation of existing work remains available.\n' +
       'Temporary source-JWKS DNS EAI_AGAIN returns 503 INTEGRATION_JWKS_UNAVAILABLE before identity admission. ' +
-      'Retain the product session and retry with backoff; unsafe destinations and invalid assertions remain refused.\n');
+      'Retain the product session and retry with backoff; unsafe destinations and invalid assertions remain refused.\n' +
+      '## Stripe Identity KYC and organisation contracts\n' +
+      'UOA is the sole authority for per-user Stripe Identity KYC and organisation-scoped authorization contracts (such as deeptest_authorization). ' +
+      'Products read GET /org/kyc/status (self and optional active org_id member states), start verification via POST /org/kyc/sessions with {return_url}, and refresh via POST /org/kyc/refresh; Stripe Identity webhooks arrive on POST /billing/v1/stripe/webhook. ' +
+      'Organisation contracts use GET /org/organisations/:orgId/contracts/:contractKey, POST .../sign (requiring active org membership and verified KYC; returns 403 KYC_REQUIRED otherwise), and POST .../ask.\n');
   });
 }

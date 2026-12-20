@@ -23,6 +23,7 @@ import { orgEndpoints, orgGroupEndpoints, orgTeamMemberEndpoints } from './schem
 import { appEndpoints, baseEndpoints, domainEndpoints, emailEndpoints } from './schema.platform.js';
 import { settingsEndpoints } from './schema.settings.js';
 import { signatureEndpoints } from './schema.signatures.js';
+import { orgKycAndContractEndpoints } from './schema.org-kyc-contracts.js';
 
 export type EndpointSchema = {
   method: string;
@@ -84,4 +85,5 @@ export const endpoints: EndpointSchema[] = [
   ...oauthAccountEndpoints,
   ...embeddedKelpieEndpoints,
   ...signatureEndpoints,
+  ...orgKycAndContractEndpoints,
 ];

@@ -1,0 +1,75 @@
+import type { EndpointSchema } from './schema.js';
+
+export const orgKycAndContractEndpoints: EndpointSchema[] = [
+  {
+    method: 'GET',
+    path: '/org/kyc/status',
+    description: 'Read the acting user Stripe Identity KYC verification state and optional org-member verification states',
+    auth: 'domain hash + verified config + signed subject assertion or UOA access token',
+    query: {
+      domain: 'registered product domain',
+      config_url: 'verified product config URL',
+      org_id: 'optional organisation ID (caller must be ACTIVE member) when reading member states',
+      user_ids: 'optional comma-separated user IDs within org_id',
+    },
+    response: {
+      self: '{ user_id, state, verified_at, verified_name, refusal_reason }',
+      members: 'map of active org member userId to { state, verified_at }',
+    },
+  },
+  {
+    method: 'POST',
+    path: '/org/kyc/sessions',
+    description: 'Create a Stripe Identity VerificationSession for the acting user',
+    auth: 'domain hash + verified config + signed subject assertion or UOA access token',
+    query: { domain: 'registered product domain', config_url: 'verified product config URL' },
+    body: { return_url: 'https (or loopback dev) URL on the verified domain to return to after Stripe Identity' },
+    response: { session_id: 'Stripe VerificationSession ID', url: 'hosted Stripe Identity URL', status: 'checking | verified' },
+  },
+  {
+    method: 'POST',
+    path: '/org/kyc/refresh',
+    description: 'Refresh the acting user Stripe Identity verification status from Stripe',
+    auth: 'domain hash + verified config + signed subject assertion or UOA access token',
+    query: { domain: 'registered product domain', config_url: 'verified product config URL' },
+    response: { self: '{ user_id, state, verified_at, verified_name, refusal_reason }' },
+  },
+  {
+    method: 'GET',
+    path: '/org/organisations/:orgId/contracts/:contractKey',
+    description: 'Read an organisation-level contract document, signing status, and caller KYC standing',
+    auth: 'domain hash + verified config + signed subject assertion or UOA access token (ACTIVE org member)',
+    query: { domain: 'registered product domain', config_url: 'verified product config URL' },
+    response: {
+      organisation_id: 'organisation ID',
+      organisation_name: 'organisation name',
+      contract_key: 'e.g. deeptest_authorization',
+      document: '{ version, revised_at, draft, sha256, sections }',
+      agreement: 'unsigned | asked | signed state',
+      viewer_kyc: '{ user_id, state, verified_at, verified_name, refusal_reason }',
+    },
+  },
+  {
+    method: 'POST',
+    path: '/org/organisations/:orgId/contracts/:contractKey/sign',
+    description: 'Sign an organisation-level contract once per organisation (requires caller KYC verified)',
+    auth: 'domain hash + verified config + signed subject assertion or UOA access token (ACTIVE org member with verified KYC)',
+    query: { domain: 'registered product domain', config_url: 'verified product config URL' },
+    body: {
+      signer_role: 'signatory title/role within the organisation',
+      contract_version: 'exact published contract version being signed',
+      authority_declared: 'true',
+      scope_declared: 'true',
+    },
+    response: { agreement: 'signed state with verification_reference and signer metadata' },
+  },
+  {
+    method: 'POST',
+    path: '/org/organisations/:orgId/contracts/:contractKey/ask',
+    description: 'Record a request asking an active colleague in the organisation to sign the contract',
+    auth: 'domain hash + verified config + signed subject assertion or UOA access token (ACTIVE org member)',
+    query: { domain: 'registered product domain', config_url: 'verified product config URL' },
+    body: { target_user_id: 'active member user ID in the organisation' },
+    response: { agreement: 'asked state naming the requested colleague' },
+  },
+];
