@@ -112,7 +112,7 @@ export async function beginTeamArchive(params: {
       orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
       select: { id: true },
     });
-    if (replacementDefault && !await tx.team.count({ where: { orgId: params.orgId, isDefault: true, lifecycleStatus: 'ACTIVE' } })) {
+    if (replacementDefault && !await tx.team.count({ where: { orgId: params.orgId, isDefault: true, lifecycleStatus: { not: 'DELETED' } } })) {
       await tx.team.update({ where: { id: replacementDefault.id }, data: { isDefault: true } });
     }
     await revokeLifecycleSessions(tx, 'TEAM', params.teamId);

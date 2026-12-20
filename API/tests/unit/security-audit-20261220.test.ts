@@ -447,7 +447,7 @@ describe('security audit regressions (2026-12-20)', () => {
       .mockResolvedValueOnce(1) // 1 disabled default team counted toward quota
       .mockResolvedValueOnce(1); // 1 non-deleted (disabled) team with isDefault: true
     const tx = {
-      $queryRaw: vi.fn().mockResolvedValue([]),
+      $queryRaw: vi.fn().mockResolvedValue([{ id: 'org-1', isDefault: false }]),
       organisation: { findFirst: vi.fn().mockResolvedValue({ id: 'org-1', domain: 'client.example.com', ownerId: 'owner-1' }) },
       orgMember: { findFirst: vi.fn().mockResolvedValue({ id: 'om-1', orgId: 'org-1', userId: 'owner-1', role: 'owner' }) },
       team: { count, findFirst: vi.fn().mockResolvedValue(null), create },
