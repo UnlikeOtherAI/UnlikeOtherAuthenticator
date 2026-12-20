@@ -1,4 +1,9 @@
 -- Per-user Stripe Identity KYC status and per-organisation DeepTest authorization contracts.
+-- The foreign keys lock users and organisations briefly; bound the wait so a
+-- deploy aborts instead of queueing live sign-ins behind it (Docs/deploy.md).
+SET lock_timeout = '5s';
+SET statement_timeout = '120s';
+
 CREATE TABLE "user_identity_verifications" (
   "user_id" TEXT NOT NULL,
   "status" VARCHAR(24) NOT NULL DEFAULT 'none',
