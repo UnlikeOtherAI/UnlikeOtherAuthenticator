@@ -64,18 +64,12 @@ export async function addTeamMember(
     actorUserId,
     config: params.config,
   });
-  const target = await getOrganisationMember(prisma, {
-    orgId: org.id,
-    userId,
-  });
+  const target = await getOrganisationMember(prisma, { orgId: org.id, userId }, { activeOnly: true });
   if (!target) {
     throw new AppError('BAD_REQUEST', 400);
   }
   const team = await prisma.team.findFirst({
-    where: {
-      id: params.teamId,
-      orgId: org.id,
-    },
+    where: { id: params.teamId, orgId: org.id, lifecycleStatus: 'ACTIVE' },
     select: { id: true },
   });
   if (!team) {
@@ -93,13 +87,7 @@ export async function addTeamMember(
       throw new AppError('BAD_REQUEST', 400);
     }
     const userMemberships = await tx.teamMember.count({
-      where: {
-        userId,
-        team: {
-          orgId: org.id,
-        },
-        status: 'ACTIVE',
-      },
+      where: { userId, team: { orgId: org.id, lifecycleStatus: 'ACTIVE' }, status: 'ACTIVE' },
     });
     if (userMemberships >= maxTeamMembershipsPerUser) {
       throw new AppError('BAD_REQUEST', 400);
@@ -166,7 +154,7 @@ export async function addTeamMember(
       via: AUDIT_VIA_MANAGER,
       ...(reactivated ? { reactivated: true } : {}),
     },
-  });
+  }, { prisma: deps?.auditPrisma });
 
   return toTeamMemberRecord(member, org.domain);
 }
@@ -208,10 +196,7 @@ export async function changeTeamMemberRole(
   });
 
   const team = await prisma.team.findFirst({
-    where: {
-      id: params.teamId,
-      orgId: org.id,
-    },
+    where: { id: params.teamId, orgId: org.id, lifecycleStatus: 'ACTIVE' },
     select: { id: true },
   });
   if (!team) {
@@ -248,7 +233,7 @@ export async function changeTeamMemberRole(
       previousTeamRole,
       via: AUDIT_VIA_MANAGER,
     },
-  });
+  }, { prisma: deps?.auditPrisma });
 
   return toTeamMemberRecord(updated, org.domain);
 }
@@ -293,10 +278,7 @@ export async function removeTeamMember(
   });
 
   const team = await prisma.team.findFirst({
-    where: {
-      id: params.teamId,
-      orgId: org.id,
-    },
+    where: { id: params.teamId, orgId: org.id, lifecycleStatus: 'ACTIVE' },
     select: { id: true },
   });
   if (!team) {
@@ -322,15 +304,9 @@ export async function removeTeamMember(
       throw new AppError('NOT_FOUND', 404);
     }
 
-    // "Cannot leave your last team" counts ACTIVE team memberships only (design §4.5).
+    // "Cannot leave your last team" counts ACTIVE team memberships in ACTIVE teams only (design §4.5).
     const userTeamCount = await tx.teamMember.count({
-      where: {
-        userId,
-        team: {
-          orgId: org.id,
-        },
-        status: 'ACTIVE',
-      },
+      where: { userId, team: { orgId: org.id, lifecycleStatus: 'ACTIVE' }, status: 'ACTIVE' },
     });
 
     if (userTeamCount <= 1) {
@@ -407,7 +383,7 @@ export async function selfJoinTeam(
   });
 
   const team = await prisma.team.findFirst({
-    where: { id: params.teamId, orgId: org.id },
+    where: { id: params.teamId, orgId: org.id, lifecycleStatus: 'ACTIVE' },
     select: { id: true, joinPolicy: true },
   });
   if (!team || team.joinPolicy !== 'OPEN_TO_ORG') {
@@ -427,7 +403,7 @@ export async function selfJoinTeam(
     }
 
     const userMemberships = await tx.teamMember.count({
-      where: { userId: actorUserId, team: { orgId: org.id }, status: 'ACTIVE' },
+      where: { userId: actorUserId, team: { orgId: org.id, lifecycleStatus: 'ACTIVE' }, status: 'ACTIVE' },
     });
     if (userMemberships >= maxTeamMembershipsPerUser) {
       throw new AppError('BAD_REQUEST', 400);
@@ -482,7 +458,7 @@ export async function selfJoinTeam(
     targetType: 'team_member',
     targetId: record.id,
     metadata: { teamId: team.id, via: 'self_join' },
-  });
+  }, { prisma: deps?.auditPrisma });
 
   return toTeamMemberRecord(record, org.domain);
 }

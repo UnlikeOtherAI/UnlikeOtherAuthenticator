@@ -32,6 +32,7 @@ describe('team invite acceptance', () => {
       id: 'user-1',
       email: 'invited@example.com',
       name: null,
+      lifecycleStatus: 'ACTIVE',
     });
     tx.user.updateMany.mockResolvedValue({ count: 1 });
     tx.orgMember.findFirst
@@ -114,6 +115,7 @@ describe('team invite acceptance', () => {
       id: 'user-1',
       email: 'invited@example.com',
       name: 'Nessie Test A',
+      lifecycleStatus: 'ACTIVE',
     });
     tx.user.updateMany.mockResolvedValue({ count: 0 });
     tx.orgMember.findFirst.mockResolvedValueOnce(null).mockResolvedValue({ id: 'org-member-1' });
@@ -157,6 +159,7 @@ describe('team invite acceptance', () => {
       id: 'user-1',
       email: 'invited@example.com',
       name: 'Invited User',
+      lifecycleStatus: 'ACTIVE',
     });
     // Another membership on this domain is deliberately irrelevant: the lookup is scoped to the
     // target organisation, where this user has no row yet.
@@ -199,7 +202,7 @@ describe('team invite acceptance', () => {
       declinedAt: null, revokedAt: null, expiresAt: null, approvalStatus: 'NOT_REQUIRED',
       org: { id: 'org-1', domain: 'client.example.com' },
     });
-    tx.user.findUnique.mockResolvedValue({ id: 'user-1', email: 'invited@example.com', name: 'Invited' });
+    tx.user.findUnique.mockResolvedValue({ id: 'user-1', email: 'invited@example.com', name: 'Invited', lifecycleStatus: 'ACTIVE' });
     tx.orgMember.findFirst.mockResolvedValue({ id: 'org-member-1', orgId: 'org-1' });
     tx.teamMember.findFirst.mockResolvedValue({ id: 'team-member-1', teamRole: 'admin' });
     tx.teamInvite.update.mockResolvedValue({ id: 'invite-1' });
@@ -271,5 +274,44 @@ describe('team invite acceptance', () => {
     ).rejects.toMatchObject({ code: 'BAD_REQUEST', statusCode: 400 });
 
     expect(tx.orgMember.create).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['archived team', { lifecycleStatus: 'ARCHIVED' }, { id: 'org-1', domain: 'client.example.com', lifecycleStatus: 'ACTIVE' }],
+    ['disabled team', { lifecycleStatus: 'DISABLED' }, { id: 'org-1', domain: 'client.example.com', lifecycleStatus: 'ACTIVE' }],
+    ['disabled org', { lifecycleStatus: 'ACTIVE' }, { id: 'org-1', domain: 'client.example.com', lifecycleStatus: 'DISABLED' }],
+  ])('rejects accepting an invite on a %s with 400 INVITE_INVALID before any writes', async (_label, team, org) => {
+    const tx = makeAcceptanceTx();
+    tx.teamInvite.findUnique.mockResolvedValue({
+      id: 'invite-1',
+      orgId: 'org-1',
+      teamId: 'team-1',
+      email: 'invited@example.com',
+      inviteName: 'Invited User',
+      teamRole: 'member',
+      acceptedUserId: null,
+      acceptedAt: null,
+      declinedAt: null,
+      revokedAt: null,
+      expiresAt: null,
+      approvalStatus: 'NOT_REQUIRED',
+      team,
+      org,
+    });
+
+    await expect(
+      acceptTeamInviteWithinTransaction({
+        prisma: tx,
+        teamInviteId: 'invite-1',
+        userId: 'user-1',
+        config: makeConfig(),
+        now: new Date('2026-03-02T00:00:00.000Z'),
+      }),
+    ).rejects.toMatchObject({ code: 'BAD_REQUEST', statusCode: 400, message: 'INVITE_INVALID' });
+
+    expect(tx.user.updateMany).not.toHaveBeenCalled();
+    expect(tx.orgMember.create).not.toHaveBeenCalled();
+    expect(tx.teamMember.create).not.toHaveBeenCalled();
+    expect(tx.teamInvite.update).not.toHaveBeenCalled();
   });
 });

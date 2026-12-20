@@ -14,6 +14,8 @@ import {
   renewAgentConnectionGrant,
   revokeAgentConnectionGrant,
 } from '../../src/services/agent-connection-grant.service.js';
+import { admitAgentGrantAssertion } from '../../src/services/agent-connection-grant-policy.service.js';
+import { lockAndAssertAuthenticationEpochShared } from '../../src/services/authentication-epoch.service.js';
 import { resolveConfidentialDelegation } from '../../src/services/confidential-delegation.service.js';
 import { verifyConfidentialSubjectToken } from '../../src/services/confidential-token-exchange.service.js';
 
@@ -269,5 +271,33 @@ describe.skipIf(!enabled)('agent connection grants', () => {
     await expect(renew(grant.grantHandle, requestId, nowSeconds * 1000)).rejects.toThrow();
     await db.confidentialDelegationMapping.update({ where, data: { enabled: true } });
     expect((await renew(grant.grantHandle, requestId, nowSeconds * 1000)).org?.teams).toContain(teamId);
+  });
+
+  it('serializes concurrent directory grant reads and grant renewals without deadlocking', async () => {
+    const requestId = randomUUID();
+    const grant = await issue(requestId);
+    const directoryRead = () =>
+      db.$transaction(async (tx) => {
+        await lockAndAssertAuthenticationEpochShared(
+          { userId: subjectId, domain: sourceDomain, credentialEpoch: 0 },
+          { prisma: tx },
+        );
+        return admitAgentGrantAssertion(
+          {
+            handle: grant.grantHandle, sourceDomain, subjectId, orgId, teamId,
+            tokenVersion: 0, twoFaEnabled: false, lock: true,
+          },
+          tx,
+          new Date(nowSeconds * 1000),
+        );
+      });
+    const results = await Promise.all([
+      directoryRead(),
+      renew(grant.grantHandle, requestId, nowSeconds * 1000, { touch: true }),
+      directoryRead(),
+    ]);
+    expect(results[0].id).toBe(grant.grantHandle);
+    expect(results[1].org?.teams).toContain(teamId);
+    expect(results[2].id).toBe(grant.grantHandle);
   });
 });

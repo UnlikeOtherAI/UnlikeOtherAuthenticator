@@ -32,6 +32,14 @@ export function validateSignatureStorageKey(key: string): string {
   return key;
 }
 
+export function validateDraftSignatureStorageKey(key: string): string {
+  const normalized = validateSignatureStorageKey(key);
+  if (!normalized.startsWith('sources/') && !normalized.startsWith('drafts/')) {
+    throw new AppError('BAD_REQUEST', 400, 'INVALID_SIGNATURE_STORAGE_KEY');
+  }
+  return normalized;
+}
+
 function isAlreadyExists(err: unknown): boolean {
   const value = err as { code?: unknown } | null;
   return value?.code === 'EEXIST' || value?.code === 409 || value?.code === 412;
@@ -84,7 +92,7 @@ export class FilesystemSignatureObjectStorage implements SignatureObjectStorage 
 
   public async deleteDraft(key: string): Promise<void> {
     try {
-      await rm(this.resolve(key));
+      await rm(this.resolve(validateDraftSignatureStorageKey(key)));
     } catch (err) {
       if ((err as { code?: unknown } | null)?.code === 'ENOENT') return;
       if (err instanceof AppError) throw err;
@@ -149,7 +157,7 @@ export class GcsSignatureObjectStorage implements SignatureObjectStorage {
     try {
       await this.storage
         .bucket(this.bucketName)
-        .file(validateSignatureStorageKey(key))
+        .file(validateDraftSignatureStorageKey(key))
         .delete({ ignoreNotFound: true });
     } catch (err) {
       if (err instanceof AppError) throw err;
@@ -177,6 +185,7 @@ export function createSignatureObjectStorage(env: Env = getEnv()): SignatureObje
         get: 'SIGNATURE_STORAGE_READ_FAILED',
         delete: 'SIGNATURE_STORAGE_DELETE_FAILED',
       },
+      validateDraftSignatureStorageKey,
     );
   }
   throw new AppError('INTERNAL', 500, 'SIGNATURE_STORAGE_DISABLED');

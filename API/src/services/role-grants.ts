@@ -55,6 +55,26 @@ export type UoaCapability = (typeof UOA_CAPABILITIES)[number];
 export const OWNER_ROLE = 'owner';
 
 /**
+ * The second fixed role, the opposite of `owner`: an external person admitted to the teams they were
+ * invited to as a guest, and to nothing else in the organisation. A domain opts in by naming it in
+ * BOTH `org_roles` and `team_roles`; validation refuses one without the other, and refuses it in
+ * `role_grants` and `member_invitable_team_roles`, because its semantics are structural:
+ *
+ *  - it holds no capability at any scope, whatever the table says (`roleHoldsCapability`);
+ *  - it is granted only by a manager's single, named team invitation — never by an invite link, a
+ *    bulk or org-level invitation, a role editor or any automatic join;
+ *  - the org role is `guest` exactly when the person joined the organisation through a guest
+ *    invitation and has not since been given a full team membership, which raises it to `member`;
+ *  - a guest membership is visible only to the product domain that owns the organisation. Readers
+ *    that cross product domains (`all_active_memberships`) never see it (`guest-membership.ts`).
+ *
+ * `TeamMember.isGuest`, reserved by the earlier membership design (§4.8), is not used: a flag on
+ * the team row alone would leave the org row saying `member`, and every product that reads only
+ * the org role would treat the guest as a full member.
+ */
+export const GUEST_ROLE = 'guest';
+
+/**
  * The non-owner role the default vocabulary names for an administrator, and the preferred landing
  * role for a demoted owner — see `resolveDemotedOwnerRole`. Not reserved: a domain may omit it.
  */
@@ -146,7 +166,15 @@ export function resolveRoleVocabulary(config: RoleGrantsConfig, scope: RoleGrant
 export function resolveDemotedOwnerRole(config: RoleGrantsConfig): string | null {
   const vocabulary = resolveOrgRoleVocabulary(config);
   if (vocabulary.includes(DEFAULT_DEMOTED_OWNER_ROLE)) return DEFAULT_DEMOTED_OWNER_ROLE;
-  return vocabulary.find((role) => role !== OWNER_ROLE) ?? null;
+  return vocabulary.find((role) => role !== OWNER_ROLE && role !== GUEST_ROLE) ?? null;
+}
+
+/** Whether this domain opted into guests. Validation guarantees both vocabularies agree. */
+export function domainAllowsGuests(config: RoleGrantsConfig): boolean {
+  return (
+    resolveOrgRoleVocabulary(config).includes(GUEST_ROLE) &&
+    resolveTeamRoleVocabulary(config).includes(GUEST_ROLE)
+  );
 }
 
 /**
@@ -199,7 +227,7 @@ export function roleHoldsCapability(
   role: string | null | undefined,
   capability: string,
 ): boolean {
-  if (!role) return false;
+  if (!role || role === GUEST_ROLE) return false;
   if (role === OWNER_ROLE) return true;
   return grants[scope]?.[role]?.includes(capability) === true;
 }

@@ -421,7 +421,7 @@ describe('Organisation service: organisation CRUD', () => {
     });
     expect(prisma.organisation.findMany).toHaveBeenCalledWith(
       expect.objectContaining({
-        where: { domain: 'acme.example.com' },
+        where: { domain: 'acme.example.com', lifecycleStatus: 'ACTIVE' },
         take: 2,
       }),
     );

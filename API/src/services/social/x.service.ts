@@ -50,6 +50,7 @@ export async function getXProfileFromCode(params: {
         'content-type': 'application/x-www-form-urlencoded',
       },
       body,
+      signal: AbortSignal.timeout(15_000),
     });
   } catch {
     throw new AppError('UNAUTHORIZED', 401, 'X_TOKEN_EXCHANGE_FAILED');
@@ -65,7 +66,7 @@ export async function getXProfileFromCode(params: {
   url.searchParams.set('user.fields', 'confirmed_email,name,profile_image_url');
   let userResponse: Response;
   try {
-    userResponse = await fetch(url, { headers: { authorization: `Bearer ${accessToken}` } });
+    userResponse = await fetch(url, { headers: { authorization: `Bearer ${accessToken}` }, signal: AbortSignal.timeout(15_000) });
   } catch {
     throw new AppError('UNAUTHORIZED', 401, 'X_USERINFO_FAILED');
   }

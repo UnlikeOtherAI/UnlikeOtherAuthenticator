@@ -31,8 +31,11 @@ export function registerMachineRoutes(app: FastifyInstance): void {
     routes.addHook('preHandler', configVerifier);
     routes.addHook('preHandler', requireDomainHashAuth);
     routes.addHook('preHandler', limiter);
-    routes.addHook('onSend', async (_request, reply, payload) => {
-      reply.header('Cache-Control', 'private, no-store'); return payload;
+    // Keep `onSend` synchronous (never `async`) so Fastify 5 finishes `onSendEnd` before
+    // `wrapThenable` inspects `reply.sent` / `headersSent`.
+    routes.addHook('onSend', (_request, reply, payload, done) => {
+      reply.header('Cache-Control', 'private, no-store');
+      done(null, payload);
     });
     const domain = (request: { config?: { domain: string } }) => request.config?.domain ?? machineRefused();
     routes.get('/capabilities', async () => machineCapabilities);

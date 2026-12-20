@@ -277,6 +277,9 @@ Landing at `/auth/team-invite-link/:token` requires the visitor to complete norm
 
 ### 4.8 Guests (G8) — deferred, shape reserved
 
+> **2026-12-17: guests shipped as the fixed `guest` role, not this flag.** See `Docs/brief.md`
+> §24.1d. `TeamMember.isGuest` stays unused.
+
 Slack's guest tiers are channel-based; UOA has no channels, so single- vs multi-channel guests cannot map faithfully. Rather than inventing semantics, reserve the minimal shape and defer:
 
 - `TeamMember.isGuest Boolean @default(false)` — a guest membership: excluded from org-wide member listings available to plain members, **not** auto-added to the org default team, echoed as `"guest": true` on the team claim so consuming apps can gate.

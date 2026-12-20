@@ -1,4 +1,5 @@
 import type { Prisma } from '@prisma/client';
+import { GUEST_ROLE } from './role-grants.js';
 
 import type { ProductTeamPolicy } from './product-team-policy.service.js';
 
@@ -33,6 +34,8 @@ export function pendingInviteStatusWhere(params: {
     acceptedAt: null,
     declinedAt: null,
     revokedAt: null,
+    team: { lifecycleStatus: 'ACTIVE' },
+    org: { lifecycleStatus: 'ACTIVE' },
     approvalStatus: params.includePendingApproval
       ? { in: ['NOT_REQUIRED', 'APPROVED', 'PENDING'] }
       : { in: ['NOT_REQUIRED', 'APPROVED'] },
@@ -83,6 +86,8 @@ export function pendingInviteWhereForCaller(params: {
       { email: params.email },
       pendingInviteStatusWhere({ now: params.now }),
       inviteOrgReach({ userId: params.userId, domain: params.domain, policy: params.policy }),
+      // A guest invitation is the owning product's to show; no other product offers it.
+      { OR: [{ teamRole: { not: GUEST_ROLE } }, { org: { domain: params.domain } }] },
     ],
   };
 }

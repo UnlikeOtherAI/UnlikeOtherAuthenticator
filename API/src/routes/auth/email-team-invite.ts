@@ -29,6 +29,10 @@ export function registerAuthEmailTeamInviteRoute(app: FastifyInstance): void {
       preHandler: [tokenConsumeRateLimiter, configVerifier],
     },
     async (request, reply) => {
+      reply
+        .header('Cache-Control', 'no-store, no-cache')
+        .header('Pragma', 'no-cache')
+        .header('Referrer-Policy', 'no-referrer');
       const { token, redirect_url } = QuerySchema.parse(request.query);
 
       if (!request.config || !request.configUrl) {
@@ -81,6 +85,10 @@ export function registerAuthEmailTeamInviteRoute(app: FastifyInstance): void {
       preHandler: [tokenConsumeRateLimiter, configVerifier],
     },
     async (request, reply) => {
+      reply
+        .header('Cache-Control', 'no-store, no-cache')
+        .header('Pragma', 'no-cache')
+        .header('Referrer-Policy', 'no-referrer');
       const { token } = QuerySchema.parse(request.query);
 
       if (!request.config || !request.configUrl) {

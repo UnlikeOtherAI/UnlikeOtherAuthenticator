@@ -7,8 +7,10 @@ import { AppError } from '../../utils/errors.js';
 import {
   assertConfigDomainMatchesConfigUrl,
   validateConfigFields,
-  verifyConfigJwtSignature,
+  verifyConfigJwtSignatureWithKeyDomain,
 } from '../../services/config.service.js';
+import { containsSecretValue } from '../../services/config-secret-scan.service.js';
+import { normalizeDomain } from '../../utils/domain.js';
 import { readConfigJwtFromTrustedSource } from '../../services/config-jwt-source.service.js';
 import { applyDomainRedirectAllowlist } from '../../services/domain-redirect-allowlist.service.js';
 import { LOGIN_SESSION_AUDIENCE } from '../../config/constants.js';
@@ -155,9 +157,11 @@ export function registerAuthCallbackRoute(app: FastifyInstance): void {
 
       // Brief 22.1 + 22.4: fetch and verify config on each auth initiation.
       const configJwt = await readConfigJwtFromTrustedSource(configUrl);
-      const payload = await verifyConfigJwtSignature(configJwt, CONFIG_JWKS_URL);
+      const { payload, keyDomain } = await verifyConfigJwtSignatureWithKeyDomain(configJwt, CONFIG_JWKS_URL);
+      if (containsSecretValue(payload, SHARED_SECRET)) throw new AppError('BAD_REQUEST', 400, 'CONFIG_PAYLOAD_SECRET_REJECTED');
       const baseConfig = validateConfigFields(payload);
       assertConfigDomainMatchesConfigUrl(baseConfig.domain, configUrl);
+      if (keyDomain && normalizeDomain(keyDomain) !== normalizeDomain(baseConfig.domain)) throw new AppError('BAD_REQUEST', 400, 'CONFIG_KEY_DOMAIN_MISMATCH');
       assertSocialProviderAllowed({ config: baseConfig, provider });
 
       // Mirror configVerifier (which doesn't run here — the provider redirect is unauthenticated
@@ -312,7 +316,7 @@ export function registerAuthCallbackRoute(app: FastifyInstance): void {
             },
           );
           autoSelectedTeam = resolveAutoSelectedTeam(choices);
-          if (socialState.machine_request_id || socialState.machine_management || shouldPresentTeamChooser(choices, autoSelectedTeam)) {
+          if (socialState.machine_request_id || socialState.machine_management || socialState.management_org_id || shouldPresentTeamChooser(choices, autoSelectedTeam)) {
             const loginToken = await signLoginSession({
               userId,
               credentialEpoch,
@@ -449,7 +453,7 @@ export function registerAuthCallbackRoute(app: FastifyInstance): void {
         }
         u.searchParams.set('login_token', outcome.loginToken);
         if (socialState.team_hint) u.searchParams.set('team_hint', socialState.team_hint);
-        u.searchParams.set('flow', socialState.management_org_id ? 'organisation_management' : 'team_chooser');
+        u.searchParams.set('flow', 'team_chooser');
         if (socialState.management_org_id) u.searchParams.set('management_org_id', socialState.management_org_id);
         if (socialState.machine_request_id) u.searchParams.set('machine_request_id', socialState.machine_request_id);
         if (socialState.machine_management) u.searchParams.set('machine_management', 'true');

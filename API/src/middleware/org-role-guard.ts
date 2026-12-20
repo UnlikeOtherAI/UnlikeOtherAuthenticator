@@ -10,6 +10,7 @@ import {
 } from '../services/authentication-epoch.service.js';
 import { agentGrantOrgContext, getActiveClientOrgContext } from '../services/org-context.service.js';
 import { normalizeDomain } from '../utils/domain.js';
+import { GUEST_ROLE } from '../services/role-grants.js';
 import { getEnv } from '../config/env.js';
 
 function resolveDomainFromRequest(request: FastifyRequest): string {
@@ -169,6 +170,7 @@ async function resolveSubjectAssertionClaims(
     sourceDomain,
     audience: ORG_SUBJECT_ASSERTION_AUDIENCE,
     ...(teamAvatarUploadAudience ? { teamAvatarUploadAudience } : {}),
+    twoFaEnabled: request.config?.['2fa_enabled'] === true,
     allowAgentGrant: request.method === 'GET' && [
       '/org/me',
       '/org/organisations/:orgId/teams/:teamId',
@@ -303,6 +305,12 @@ function assertRequiredOrgRole(
     if (!memberOrgId || memberOrgId !== orgId) {
       throw new AppError('FORBIDDEN', 403, 'INSUFFICIENT_ORG_ROLE');
     }
+  }
+
+  // An org guest stands in the teams it was invited to and nowhere else in the organisation: no
+  // roster, team list, self-join or management route answers it (role-grants.ts GUEST_ROLE).
+  if (orgId && claims.org?.org_role === GUEST_ROLE) {
+    throw new AppError('FORBIDDEN', 403, 'INSUFFICIENT_ORG_ROLE');
   }
 }
 

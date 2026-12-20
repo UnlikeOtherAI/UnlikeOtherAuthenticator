@@ -31,7 +31,9 @@ export async function fundSmsStanding(input: { request: BillingSmsStandingHoldRe
   await authorizeBillingCustomerAction({ credential: input.credential, actor,
     organisationId: body.organisation_id, teamId: body.team_id, userId: body.user_id,
     authorityScope: 'TEAM', operation: BILLING_CUSTOMER_ACTION.SMS_INBOUND_FUND, request: body }, { prisma });
-  const paid = await readSmsNumber({ product: body.product, resource_id: body.number_id, credential: input.credential }, deps);
+  const paid = await readSmsNumber({ product: body.product, resource_id: body.number_id,
+    credential: input.credential, expectedOrganisationId: body.organisation_id,
+    subject: { teamId: body.team_id, userId: body.user_id } }, deps);
   if (!paid.acquisition_authorized || paid.organisation_id !== body.organisation_id || paid.state !== 'active') {
     throw new AppError('BAD_REQUEST', 409, 'BILLING_SMS_NUMBER_NOT_ACTIVE');
   }

@@ -45,7 +45,7 @@ export const authEndpoints: EndpointSchema[] = [
     method: 'POST',
     path: '/auth/login',
     description:
-      'Email/password login. Refused with 403 unless the signed config lists "email_password" in enabled_auth_methods. team_selection="auto" may return the chooser; "off" suppresses it. A server-recognized product still resolves its mandatory exact team before 2FA, applies that Organisation policy strongest-wins, and fails closed on ambiguous placement.',
+      'Email/password login. HTTP 429 includes Retry-After in seconds. Refused with 403 unless the signed config lists "email_password" in enabled_auth_methods. team_selection="auto" may return the chooser; "off" suppresses it. A server-recognized product still resolves its mandatory exact team before 2FA, applies that Organisation policy strongest-wins, and fails closed on ambiguous placement.',
     auth: 'config_url query param',
     query: {
       management_org_id: 'Optional exact organisation hint for UOA fresh owner reauthentication; grants no authority and holds the chooser even for one team',
@@ -339,7 +339,7 @@ export const authEndpoints: EndpointSchema[] = [
     method: 'POST',
     path: '/auth/reset-password/request',
     description:
-      'Initiate password reset (no enumeration). The optional sign-in context is copied into the emailed link so the sign-in shown after the reset can finish; an invalid value is dropped and never changes the response.',
+      'Initiate password reset (no enumeration). HTTP 429 includes Retry-After in seconds. The optional sign-in context is copied into the emailed link so the sign-in shown after the reset can finish; an invalid value is dropped and never changes the response.',
     auth: 'config_url query param',
     query: {
       config_url: 'string (required)',
@@ -350,7 +350,7 @@ export const authEndpoints: EndpointSchema[] = [
       state: 'string (optional, ≤2048) — opaque relying-party value, echoed on the final redirect',
     },
     body: { email: 'string (required)' },
-    response: { message: '"We sent instructions to your email" (always)' },
+    response: { message: 'Generic acknowledgement only. Delivery is not confirmed.' },
   },
   {
     method: 'POST',
@@ -462,7 +462,7 @@ export const authEndpoints: EndpointSchema[] = [
   {
     method: 'POST',
     path: '/2fa/verify',
-    description: 'Verify TOTP 2FA code during login',
+    description: 'Verify TOTP 2FA code during login. HTTP 429 includes Retry-After in seconds.',
     auth: 'config_url query param',
     body: { twofa_token: 'string (required)', code: 'string (required) — 6-digit TOTP' },
     response: {
@@ -475,7 +475,7 @@ export const authEndpoints: EndpointSchema[] = [
   {
     method: 'POST',
     path: '/2fa/reset/request',
-    description: 'Initiate 2FA reset via email',
+    description: 'Initiate 2FA reset via email. HTTP 429 includes Retry-After in seconds.',
     auth: 'config_url query param',
     body: { email: 'string (required)' },
   },

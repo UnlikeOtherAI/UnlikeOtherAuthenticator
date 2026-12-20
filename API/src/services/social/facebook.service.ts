@@ -44,7 +44,7 @@ async function exchangeCodeForAccessToken(params: {
 
   let res: Response;
   try {
-    res = await fetch(u, { method: 'GET' });
+    res = await fetch(u, { method: 'GET', signal: AbortSignal.timeout(15_000) });
   } catch {
     throw new AppError('UNAUTHORIZED', 401, 'FACEBOOK_TOKEN_EXCHANGE_FAILED');
   }
@@ -74,7 +74,7 @@ async function fetchFacebookUserInfo(params: { accessToken: string }): Promise<u
 
   let res: Response;
   try {
-    res = await fetch(u, { method: 'GET', headers: { authorization: `Bearer ${params.accessToken}` } });
+    res = await fetch(u, { method: 'GET', headers: { authorization: `Bearer ${params.accessToken}` }, signal: AbortSignal.timeout(15_000) });
   } catch {
     throw new AppError('UNAUTHORIZED', 401, 'FACEBOOK_USERINFO_FAILED');
   }

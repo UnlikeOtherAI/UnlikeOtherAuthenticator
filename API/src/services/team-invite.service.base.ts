@@ -1,7 +1,8 @@
 import type { PrismaClient } from '@prisma/client';
 import { requireFundedInvitation } from './billing-invitation-seat.service.js';
 import type { ClientConfig } from './config.service.js';
-import type { InviterLabelPrisma } from './invite-inviter-label.service.js';
+import type { InviterLabelPrisma, InviterLabelRow } from './invite-inviter-label.service.js';
+import type { OrgAuditLogPrisma } from './org-audit-log.service.js';
 
 import { TEAM_INVITE_TTL_MS } from '../config/constants.js';
 import { getEnv, requireEnv } from '../config/env.js';
@@ -21,12 +22,21 @@ import { normalizeTeamRole } from './team.service.base.js';
 
 export type InvitePrisma = PrismaClient;
 
-export type InviteDeliveryQueue = (inviteId: string, deliver: (prisma: InvitePrisma) => Promise<void>) => void;
+export type InviteDeliveryContext = {
+  inviterName?: string | null;
+};
+
+export type InviteDeliveryQueue = (
+  inviteId: string,
+  deliver: (prisma: InvitePrisma, context?: InviteDeliveryContext) => Promise<void>,
+  inviter?: InviterLabelRow,
+) => void;
 
 export type InviteDeps = {
   afterCommit?: InviteDeliveryQueue;
   env?: ReturnType<typeof getEnv>;
   prisma?: InvitePrisma;
+  auditPrisma?: OrgAuditLogPrisma;
   /** Reads the inviter's display name for the e-mail; the admin connection when absent. */
   inviterPrisma?: InviterLabelPrisma;
   now?: () => Date;
@@ -71,6 +81,7 @@ export const TEAM_INVITE_SELECT = {
   email: true,
   inviteName: true,
   teamRole: true,
+  clientReference: true,
   redirectUrl: true,
   invitedByUserId: true,
   invitedByName: true,
@@ -146,12 +157,29 @@ export const ACTIONABLE_TEAM_INVITE_WHERE = {
  * The database mirrors only the second rule (`team_invites_team_role_check`: `team_role <>
  * 'owner'`), because the first is per-domain configuration the database cannot see.
  */
-export function normalizeInviteGrantRole(value: string | undefined, config: ClientConfig): string {
-  const role = normalizeTeamRole(value, config);
+export function normalizeInviteGrantRole(
+  value: string | undefined,
+  config: ClientConfig,
+  options: { allowGuest?: boolean } = {},
+): string {
+  const role = normalizeTeamRole(value, config, options);
   if (role === OWNER_ROLE) {
     throw new AppError('BAD_REQUEST', 400);
   }
   return role;
+}
+
+/**
+ * The inviting product's opaque reference for a named invitation (`team_invites.client_reference`).
+ * Bounded like the database check; blank means none.
+ */
+export function normalizeClientReference(value?: string): string | null {
+  const trimmed = value?.trim();
+  if (!trimmed) return null;
+  if (trimmed.length > 200) {
+    throw new AppError('BAD_REQUEST', 400);
+  }
+  return trimmed;
 }
 
 export function normalizeInviteName(value?: string): string | null {

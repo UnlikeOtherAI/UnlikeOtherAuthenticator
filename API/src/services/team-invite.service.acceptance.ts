@@ -1,10 +1,13 @@
 import { assertEntryTeam } from './entry-team-interface.service.js';
-import { requireIdentityEmail } from './entity-lifecycle.service.js';
+import { isActiveUser, requireIdentityEmail } from './entity-lifecycle.service.js';
 import type { Prisma } from '@prisma/client';
 import type { ClientConfig } from './config.service.js';
+import { inviteOrgReach } from './pending-invite-scope.service.js';
+import { resolveProductTeamPolicy, type ProductTeamPolicyPrisma } from './product-team-policy.service.js';
 
 import { AppError } from '../utils/errors.js';
 import { ensureOrgRole, parseOrgFeatureRoles, parseOrgLimit } from './organisation.service.base.js';
+import { GUEST_ROLE } from './role-grants.js';
 import {
   normalizeTeamRole,
   parseMaxMembersPerTeam,
@@ -58,10 +61,16 @@ export async function acceptTeamInviteWithinTransaction(params: {
       revokedAt: true,
       expiresAt: true,
       approvalStatus: true,
+      team: {
+        select: {
+          lifecycleStatus: true,
+        },
+      },
       org: {
         select: {
           id: true,
           domain: true,
+          lifecycleStatus: true,
         },
       },
     },
@@ -71,7 +80,11 @@ export async function acceptTeamInviteWithinTransaction(params: {
     throw new AppError('BAD_REQUEST', 400);
   }
   await assertEntryTeam(params.config, invite, params.prisma);
-  if (invite.revokedAt) {
+  if (
+    invite.revokedAt ||
+    (invite.team?.lifecycleStatus && invite.team.lifecycleStatus !== 'ACTIVE') ||
+    (invite.org?.lifecycleStatus && invite.org.lifecycleStatus !== 'ACTIVE')
+  ) {
     throw new AppError('BAD_REQUEST', 400, 'INVITE_INVALID');
   }
 
@@ -107,10 +120,10 @@ export async function acceptTeamInviteWithinTransaction(params: {
   assertTeamInviteTransition({ transition: 'accept', invite, now: params.now });
 
   const user = await params.prisma.user.findUnique({
-    where: { lifecycleStatus: 'ACTIVE', id: params.userId },
-    select: { id: true, email: true, name: true },
+    where: { id: params.userId },
+    select: { id: true, email: true, name: true, lifecycleStatus: true, accountExpiresAt: true },
   });
-  if (!user) {
+  if (!user || !isActiveUser(user, params.now)) {
     throw new AppError('BAD_REQUEST', 400);
   }
 
@@ -129,6 +142,14 @@ export async function acceptTeamInviteWithinTransaction(params: {
   }
 
   ensureOrgRole('member', parseOrgFeatureRoles(params.config));
+  // A stored `guest` role was granted by a manager's named invitation; it is valid here only while
+  // the domain still names it.
+  const teamRole = normalizeTeamRole(invite.teamRole, params.config, { allowGuest: true });
+  const isGuestInvite = teamRole === GUEST_ROLE;
+  // The org role a new or re-added org membership starts with. An ACTIVE one is never touched here:
+  // a full team membership lifts an org guest to `member` in the database
+  // (migration 20261220190000_team_guest_role), and a guest invitation never lowers anyone.
+  const joiningOrgRole = isGuestInvite ? GUEST_ROLE : 'member';
   await lockTeamMembershipRows(
     {
       userId: params.userId,
@@ -155,7 +176,7 @@ export async function acceptTeamInviteWithinTransaction(params: {
       teamId: invite.teamId,
       userId: params.userId,
     },
-    select: { id: true, status: true },
+    select: { id: true, status: true, teamRole: true },
   });
 
   // DEACTIVATED is an administrative suspension (design §4.1/§4.5): only
@@ -185,16 +206,16 @@ export async function acceptTeamInviteWithinTransaction(params: {
       data: {
         orgId: invite.orgId,
         userId: params.userId,
-        role: 'member',
+        role: joiningOrgRole,
       },
       select: { id: true },
     });
   } else if (existingMembershipInOrganisation.status === 'REMOVED') {
-    // The invitation grants the default member role. A role held before removal (admin, owner,
-    // a custom role) is never silently restored; an owner re-grants it deliberately.
+    // The invitation grants the default member role (or guest). A role held before removal (admin,
+    // owner, a custom role) is never silently restored; an owner re-grants it deliberately.
     await params.prisma.orgMember.update({
       where: { id: existingMembershipInOrganisation.id },
-      data: { role: 'member', status: 'ACTIVE', statusChangedAt: params.now },
+      data: { role: joiningOrgRole, status: 'ACTIVE', statusChangedAt: params.now },
       select: { id: true },
     });
     await writeInviteAuditLog(params.prisma, {
@@ -205,7 +226,7 @@ export async function acceptTeamInviteWithinTransaction(params: {
       targetId: existingMembershipInOrganisation.id,
       metadata: {
         userId: params.userId,
-        role: 'member',
+        role: joiningOrgRole,
         previousRole: existingMembershipInOrganisation.role,
         previousStatus: 'REMOVED',
         via: 'invite',
@@ -236,7 +257,6 @@ export async function acceptTeamInviteWithinTransaction(params: {
     }
   }
 
-  const teamRole = normalizeTeamRole(invite.teamRole, params.config);
   if (!existingTeamMembership) {
     await params.prisma.teamMember.create({
       data: {
@@ -267,11 +287,35 @@ export async function acceptTeamInviteWithinTransaction(params: {
         inviteId: invite.id,
       },
     });
+  } else if (existingTeamMembership.teamRole === GUEST_ROLE && !isGuestInvite) {
+    // A full invitation into a team where the person is a guest upgrades them; the org role
+    // follows in the database. Every other ACTIVE role is kept, below.
+    await params.prisma.teamMember.update({
+      where: { id: existingTeamMembership.id },
+      data: { teamRole },
+      select: { id: true },
+    });
+    await writeInviteAuditLog(params.prisma, {
+      orgId: invite.orgId,
+      actorUserId: params.userId,
+      action: 'team_member.role_changed',
+      targetType: 'team_member',
+      targetId: existingTeamMembership.id,
+      metadata: {
+        teamId: invite.teamId,
+        userId: params.userId,
+        teamRole,
+        previousTeamRole: GUEST_ROLE,
+        via: 'invite',
+        inviteId: invite.id,
+      },
+    });
   }
 
   // Every row is now ACTIVE or the call has already refused; this re-reads the committed state
   // under the locks taken above so a concurrent lifecycle write cannot slip between.
-  // An ACTIVE row keeps its existing role — accepting an invite never overwrites it.
+  // An ACTIVE row keeps its existing role — accepting an invite never overwrites it, except the
+  // guest upgrade above.
   //
   // Deliberately domain-agnostic, because the paragraph at the top of this
   // function is only true if it is: an organisation founded through one product
@@ -313,34 +357,45 @@ export async function declineTeamInviteForUser(params: {
   userId: string;
   config: ClientConfig;
   now: Date;
+  skipOrgReach?: boolean;
 }): Promise<void> {
-  const invite = await params.prisma.teamInvite.findUnique({
-    where: { id: params.teamInviteId },
-    select: {
-      id: true,
-      email: true,
-      acceptedAt: true,
-      declinedAt: true,
-      revokedAt: true,
-      expiresAt: true,
-      approvalStatus: true,
-    },
-  });
+  const inviteSelect = {
+    id: true,
+    email: true,
+    acceptedAt: true,
+    declinedAt: true,
+    revokedAt: true,
+    expiresAt: true,
+    approvalStatus: true,
+  } as const;
+  const invite = params.skipOrgReach
+    ? await params.prisma.teamInvite.findUnique({ where: { id: params.teamInviteId }, select: inviteSelect })
+    : await params.prisma.teamInvite.findFirst({
+        where: {
+          AND: [
+            { id: params.teamInviteId },
+            inviteOrgReach({
+              userId: params.userId,
+              domain: params.config.domain,
+              policy: await resolveProductTeamPolicy(
+                { domain: params.config.domain },
+                { prisma: params.prisma as unknown as ProductTeamPolicyPrisma },
+              ),
+            }),
+          ],
+        },
+        select: inviteSelect,
+      });
 
-  if (!invite || invite.revokedAt || invite.acceptedAt) {
+  if (!invite || invite.revokedAt || invite.acceptedAt || invite.approvalStatus === 'PENDING') {
     throw new AppError('BAD_REQUEST', 400);
   }
 
-  // The invite's org may have been created by another UOA-integrated product: one organisation is
-  // usable from every product, so the org's ORIGIN domain is not a predicate here. Declining is
-  // bound by the invitee's own identity — the email match below against the already-verified
-  // userId — which is the only thing that ever made this call the invitee's to make.
-
   const user = await params.prisma.user.findUnique({
-    where: { lifecycleStatus: 'ACTIVE', id: params.userId },
-    select: { email: true },
+    where: { id: params.userId },
+    select: { email: true, lifecycleStatus: true, accountExpiresAt: true },
   });
-  if (!user || requireIdentityEmail(user.email).toLowerCase() !== invite.email.toLowerCase()) {
+  if (!user || !isActiveUser(user, params.now) || requireIdentityEmail(user.email).toLowerCase() !== invite.email.toLowerCase()) {
     throw new AppError('BAD_REQUEST', 400);
   }
 
@@ -349,13 +404,15 @@ export async function declineTeamInviteForUser(params: {
     return;
   }
 
-  // Everything the shared policy still refuses at this point — in practice a DENIED invite, which
-  // `pendingInviteStatusWhere` never surfaces to an invitee, so this is a floor rather than a gate.
   assertTeamInviteTransition({ transition: 'decline', invite, now: params.now });
 
   await params.prisma.teamInvite.update({
     where: { id: invite.id },
     data: { declinedAt: params.now },
     select: { id: true },
+  });
+  await params.prisma.verificationToken.updateMany({
+    where: { teamInviteId: invite.id, usedAt: null },
+    data: { usedAt: params.now },
   });
 }

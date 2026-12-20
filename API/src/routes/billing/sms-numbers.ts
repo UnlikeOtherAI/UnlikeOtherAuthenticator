@@ -39,8 +39,12 @@ export function registerSmsNumberRoutes(app: FastifyInstance): void {
     await verifySmsActor({ subject: request.body, credential: request.billingAppKey,
       actorToken: readBillingActorHeader(request.headers['x-uoa-actor']), endpoint: BILLING_SMS_PATHS.numberStatus });
     assertCanManageRecurringAddonScope(await resolveBillingFundingViewer(smsSubject(request.body)), 'ORGANISATION');
-    const result = await readSmsNumber({ ...request.body, credential: request.billingAppKey },
-      { provider: configuredSmsProvider() });
+    const result = await readSmsNumber({
+      ...request.body,
+      credential: request.billingAppKey,
+      expectedOrganisationId: request.body.organisation_id,
+      subject: { teamId: request.body.team_id, userId: request.body.user_id },
+    }, { provider: configuredSmsProvider() });
     if (result.organisation_id !== request.body.organisation_id) throw new AppError('NOT_FOUND', 404);
     reply.header('Cache-Control', 'private, no-store');
     return result;

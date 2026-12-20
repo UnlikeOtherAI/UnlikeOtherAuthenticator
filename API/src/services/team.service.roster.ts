@@ -1,5 +1,5 @@
 import { teamTelephoneNumbers } from './telephone-directory.service.js';
-import type { MembershipStatus } from '@prisma/client';
+import type { MembershipStatus, PrismaClient } from '@prisma/client';
 import { createHash } from 'node:crypto';
 
 import type { ClientConfig } from './config.service.js';
@@ -15,18 +15,22 @@ import {
 import {
   assertDatabaseEnabled,
   getEnv,
+  getOrganisationMember,
   getPrisma,
-  hasTeamCapability,
   memberAvatarImageUrl,
-  requireTeamCapability,
-  resolveAndAuthorizeTeamOrg,
   resolveOrgActor,
+  resolveOrganisation,
   toListLimit,
+  visibleTeamWhere,
   type OrgActorProvenance,
   type OrgServiceDeps,
   type OrgServicePrisma,
 } from './team.service.base.js';
-import { resolveTeamRoleVocabulary } from './role-grants.js';
+import {
+  resolveRoleGrants,
+  resolveTeamRoleVocabulary,
+  roleHoldsCapability,
+} from './role-grants.js';
 
 const TEAM_ROSTER_SELECT = {
   id: true,
@@ -152,25 +156,71 @@ async function resolveTeamRosterAccess(
     orgId: string;
     teamId: string;
     actorUserId: string | undefined;
-    config: ClientConfig;
   },
 ) {
-  const org = await resolveAndAuthorizeTeamOrg(prisma, {
-    orgId: params.orgId,
-    actorUserId: params.actorUserId,
-  });
+  const org = await resolveOrganisation(prisma, { orgId: params.orgId });
+  let actorOrgRole: string | undefined;
+  if (params.actorUserId) {
+    const actorMembership = await getOrganisationMember(
+      prisma,
+      { orgId: org.id, userId: params.actorUserId },
+      { activeOnly: true },
+    );
+    if (!actorMembership) {
+      throw new AppError('FORBIDDEN', 403);
+    }
+    actorOrgRole = actorMembership.role;
+  }
   const team = await prisma.team.findFirst({
-    where: { id: params.teamId, orgId: org.id },
+    where: {
+      id: params.teamId,
+      orgId: org.id,
+      lifecycleStatus: 'ACTIVE',
+      ...visibleTeamWhere(params.actorUserId),
+    },
     select: { id: true },
   });
   if (!team) throw new AppError('NOT_FOUND', 404);
 
-  return { org, team };
+  return { org, team, actorOrgRole };
+}
+
+async function canManageTeamRoster(
+  prisma: OrgServicePrisma,
+  params: {
+    teamId: string;
+    actorUserId: string | undefined;
+    actorOrgRole: string | undefined;
+    config: ClientConfig;
+  },
+): Promise<boolean> {
+  if (!params.actorUserId) return true;
+  const grants = resolveRoleGrants(params.config);
+  if (roleHoldsCapability(grants, 'org', params.actorOrgRole, 'members.manage')) {
+    return true;
+  }
+  const actorTeamMembership = await prisma.teamMember.findFirst({
+    where: {
+      teamId: params.teamId,
+      userId: params.actorUserId,
+      status: 'ACTIVE',
+      user: { lifecycleStatus: 'ACTIVE' },
+      team: { lifecycleStatus: 'ACTIVE', org: { lifecycleStatus: 'ACTIVE' } },
+    },
+    select: { teamRole: true },
+  });
+  return roleHoldsCapability(grants, 'team', actorTeamMembership?.teamRole, 'members.manage');
 }
 
 async function teamRosterPermissions(
   prisma: OrgServicePrisma,
-  params: { orgId: string; teamId: string; actorUserId: string | undefined; config: ClientConfig },
+  params: {
+    teamId: string;
+    actorUserId: string | undefined;
+    actorOrgRole: string | undefined;
+    config: ClientConfig;
+    agentGrantReadOnly?: boolean;
+  },
 ): Promise<TeamRosterPermissions> {
   const teamRoleOptions = resolveTeamRoleVocabulary(params.config).filter((role) => role !== 'owner');
   // Backend mode is intentionally true here: the domain pairing is the actor and
@@ -186,7 +236,17 @@ async function teamRosterPermissions(
     };
   }
 
-  const canManage = await hasTeamCapability(prisma, 'members.manage', params);
+  const canManage = await canManageTeamRoster(prisma, params);
+  if (params.agentGrantReadOnly) {
+    return {
+      addMember: false,
+      changeMemberRole: false,
+      removeMember: false,
+      viewMemberEmail: canManage,
+      searchMemberCandidates: false,
+      teamRoleOptions: [],
+    };
+  }
   return {
     addMember: canManage,
     changeMemberRole: canManage,
@@ -211,25 +271,32 @@ export async function listTeamMembers(
     direction?: RosterDirection;
     status?: MembershipStatus | 'all';
     subjectIds?: string[];
+    agentGrantReadOnly?: boolean;
+    /** Skip the BYPASSRLS `user_telephones` lookup when the caller does not render phone numbers. */
+    includeTelephones?: boolean;
   },
-  deps?: OrgServiceDeps,
+  deps?: OrgServiceDeps & {
+    telephonePrisma?: Pick<PrismaClient, 'userTelephone'>;
+    /** Reports the tenant-visible active user IDs eligible for post-transaction telephone enrichment. */
+    onEligibleTelephoneUserIds?: (userIds: string[]) => void;
+  },
 ): Promise<TeamRosterPage> {
   const env = deps?.env ?? getEnv();
   assertDatabaseEnabled(env);
 
   const actorUserId = resolveOrgActor(params);
   const prisma = deps?.prisma ?? (getPrisma() as unknown as OrgServicePrisma);
-  const { org, team } = await resolveTeamRosterAccess(prisma, {
+  const { org, team, actorOrgRole } = await resolveTeamRosterAccess(prisma, {
     orgId: params.orgId,
     teamId: params.teamId,
     actorUserId,
-    config: params.config,
   });
   const permissions = await teamRosterPermissions(prisma, {
-    orgId: org.id,
     teamId: team.id,
     actorUserId,
+    actorOrgRole,
     config: params.config,
+    agentGrantReadOnly: params.agentGrantReadOnly,
   });
 
   const limit = toListLimit(params.limit);
@@ -286,8 +353,17 @@ export async function listTeamMembers(
     secret: env.SHARED_SECRET,
   });
 
-  const telephones = await teamTelephoneNumbers({ orgId: org.id, teamId: team.id, actorUserId,
-    userIds: displayRows.filter((row) => row.status === 'ACTIVE' && usersById.has(row.userId)).map((row) => row.userId) });
+  const activeVisibleUserIds = displayRows
+    .filter((row) => row.status === 'ACTIVE' && usersById.has(row.userId))
+    .map((row) => row.userId);
+  deps?.onEligibleTelephoneUserIds?.(activeVisibleUserIds);
+  const telephones =
+    params.includeTelephones !== false && activeVisibleUserIds.length > 0 && actorUserId
+      ? await teamTelephoneNumbers(
+          { orgId: org.id, teamId: team.id, actorUserId, userIds: activeVisibleUserIds },
+          deps?.telephonePrisma ? { prisma: deps.telephonePrisma } : undefined,
+        )
+      : new Map<string, string>();
   return {
     data: displayRows.map((row) =>
       toTeamRosterMember(row, usersById.get(row.userId), org.domain, permissions.viewMemberEmail,
@@ -327,18 +403,21 @@ export async function findTeamMemberCandidates(
   const limit = Math.min(Math.max(Math.trunc(params.limit ?? 20), 1), 50);
   const actorUserId = resolveOrgActor(params);
   const prisma = deps?.prisma ?? (getPrisma() as unknown as OrgServicePrisma);
-  const { org, team } = await resolveTeamRosterAccess(prisma, {
+  const { org, team, actorOrgRole } = await resolveTeamRosterAccess(prisma, {
     orgId: params.orgId,
     teamId: params.teamId,
     actorUserId,
-    config: params.config,
   });
-  await requireTeamCapability(prisma, 'members.manage', {
-    orgId: org.id,
-    teamId: team.id,
-    actorUserId,
-    config: params.config,
-  });
+  if (
+    !(await canManageTeamRoster(prisma, {
+      teamId: team.id,
+      actorUserId,
+      actorOrgRole,
+      config: params.config,
+    }))
+  ) {
+    throw new AppError('FORBIDDEN', 403);
+  }
 
   const binding = `team:${team.id}:candidates:${query.toLowerCase()}`;
   const direction = params.direction ?? 'forward';
@@ -349,6 +428,7 @@ export async function findTeamMemberCandidates(
     orgId: org.id,
     status: 'ACTIVE' as const,
     user: {
+      lifecycleStatus: 'ACTIVE' as const,
       AND: [
         {
           OR: [

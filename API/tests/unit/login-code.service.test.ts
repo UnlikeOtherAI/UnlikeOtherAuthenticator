@@ -115,7 +115,12 @@ describe('login-code.service', () => {
       );
 
       expect(prisma.verificationToken.updateMany).toHaveBeenCalledWith({
-        where: { userKey: 'jane@example.com', type: 'LOGIN_CODE', usedAt: null },
+        where: {
+          userKey: 'jane@example.com',
+          type: 'LOGIN_CODE',
+          configUrl: 'https://client.example.com/auth-config',
+          usedAt: null,
+        },
         data: { usedAt: new Date('2026-03-01T00:00:00.000Z') },
       });
       expect(prisma.verificationToken.create).toHaveBeenCalledWith({
@@ -167,6 +172,7 @@ describe('login-code.service', () => {
           tokenVersion: 0,
           userId: 'user-1',
           usedAt: null,
+          attemptCount: { lt: 5 },
           expiresAt: { gt: new Date('2026-03-01T00:05:00.000Z') },
         },
         data: { usedAt: new Date('2026-03-01T00:05:00.000Z') },
@@ -206,6 +212,7 @@ describe('login-code.service', () => {
           tokenVersion: 0,
           userId: 'user-1',
           usedAt: null,
+          attemptCount: { lt: 5 },
           expiresAt: { gt: expect.any(Date) },
         },
         data: { attemptCount: { increment: 1 } },

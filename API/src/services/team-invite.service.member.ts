@@ -13,6 +13,7 @@ import {
   resolveOrgActor,
   resolveOrganisation,
 } from './organisation.service.base.js';
+import { GUEST_ROLE } from './role-grants.js';
 import { memberInvitePermission } from './team-invite.service.permissions.js';
 import { buildUserIdentity } from './user-scope.service.js';
 import {
@@ -26,6 +27,7 @@ import {
   getEnv,
   hashEmailToken,
   issueInviteToken,
+  normalizeClientReference,
   normalizeEmail,
   normalizeInviteName,
   resolveBaseUrl,
@@ -65,7 +67,7 @@ export async function createMemberInvite(
     actorUserId: string;
     actor?: OrgActorProvenance;
     redirectUrl?: string;
-    invite: { email: string; name?: string; teamRole?: string };
+    invite: { email: string; name?: string; teamRole?: string; clientReference?: string };
   },
   deps?: InviteDeps & { sendTeamInviteEmail?: typeof sendTeamInviteEmail },
 ): Promise<{ status: 'ok' }> {
@@ -89,12 +91,22 @@ export async function createMemberInvite(
       })
     : undefined;
 
-  const { approvalStatus, teamRole } = await memberInvitePermission(prisma, {
+  const { approvalStatus, teamRole, manager } = await memberInvitePermission(prisma, {
     orgId: org.id, teamId: team.id, actorUserId: params.actorUserId,
     config: params.config, teamRole: params.invite.teamRole,
   });
   const email = normalizeEmail(params.invite.email);
   const inviteName = normalizeInviteName(params.invite.name);
+  const clientReference = normalizeClientReference(params.invite.clientReference);
+
+  // A reference names one invitation for its product. A retried create — the first may have
+  // committed before the response was lost — finds it and changes nothing.
+  if (clientReference && await prisma.teamInvite.findFirst({
+    where: { teamId: team.id, clientReference },
+    select: { id: true },
+  })) {
+    return { status: 'ok' };
+  }
 
   const identity = buildUserIdentity({
     userScope: params.config.user_scope,
@@ -107,11 +119,17 @@ export async function createMemberInvite(
   });
 
   if (existingUser) {
+    // A REMOVED row is a tombstone: inviting that person again is the re-add acceptance performs.
+    // An ACTIVE guest may still be invited to a full role, which acceptance turns into an upgrade.
     const existingTeamMembership = await prisma.teamMember.findFirst({
-      where: { teamId: team.id, userId: existingUser.id },
-      select: { id: true },
+      where: { teamId: team.id, userId: existingUser.id, status: { not: 'REMOVED' } },
+      select: { status: true, teamRole: true },
     });
-    if (existingTeamMembership) {
+    const upgradesGuest =
+      existingTeamMembership?.status === 'ACTIVE' &&
+      existingTeamMembership.teamRole === GUEST_ROLE &&
+      teamRole !== GUEST_ROLE;
+    if (existingTeamMembership && !upgradesGuest) {
       // Already a member — no invite to create, but the response must not say so.
       return { status: 'ok' };
     }
@@ -127,6 +145,9 @@ export async function createMemberInvite(
     where: { ...ACTIONABLE_TEAM_INVITE_WHERE, teamId: team.id, email },
     orderBy: { createdAt: 'desc' },
     select: {
+      id: true,
+      invitedByUserId: true,
+      teamRole: true,
       acceptedAt: true,
       declinedAt: true,
       revokedAt: true,
@@ -137,13 +158,24 @@ export async function createMemberInvite(
   const replacesExisting =
     decideTeamInviteTransition({ transition: 'create', invite: existingInvite, now }).kind ===
     'no-op';
-  if (replacesExisting) {
+  if (replacesExisting && existingInvite) {
+    // Non-managers may not silently revoke/replace an admin's or another member's actionable invite.
+    const canReplace =
+      manager ||
+      (existingInvite.invitedByUserId === params.actorUserId &&
+        existingInvite.approvalStatus === 'PENDING' &&
+        existingInvite.teamRole === teamRole);
+    if (!canReplace) {
+      return { status: 'ok' };
+    }
     await prisma.teamInvite.updateMany({
       where: { ...ACTIONABLE_TEAM_INVITE_WHERE, teamId: team.id, email },
       data: { revokedAt: now, revokedReason: 'REPLACED' },
     });
   }
 
+  // A concurrent create with the same reference loses on
+  // `team_invites_one_actionable_per_team_client_reference`; its retry then takes the early return.
   const invite = await prisma.teamInvite.create({
     data: {
       orgId: org.id,
@@ -151,10 +183,12 @@ export async function createMemberInvite(
       email,
       inviteName,
       teamRole,
+      clientReference,
       redirectUrl: redirectUrl ?? null,
       invitedByUserId: params.actorUserId,
       requestedByUserId: approvalStatus === 'PENDING' ? params.actorUserId : null,
       approvalStatus,
+      ...(replacesExisting && existingInvite ? { resendOfId: existingInvite.id } : {}),
       lastSentAt: now,
       expiresAt: computeInviteExpiresAt(now),
     },
@@ -162,7 +196,11 @@ export async function createMemberInvite(
   });
 
   if (approvalStatus === 'NOT_REQUIRED') {
-    const deliver = async (prisma: InvitePrisma) => {
+    const deliver = async (prisma: InvitePrisma, context?: { inviterName?: string | null }) => {
+      const inviterName =
+        context && 'inviterName' in context
+          ? (context.inviterName ?? undefined)
+          : ((await resolveInviterName(invite, { prisma: deps?.inviterPrisma })) ?? undefined);
       const token = await issueInviteToken({
         prisma,
         inviteId: invite.id,
@@ -193,11 +231,11 @@ export async function createMemberInvite(
         organisationName: org.name,
         teamName: team.name,
         inviteeName: inviteName ?? undefined,
-        inviterName: (await resolveInviterName(invite, { prisma: deps?.inviterPrisma })) ?? undefined,
+        inviterName,
         theme: extractEmailTheme(params.config),
       });
     };
-    if (deps?.afterCommit) deps.afterCommit(invite.id, deliver);
+    if (deps?.afterCommit) deps.afterCommit(invite.id, deliver, invite);
     else await deliver(prisma);
 
   }
@@ -210,7 +248,7 @@ export async function createMemberInvite(
     targetType: 'invite',
     targetId: invite.id,
     metadata: { teamId: team.id, approvalStatus },
-  });
+  }, { prisma: deps?.auditPrisma });
 
   return { status: 'ok' };
 }
@@ -224,8 +262,8 @@ async function findOrgInviteOrThrow(params: {
     where: { id: params.inviteId, orgId: params.orgId },
     select: {
       ...TEAM_INVITE_SELECT,
-      team: { select: { id: true, name: true } },
-      org: { select: { name: true, domain: true } },
+      team: { select: { id: true, name: true, lifecycleStatus: true } },
+      org: { select: { name: true, domain: true, lifecycleStatus: true } },
     },
   });
   if (!invite) {
@@ -254,6 +292,7 @@ export async function listPendingApprovalInvites(
     where: {
       ...ACTIONABLE_TEAM_INVITE_WHERE,
       orgId: org.id,
+      team: { lifecycleStatus: 'ACTIVE' },
       approvalStatus: 'PENDING',
       OR: [{ expiresAt: null }, { expiresAt: { gt: now } }],
     },
@@ -290,6 +329,9 @@ export async function approveInvite(
 
   const org = await resolveOrganisation(prisma, { orgId: params.orgId });
   const invite = await findOrgInviteOrThrow({ prisma, orgId: org.id, inviteId: params.inviteId });
+  if (invite.team.lifecycleStatus !== 'ACTIVE' || invite.org.lifecycleStatus !== 'ACTIVE') {
+    throw new AppError('BAD_REQUEST', 400);
+  }
 
   // Shared policy: only an unresolved, unexpired invite still awaiting approval. A revoked,
   // declined or accepted invite is no longer approvable — approving would email a link acceptance
@@ -312,7 +354,11 @@ export async function approveInvite(
     select: TEAM_INVITE_SELECT,
   });
 
-  const deliver = async (prisma: InvitePrisma) => {
+  const deliver = async (prisma: InvitePrisma, context?: { inviterName?: string | null }) => {
+    const inviterName =
+      context && 'inviterName' in context
+        ? (context.inviterName ?? undefined)
+        : ((await resolveInviterName(updated, { prisma: deps?.inviterPrisma })) ?? undefined);
     const token = await issueInviteToken({
       prisma,
       inviteId: updated.id,
@@ -343,11 +389,11 @@ export async function approveInvite(
       organisationName: invite.org.name,
       teamName: invite.team.name,
       inviteeName: updated.inviteName ?? undefined,
-      inviterName: (await resolveInviterName(updated, { prisma: deps?.inviterPrisma })) ?? undefined,
+      inviterName,
       theme: extractEmailTheme(params.config),
     });
   };
-  if (deps?.afterCommit) deps.afterCommit(updated.id, deliver);
+  if (deps?.afterCommit) deps.afterCommit(updated.id, deliver, updated);
   else await deliver(prisma);
 
   await auditOrg({
@@ -358,7 +404,7 @@ export async function approveInvite(
     targetType: 'invite',
     targetId: updated.id,
     metadata: { teamId: invite.team.id },
-  });
+  }, { prisma: deps?.auditPrisma });
 
   return toInviteRecord(updated, now, org.domain);
 }
@@ -405,7 +451,7 @@ export async function denyInvite(
     targetType: 'invite',
     targetId: updated.id,
     metadata: { teamId: invite.team.id },
-  });
+  }, { prisma: deps?.auditPrisma });
 
   return toInviteRecord(updated, now, org.domain);
 }

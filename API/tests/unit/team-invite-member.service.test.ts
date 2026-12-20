@@ -280,8 +280,8 @@ describe('member-initiated invites (Phase 4 Task 4)', () => {
     prisma.teamMember.findFirst.mockResolvedValue({ teamRole: 'member' });
     prisma.teamInvite.create.mockResolvedValue({ id: 'invite-4' });
     const config = makeConfig();
-    config.org_features!.team_roles = ['owner', 'member', 'guest'];
-    config.org_features!.member_invitable_team_roles = ['guest'];
+    config.org_features!.team_roles = ['owner', 'member', 'viewer'];
+    config.org_features!.member_invitable_team_roles = ['viewer'];
     const deps = inviteDeps(prisma);
 
     await createMemberInvite({
@@ -291,7 +291,7 @@ describe('member-initiated invites (Phase 4 Task 4)', () => {
     }, deps);
 
     expect(prisma.teamInvite.create).toHaveBeenCalledWith(expect.objectContaining({
-      data: expect.objectContaining({ teamRole: 'guest', approvalStatus: 'PENDING' }),
+      data: expect.objectContaining({ teamRole: 'viewer', approvalStatus: 'PENDING' }),
     }));
     expect(deps.sendTeamInviteEmail).not.toHaveBeenCalled();
   });
@@ -508,8 +508,8 @@ describe('invite approval workflow (Phase 4 Task 4)', () => {
       requestedByUserId: 'member-1',
       createdAt: new Date(),
       updatedAt: new Date(),
-      team: { id: 'team-1', name: 'Core Team' },
-      org: { name: 'Acme', domain: 'client.example.com' },
+      team: { id: 'team-1', name: 'Core Team', lifecycleStatus: 'ACTIVE' },
+      org: { name: 'Acme', domain: 'client.example.com', lifecycleStatus: 'ACTIVE' },
     };
     (prisma as unknown as { teamInvite: { findFirst: ReturnType<typeof vi.fn> } }).teamInvite.findFirst =
       vi.fn().mockResolvedValue(inviteRow);

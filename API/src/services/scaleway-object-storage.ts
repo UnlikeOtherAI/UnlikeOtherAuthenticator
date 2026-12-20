@@ -21,6 +21,7 @@ export class ScalewayPrivateObjectStorage {
     private readonly client: S3Client,
     private readonly validateKey: (key: string) => string,
     private readonly errors: PrivateObjectErrors,
+    private readonly validateDeleteKey?: (key: string) => string,
   ) {}
 
   public async putImmutable(
@@ -58,7 +59,7 @@ export class ScalewayPrivateObjectStorage {
   }
 
   public async deleteDraft(key: string): Promise<void> {
-    const normalized = this.validateKey(key);
+    const normalized = (this.validateDeleteKey ?? this.validateKey)(key);
     if (!this.errors.delete) throw new Error('Object deletion is disabled');
     try {
       await this.client.send(new DeleteObjectCommand({ Bucket: this.bucket, Key: normalized }));

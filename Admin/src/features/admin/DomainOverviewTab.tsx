@@ -35,9 +35,11 @@ export function DomainOverviewTab({ counts, domain, section = 'overview' }: Doma
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ['admin'] }),
   });
   const rotateSecret = useMutation({
+    gcTime: 0,
     mutationFn: (deliveryMode: 'email' | 'reveal') => adminService.rotateDomainSecret(domain.name, deliveryMode),
     onSuccess: (result) => {
       setRotateResult(result);
+      rotateSecret.reset();
       void queryClient.invalidateQueries({ queryKey: ['admin'] });
     },
     onError: (err) => setRotateError(err instanceof Error ? err.message : 'Rotation failed. Please try again.'),

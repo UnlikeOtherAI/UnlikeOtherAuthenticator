@@ -60,6 +60,7 @@ async function exchangeCodeForAccessToken(params: {
       method: 'POST',
       headers: { 'content-type': 'application/x-www-form-urlencoded' },
       body,
+      signal: AbortSignal.timeout(15_000),
     });
   } catch {
     throw new AppError('UNAUTHORIZED', 401, 'GOOGLE_TOKEN_EXCHANGE_FAILED');
@@ -90,6 +91,7 @@ async function fetchGoogleUserInfo(params: { accessToken: string }): Promise<unk
     res = await fetch(GOOGLE_USERINFO_URL, {
       method: 'GET',
       headers: { authorization: `Bearer ${params.accessToken}` },
+      signal: AbortSignal.timeout(15_000),
     });
   } catch {
     throw new AppError('UNAUTHORIZED', 401, 'GOOGLE_USERINFO_FAILED');

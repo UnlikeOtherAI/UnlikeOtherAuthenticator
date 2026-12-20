@@ -18,6 +18,7 @@ import {
   requireTeamCapability,
   resolveAndAuthorizeTeamOrg,
   resolveOrgActor,
+  visibleTeamWhere,
   type OrgServicePrisma,
 } from './team.service.base.js';
 import type { OrgActorProvenance } from './org-audit-log.service.js';
@@ -69,7 +70,7 @@ export async function requireDomainTeamId(
   if (!domain) throw new AppError('BAD_REQUEST', 400, 'MISSING_DOMAIN');
 
   const team = await prismaFor(deps).team.findFirst({
-    where: { id: params.teamId, org: { domain } },
+    where: { id: params.teamId, lifecycleStatus: 'ACTIVE', org: { domain, lifecycleStatus: 'ACTIVE' } },
     select: { id: true },
   });
   if (!team) throw new AppError('NOT_FOUND', 404, 'TEAM_NOT_FOUND');
@@ -115,7 +116,7 @@ export async function requireOrgTeamId(
   }
 
   const team = await deps.prisma.team.findFirst({
-    where: { id: params.teamId, orgId: org.id },
+    where: { id: params.teamId, orgId: org.id, lifecycleStatus: 'ACTIVE', ...visibleTeamWhere(actorUserId) },
     select: { id: true },
   });
   if (!team) throw new AppError('NOT_FOUND', 404);

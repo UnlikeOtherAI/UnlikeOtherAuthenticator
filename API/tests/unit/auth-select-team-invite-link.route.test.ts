@@ -65,6 +65,7 @@ const prismaMock = vi.hoisted(() => ({
   billingAppKey: { findMany: vi.fn() },
   clientDomain: { findUnique: vi.fn() },
   organisation: { findMany: vi.fn(), findUnique: vi.fn() },
+  orgAuditLog: { create: vi.fn().mockResolvedValue({}) },
 }));
 
 vi.mock('../../src/db/prisma.js', () => ({

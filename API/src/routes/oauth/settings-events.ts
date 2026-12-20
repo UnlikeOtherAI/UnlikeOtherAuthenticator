@@ -12,6 +12,7 @@ import { SettingsNotifications, type SettingsTopic } from '../../services/settin
 import { SettingsStreamQueue } from '../../services/settings-stream-queue.js';
 import { USER_SETTINGS_NAMESPACE_PATTERN, USER_SETTINGS_KEY_PATTERN } from '../../services/user-settings.service.js';
 import { AppError } from '../../utils/errors.js';
+import { createRateLimiter } from '../../middleware/rate-limiter.js';
 import { requireMcpOAuthPublicProfile } from './public-profile-guard.js';
 import { requireBrowserSettingsScope, type BrowserSettingsScope } from './browser-account.js';
 
@@ -36,6 +37,8 @@ const authorities: Authority[] = [
 ];
 
 export function registerSettingsEvents(app: FastifyInstance): void {
+  const ipLimiter = createRateLimiter({ limit: 120, windowMs: 60_000, keyBuilder: request => `settings-events:ip:${request.ip}` });
+  const globalLimiter = createRateLimiter({ limit: 1200, windowMs: 60_000, keyBuilder: () => 'settings-events:global' });
   const lane = new SettingsStreamQueue();
   const subjects = new Map<string, number>();
   const reservations = new WeakMap<FastifyRequest, SettingsTopic>();
@@ -48,30 +51,34 @@ export function registerSettingsEvents(app: FastifyInstance): void {
     if (remaining > 0) subjects.set(userId, remaining); else subjects.delete(userId);
   };
   const reserve = async (request: FastifyRequest, reply: FastifyReply, authority: Authority) => {
-    reply.header('Retry-After', '5');
     if (request.headers.upgrade?.toLowerCase() !== 'websocket') throw new AppError('BAD_REQUEST', 400, 'INVALID_REQUEST');
     const params = paramsSchema.parse(request.params);
     requireBrowserSettingsScope(authority.settingsScope, params.namespace, params.key);
     z.object({}).strict().parse(request.query);
-    if (admitted >= MAX_SOCKETS) throw new AppError('SERVICE_UNAVAILABLE', 503, 'SETTINGS_STREAM_BUSY');
+    // Authenticate before reserving a stream slot or touching the shared live-stream lane.
+    const account = await authority.verify(request.headers.authorization);
+    if (admitted >= MAX_SOCKETS) {
+      reply.header('Retry-After', '5');
+      throw new AppError('SERVICE_UNAVAILABLE', 503, 'SETTINGS_STREAM_BUSY');
+    }
+    const count = subjects.get(account.userId) ?? 0;
+    if (count >= 8) {
+      reply.header('Retry-After', '5');
+      throw new AppError('SERVICE_UNAVAILABLE', 503, 'SETTINGS_STREAM_BUSY');
+    }
+    if (request.raw.socket.destroyed) throw new Error('Connection closed');
     admitted += 1;
-    try {
-      const account = await lane.run(() => authority.verify(request.headers.authorization));
-      const count = subjects.get(account.userId) ?? 0;
-      if (count >= 8) throw new AppError('SERVICE_UNAVAILABLE', 503, 'SETTINGS_STREAM_BUSY');
-      if (request.raw.socket.destroyed) throw new Error('Connection closed');
-      subjects.set(account.userId, count + 1);
-      reservations.set(request, { userId: account.userId, ...params });
-      request.raw.socket.once('close', () => {
-        const pending = reservations.get(request);
-        if (pending) { reservations.delete(request); release(pending.userId); }
-      });
-    } catch (error) { admitted -= 1; throw error; }
+    subjects.set(account.userId, count + 1);
+    reservations.set(request, { userId: account.userId, ...params });
+    request.raw.socket.once('close', () => {
+      const pending = reservations.get(request);
+      if (pending) { reservations.delete(request); release(pending.userId); }
+    });
   };
   for (const authority of authorities) app.get(authority.path, {
     websocket: true,
     onRequest: async (_request, reply) => { reply.header('Cache-Control', 'private, no-store'); },
-    preHandler: [...authority.preHandler, (request, reply) => reserve(request, reply, authority)],
+    preHandler: [...authority.preHandler, ipLimiter, globalLimiter, (request, reply) => reserve(request, reply, authority)],
   }, (socket, request) => {
     const topic = reservations.get(request);
     if (!topic) { socket.close(1011); return; }
@@ -115,7 +122,10 @@ export function registerSettingsEvents(app: FastifyInstance): void {
           : { type: 'settings.snapshot', protocolVersion: 1, namespace: topic.namespace, key: topic.key, version, value };
         socket.send(JSON.stringify(frame), error => { if (error) socket.close(1011); });
         previous = { value, version };
-      }).catch(() => { if (!closed) socket.close(1008); }).finally(() => {
+      }).catch((error: unknown) => {
+        if (closed) return;
+        socket.close(error instanceof AppError && error.statusCode === 503 ? 1013 : 1008);
+      }).finally(() => {
         pending = false;
         if (dirty && !closed) { dirty = false; check(); }
       });

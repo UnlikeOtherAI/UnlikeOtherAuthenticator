@@ -103,7 +103,7 @@ export async function listOrganisationsForDomain(
 
   const limit = toListLimit(params.limit);
   const prisma = deps?.prisma ?? (getPrisma() as unknown as OrgServicePrisma);
-  const where = { domain };
+  const where = { domain, lifecycleStatus: 'ACTIVE' as const };
   const cursor = params.cursor?.trim();
 
   const rows = await prisma.organisation.findMany({
@@ -199,10 +199,11 @@ export async function createOrganisation(
     // rewritten: a chosen one is validated, and one derived from the name is
     // held to the same rules. Either refuses with a reason when taken, so the
     // person picks another name instead of being handed `acme-k4f2`.
+    const reservedLabels = params.config.hostnames?.reserved_labels;
     const slug =
       params.slug === undefined
-        ? await deriveAvailableOrgSlug({ domain, prisma: tx, name })
-        : await ensureAvailableOrgSlug({ domain, prisma: tx, slug: params.slug });
+        ? await deriveAvailableOrgSlug({ domain, prisma: tx, name, reservedLabels })
+        : await ensureAvailableOrgSlug({ domain, prisma: tx, slug: params.slug, reservedLabels });
     const createdOrg = await tx.organisation.create({
       data: {
         domain,
@@ -223,6 +224,7 @@ export async function createOrganisation(
           orgId: createdOrg.id,
           prisma: tx,
           name,
+          reservedLabels,
         }),
         isDefault: true,
         ...(params.entryInterface ? { entryInterface: params.entryInterface } : {}),
@@ -269,15 +271,18 @@ export async function createOrganisation(
     };
   }));
 
-  await auditOrg({
-    orgId: created.id,
-    actorUserId,
-    actor: params.actor,
-    action: 'org.created',
-    targetType: 'organisation',
-    targetId: created.id,
-    metadata: { name: created.name, slug: created.slug, ownerId },
-  }, { prisma: deps?.auditPrisma });
+  const recordAudit = () =>
+    auditOrg({
+      orgId: created.id,
+      actorUserId,
+      actor: params.actor,
+      action: 'org.created',
+      targetType: 'organisation',
+      targetId: created.id,
+      metadata: { name: created.name, slug: created.slug, ownerId },
+    }, { prisma: deps?.auditPrisma });
+  if (deps?.deferAudit) deps.deferAudit(recordAudit);
+  else await recordAudit();
 
   return created;
 }
@@ -365,6 +370,7 @@ export async function updateOrganisation(
           prisma,
           slug: params.slug,
           existingSlugToIgnore: org.slug,
+          reservedLabels: params.config.hostnames?.reserved_labels,
         });
   const updated = await withChosenOrganisationSlug(() => prisma.organisation.update({
     where: { id: org.id },
@@ -400,7 +406,7 @@ export async function updateOrganisation(
       ...(params.agentConnectionMaxDays !== undefined
         ? { agentConnectionMaxDays: updated.agentConnectionMaxDays } : {}),
     },
-  });
+  }, { prisma: deps?.auditPrisma });
 
   return toOrganisationRecord(updated);
 }

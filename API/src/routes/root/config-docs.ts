@@ -187,9 +187,9 @@ export const configJwtDocumentation = {
       max_members_per_team: 'number (default 200, max 5000)',
       max_members_per_group: 'number (default 500, max 5000)',
       max_team_memberships_per_user: 'number (default 50, max 200)',
-      org_roles: 'string[] (default ["owner", "admin", "member"]). Must include "owner".',
+      org_roles: 'string[] (default ["owner", "admin", "member"]). Must include "owner". May include the fixed role "guest" — then team_roles must name it too and org_roles must include "member". See team_roles.',
       team_roles:
-        'string[] (default ["owner", "admin", "member"]). Must include "owner". The mirror of org_roles for team membership: team roles used to be fixed in code, and this makes them the domain\'s to name. Validated on every team-role write',
+        'string[] (default ["owner", "admin", "member"]). Must include "owner". The mirror of org_roles for team membership: team roles used to be fixed in code, and this makes them the domain\'s to name. Validated on every team-role write. "guest" is the second fixed role, opted into by naming it in both vocabularies: an external person admitted to the teams a members.manage holder invited them to by a single named invitation, and to nothing else. It holds no capability whatever role_grants says (naming it there, or in member_invitable_team_roles, is rejected at config load); no role editor, add-member call, invite link, bulk invitation or automatic join grants it; an org guest is refused by every /org/organisations/:orgId route; and guest memberships are visible only to the domain that owns the organisation, never to an all_active_memberships product on another domain. Any full team membership lifts an org guest to "member"',
       member_invitable_team_roles:
         'string[] (default []) — explicit non-owner team roles a non-manager may assign through a member-initiated invite. member_invites decides whether members may invite; this list decides the authority an invite can grant. Omitted teamRole selects the first configured role, so an empty list rejects member-initiated invites until the domain opts in.',
       capabilities:

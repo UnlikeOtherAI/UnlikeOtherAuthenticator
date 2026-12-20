@@ -4,14 +4,16 @@ import { requireIdentityEmail } from './entity-lifecycle.service.js';
 import type { Prisma, PrismaClient } from '@prisma/client';
 import type { ClientConfig } from './config.service.js';
 
-import { getEnv, requireEnv } from '../config/env.js';
+import { getAdminAuthDomain, getEnv, requireEnv } from '../config/env.js';
 import { getPrisma } from '../db/prisma.js';
 import { runEnterpriseAuthorityTransaction } from './enterprise-authority-transaction.service.js';
 import { getAppLogger } from '../utils/app-logger.js';
+import { normalizeDomain } from '../utils/domain.js';
 import { AppError } from '../utils/errors.js';
 import { hashEmailToken } from '../utils/verification-token.js';
 import { hashPassword } from './password.service.js';
-import { ensureDomainRoleForUser } from './domain-role.service.js';
+import { ensureDomainRoleForUser, isAdminSuperuserBootstrap } from './domain-role.service.js';
+import { isEmailAuthMethodAllowed, isNewUserEmailRegistrationAllowed } from './auth-register.service.js';
 import { placeUserInConfiguredOrganisation } from './org-placement.service.js';
 import { revokeAllRefreshTokensForUser } from './refresh-token-revocation.service.js';
 import { lockProductTeamPolicyShared } from './product-team-policy-lock.service.js';
@@ -162,6 +164,7 @@ export async function verifyEmailToken(
      * established profile name, and an invitation's `inviteName` stays the fallback.
      */
     name?: string;
+    requestAccess?: boolean;
     configUrl: string;
     config: ClientConfig;
   },
@@ -221,6 +224,25 @@ export async function verifyEmailToken(
       configUrl: params.configUrl,
       now: decisionNow,
     });
+    if (!tokenRow.teamInviteId) {
+      if (type === 'VERIFY_EMAIL_SET_PASSWORD' && !params.config.enabled_auth_methods.includes('email_password')) {
+        throw new AppError('FORBIDDEN', 403, 'AUTH_METHOD_DISABLED');
+      }
+      if ((type === 'LOGIN_LINK' || type === 'VERIFY_EMAIL') && !isEmailAuthMethodAllowed(params.config)) {
+        throw new AppError('FORBIDDEN', 403, 'AUTH_METHOD_DISABLED');
+      }
+      if (epoch.kind !== 'user') {
+        const adminDomain = normalizeDomain(params.config.domain) === normalizeDomain(getAdminAuthDomain(env));
+        const adminBootstrap = adminDomain && params.config.enabled_auth_methods.includes('email_password')
+          ? await isAdminSuperuserBootstrap({ env, prisma: tx, domain: params.config.domain, email: tokenRow.email })
+          : false;
+        if (!adminBootstrap && !isNewUserEmailRegistrationAllowed({
+          email: tokenRow.email, config: params.config, requestAccess: params.requestAccess, adminDomain,
+        })) {
+          throw new AppError('FORBIDDEN', 403, 'REGISTRATION_DISABLED');
+        }
+      }
+    }
 
     let userId: string;
     let createdUser = false;

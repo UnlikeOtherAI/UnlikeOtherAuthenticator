@@ -52,7 +52,13 @@ function isAllowedByRegistrationDomainPolicy(params: {
     return false;
   }
 
-  if (params.requestAccess && normalizeDomain(params.config.domain) !== normalizeDomain(getAdminAuthDomain(params.env))) return true;
+  if (
+    params.requestAccess &&
+    params.config.access_requests?.enabled &&
+    normalizeDomain(params.config.domain) !== normalizeDomain(getAdminAuthDomain(params.env))
+  ) {
+    return true;
+  }
 
   const domains = params.config.allowed_registration_domains;
   if (!domains?.length) return true;

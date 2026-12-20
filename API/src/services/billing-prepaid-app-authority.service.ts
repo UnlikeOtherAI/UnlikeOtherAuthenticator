@@ -6,6 +6,7 @@ import { verifyBillingActor, type BillingActor } from './billing-actor.service.j
 import type { BillingActorEndpoint } from './billing-actor-audience.service.js';
 import type { VerifiedBillingAppKey } from './billing-app-key.service.js';
 import { assertActivePrepaidSubject } from './billing-prepaid-authority.service.js';
+import { assertProductParticipation } from './product-participation.service.js';
 
 export function prepaidAppSubject(input: BillingSubjectRequest) {
   return {
@@ -79,6 +80,7 @@ export async function lockPrepaidAppSubject(
     { prisma: tx },
   );
   await lockPrepaidAppCredential(tx, input.credential);
+  await assertProductParticipation(tx, input.subject.user_id, new URL(input.credential.actorIssuer).hostname);
   await assertActivePrepaidSubject(tx, prepaidAppSubject(input.subject), input.actor.tv);
   if (requireUnexpired && input.actor.exp * 1000 <= Date.now()) {
     throw new AppError('FORBIDDEN', 403, 'BILLING_APP_ACTOR_EXPIRED');

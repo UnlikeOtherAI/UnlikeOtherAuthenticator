@@ -55,7 +55,7 @@ describe('resolveTeamHostname', () => {
     );
 
     expect(prisma.organisation.findFirst).toHaveBeenCalledWith(
-      expect.objectContaining({ where: { domain: 'api.nessie.works', slug: 'acme' } }),
+      expect.objectContaining({ where: { domain: 'api.nessie.works', slug: 'acme', lifecycleStatus: 'ACTIVE' } }),
     );
   });
 
@@ -96,7 +96,7 @@ describe('resolveTeamHostname', () => {
     );
 
     expect(prisma.organisation.findFirst).toHaveBeenCalledWith(
-      expect.objectContaining({ where: { domain: 'api.nessie.works', slug: 'acme' } }),
+      expect.objectContaining({ where: { domain: 'api.nessie.works', slug: 'acme', lifecycleStatus: 'ACTIVE' } }),
     );
   });
 });
@@ -222,7 +222,7 @@ describe('resolveOrgHostname', () => {
     await resolveOrgHostname({ domain: 'api.nessie.works', orgSlug: 'acme' }, { prisma });
 
     expect(prisma.organisation.findFirst).toHaveBeenCalledWith(
-      expect.objectContaining({ where: { domain: 'api.nessie.works', slug: 'acme' } }),
+      expect.objectContaining({ where: { domain: 'api.nessie.works', slug: 'acme', lifecycleStatus: 'ACTIVE' } }),
     );
   });
 
@@ -275,7 +275,7 @@ describe('resolving an address from an id', () => {
     await resolveOrgById({ domain: 'api.nessie.works', orgId: 'o1' }, { prisma });
 
     expect(prisma.organisation.findFirst).toHaveBeenCalledWith(
-      expect.objectContaining({ where: { id: 'o1', domain: 'api.nessie.works' } }),
+      expect.objectContaining({ where: { id: 'o1', domain: 'api.nessie.works', lifecycleStatus: 'ACTIVE' } }),
     );
   });
 
