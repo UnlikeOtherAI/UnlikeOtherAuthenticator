@@ -196,7 +196,7 @@ export async function sweepDeletion(tx: PrismaClient, preview: DeletionPreview, 
   }
   for (const teamId of teamIds) {
     if ((await tx.team.findUnique({ where: { id: teamId }, select: { lifecycleStatus: true } }))?.lifecycleStatus === 'DELETED') continue;
-    const retained = await retainedEvidence(tx, 'TEAM', teamId);
+    const retained = await retainedEvidence(tx, 'TEAM', teamId, deleteOrg ? teamIds : undefined);
     if (!retained.length) await tx.team.delete({ where: { id: teamId } });
     else await tx.team.update({ where: { id: teamId }, data: { lifecycleStatus: 'DELETED', name: `Deleted team ${teamId}`, slug: `deleted-${teamId}`, groupId: null, description: null, iconUrl: null, allowedEmails: [], allowedEmailDomains: [], lifecycleReason: null, lifecycleInternalNote: null, lifecycleTemplateId: null, lifecycleTemplateRevision: null } });
   }

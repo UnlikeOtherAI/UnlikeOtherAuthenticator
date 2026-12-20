@@ -66,6 +66,7 @@ export function buildUserTeamInviteWhere(
 export async function resolveProtectedTeamInvites(
   tx: PrismaClient,
   where: Prisma.TeamInviteWhereInput,
+  options?: { excludeExternalTeamIds?: string[] },
 ): Promise<{ rows: ProtectedTeamInviteRow[]; protectedIds: Set<string> }> {
   if (typeof tx.teamInvite?.findMany !== 'function') {
     return { rows: [], protectedIds: new Set() };
@@ -88,10 +89,42 @@ export async function resolveProtectedTeamInvites(
   const byId = new Map(rows.map((row) => [row.id, row]));
   const rowIds = [...byId.keys()];
   const protectedIds = new Set<string>();
+  const fundedRowIds = new Set(
+    rows
+      .filter((row) => Boolean(row.billingSeatFundedAt || row.billingSeatSubscriptionId))
+      .map((row) => row.id),
+  );
+  const externalSourceIds = [
+    ...new Set(
+      rows
+        .map((row) => row.billingSeatSourceInviteId)
+        .filter((sourceId): sourceId is string => Boolean(sourceId && !byId.has(sourceId))),
+    ),
+  ];
+  const fundedExternalSourceIds = new Set<string>();
+  if (externalSourceIds.length > 0) {
+    const fundedSources = await tx.teamInvite.findMany({
+      where: {
+        id: { in: externalSourceIds },
+        OR: [
+          { billingSeatFundedAt: { not: null } },
+          { billingSeatSubscriptionId: { not: null } },
+        ],
+      },
+      select: { id: true },
+    });
+    for (const source of fundedSources) fundedExternalSourceIds.add(source.id);
+  }
   for (const row of rows) {
-    // Initially or additionally funded seats must close through `UPDATE` (trigger
-    // `billing_invitation_seat_closed`) rather than physical DELETE.
-    if (row.billingSeatFundedAt || row.billingSeatSubscriptionId) {
+    // Initially/additionally funded roots AND their replacements (`billingSeatSourceInviteId`
+    // pointing to a funded root) must close via `UPDATE` (trigger `billing_invitation_seat_closed`)
+    // rather than physical DELETE so seat closure enqueues the `-1` reduction.
+    if (
+      fundedRowIds.has(row.id) ||
+      (row.billingSeatSourceInviteId &&
+        (fundedRowIds.has(row.billingSeatSourceInviteId) ||
+          fundedExternalSourceIds.has(row.billingSeatSourceInviteId)))
+    ) {
       protectedIds.add(row.id);
     }
   }
@@ -107,6 +140,9 @@ export async function resolveProtectedTeamInvites(
   const externalRefs = await tx.teamInvite.findMany({
     where: {
       id: { notIn: rowIds },
+      ...(options?.excludeExternalTeamIds?.length
+        ? { teamId: { notIn: options.excludeExternalTeamIds } }
+        : {}),
       OR: [
         { resendOfId: { in: rowIds } },
         { billingSeatSourceInviteId: { in: rowIds } },
@@ -138,7 +174,12 @@ export async function resolveProtectedTeamInvites(
 }
 
 export type RetainedEvidence = { model: string; count: number; reason: string; scope?: LifecycleScope; targetId?: string };
-export async function retainedEvidence(tx: PrismaClient, scope: LifecycleScope, id: string): Promise<RetainedEvidence[]> {
+export async function retainedEvidence(
+  tx: PrismaClient,
+  scope: LifecycleScope,
+  id: string,
+  deletingTeamIds?: string[],
+): Promise<RetainedEvidence[]> {
   const referencedModel = scope === 'USER' ? 'User' : scope === 'TEAM' ? 'Team' : 'Organisation';
   const models = Prisma.dmmf.datamodel.models.filter(model => model.name.startsWith('Billing') ||
     ['AgreementSignature', 'SignatureClaimIntent'].includes(model.name));
@@ -177,7 +218,13 @@ export async function retainedEvidence(tx: PrismaClient, scope: LifecycleScope, 
       : scope === 'TEAM'
         ? { teamId: id }
         : { orgId: id };
-  const { protectedIds: retainedInviteIds } = await resolveProtectedTeamInvites(tx, inviteWhere);
+  const { protectedIds: retainedInviteIds } = await resolveProtectedTeamInvites(
+    tx,
+    inviteWhere,
+    scope === 'TEAM' && deletingTeamIds?.length
+      ? { excludeExternalTeamIds: deletingTeamIds }
+      : undefined,
+  );
   if (retainedInviteIds.size > 0) {
     evidence.push({
       model: 'BillingAutomaticSeatChange',
@@ -264,7 +311,11 @@ export async function previewEntityDeletion(tx: PrismaClient, scope: LifecycleSc
     blockers.push('Finish pending product account erasure before removing its subject.');
   }
   const evidence = await retainedEvidence(tx, effectiveScope, effectiveTargetId);
-  for (const teamId of teamIds.filter(teamId => effectiveScope !== 'TEAM' || teamId !== effectiveTargetId)) evidence.push(...await retainedEvidence(tx, 'TEAM', teamId));
+  for (const teamId of teamIds.filter(teamId => effectiveScope !== 'TEAM' || teamId !== effectiveTargetId)) {
+    evidence.push(
+      ...await retainedEvidence(tx, 'TEAM', teamId, effectiveScope === 'ORGANISATION' ? teamIds : undefined),
+    );
+  }
   for (const userId of candidateIds.filter(userId => effectiveScope !== 'USER' || userId !== effectiveTargetId)) evidence.push(...await retainedEvidence(tx, 'USER', userId));
   // Live financial capabilities are not inert history. They must be closed before the job can finish.
   const billingWhere = orgId ? { orgId, ...(effectiveScope === 'TEAM' ? { teamId: id } : {}) } : { userId: id };
