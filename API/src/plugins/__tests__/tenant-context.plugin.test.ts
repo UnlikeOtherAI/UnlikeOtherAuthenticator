@@ -186,6 +186,48 @@ describe('tenant-context plugin', () => {
     })).rejects.toThrow('denied');
     expect(events).toEqual(['lease:open', 'tenant:open', 'lease:closed']);
   });
+
+  it('withTenantTx keeps the leased admin connection through the handler when retainAdminLease is set', async () => {
+    const events: string[] = [];
+    const leaseTx = { id: 'admin-lease' };
+    effectAuthorityMock.mockImplementation(async () => { events.push('authority'); });
+    const { request } = await tenantRequest(events, leaseTx);
+
+    const received = await request.withTenantTx(
+      async (tx, adminDb) => {
+        events.push('handler');
+        return { tx, adminDb };
+      },
+      { userEpochLock: 'shared', retainAdminLease: true },
+    );
+
+    expect(received).toEqual({ tx: { tx: true }, adminDb: leaseTx });
+    expect(events).toEqual(['lease:open', 'tenant:open', 'authority', 'handler', 'lease:closed']);
+    expect(effectAuthorityMock).toHaveBeenCalledWith(
+      request,
+      request.tenantContext,
+      { tx: true },
+      leaseTx,
+      { userEpochLock: 'shared', retainAdminLease: true },
+    );
+  });
+
+  it('withTenantTx releases a retained admin lease when the handler throws', async () => {
+    const events: string[] = [];
+    effectAuthorityMock.mockImplementation(async () => { events.push('authority'); });
+    const { request } = await tenantRequest(events, { id: 'admin-lease' });
+
+    await expect(
+      request.withTenantTx(
+        async () => {
+          events.push('handler:throw');
+          throw new Error('handler failed');
+        },
+        { retainAdminLease: true },
+      ),
+    ).rejects.toThrow('handler failed');
+    expect(events).toEqual(['lease:open', 'tenant:open', 'authority', 'handler:throw', 'lease:closed']);
+  });
 });
 
 describe('setTenantContextFromRequest', () => {

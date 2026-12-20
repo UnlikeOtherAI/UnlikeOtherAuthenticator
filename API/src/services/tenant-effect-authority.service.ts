@@ -51,6 +51,8 @@ export async function assertTenantEffectAuthority(
       await lockRefreshSessionUser(id, { prisma: tx });
     }
   }
+  let verifiedOrgId: string | undefined;
+  let verifiedTeamId: string | undefined;
   if (claims) {
     const user = await adminDb.user.findUnique({ where: { id: claims.userId },
       select: { lifecycleStatus: true, accountExpiresAt: true, tokenVersion: true } });
@@ -67,6 +69,8 @@ export async function assertTenantEffectAuthority(
       const selectedOrg = claims.active?.orgId ?? claims.org?.org_id;
       await assertEntityAccess({ orgId: selectedOrg, teamId: claims.active?.teamId }, adminDb);
       if (selectedOrg) {
+        verifiedOrgId = selectedOrg;
+        if (claims.active?.teamId) verifiedTeamId = claims.active.teamId;
         const member = await adminDb.orgMember.findUnique({
           where: { orgId_userId: { orgId: selectedOrg, userId: claims.userId } },
           select: { status: true },
@@ -105,7 +109,16 @@ export async function assertTenantEffectAuthority(
       throw new AppError('NOT_FOUND', 404);
     }
   }
-  await assertEntityAccess({ orgId: context.orgId, teamId: field(request.params, 'teamId') }, adminDb);
+  const paramTeamId = field(request.params, 'teamId');
+  const alreadyVerifiedOrg = !context.orgId || context.orgId === verifiedOrgId;
+  const alreadyVerifiedTeam = !paramTeamId
+    || (paramTeamId === verifiedTeamId && Boolean(context.orgId) && context.orgId === verifiedOrgId);
+  if (!alreadyVerifiedOrg || !alreadyVerifiedTeam) {
+    await assertEntityAccess({
+      orgId: context.orgId,
+      teamId: alreadyVerifiedTeam ? null : paramTeamId,
+    }, adminDb);
+  }
 }
 
 function deny(): never { throw new AppError('UNAUTHORIZED', 401, 'AUTHENTICATION_FAILED'); }

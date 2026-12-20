@@ -154,7 +154,7 @@ export async function addTeamMember(
       via: AUDIT_VIA_MANAGER,
       ...(reactivated ? { reactivated: true } : {}),
     },
-  });
+  }, { prisma: deps?.auditPrisma });
 
   return toTeamMemberRecord(member, org.domain);
 }
@@ -233,7 +233,7 @@ export async function changeTeamMemberRole(
       previousTeamRole,
       via: AUDIT_VIA_MANAGER,
     },
-  });
+  }, { prisma: deps?.auditPrisma });
 
   return toTeamMemberRecord(updated, org.domain);
 }
@@ -458,7 +458,7 @@ export async function selfJoinTeam(
     targetType: 'team_member',
     targetId: record.id,
     metadata: { teamId: team.id, via: 'self_join' },
-  });
+  }, { prisma: deps?.auditPrisma });
 
   return toTeamMemberRecord(record, org.domain);
 }
