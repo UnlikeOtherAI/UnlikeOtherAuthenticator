@@ -1,4 +1,5 @@
 import { resolveAvatar } from '../../services/avatar.service.js';
+import { teamTelephoneNumbers } from '../../services/telephone-directory.service.js';
 import { sendAvatar } from '../avatar/shared.js';
 import type { FastifyInstance } from 'fastify';
 
@@ -42,6 +43,24 @@ import {
   tenantUserId,
 } from './team-route.shared.js';
 
+// Serialize lock-free post-transaction telephone enrichment to one concurrent admin query so two
+// simultaneous roster reads can never occupy both connections in the 2-connection admin pool and
+// starve unrelated `/auth/*` sign-ins.
+let rosterTelephoneQueue: Promise<void> = Promise.resolve();
+
+async function runSingleRosterTelephoneRead<T>(task: () => Promise<T>): Promise<T> {
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => { release = resolve; });
+  const previous = rosterTelephoneQueue;
+  rosterTelephoneQueue = previous.then(() => gate, () => gate);
+  await previous;
+  try {
+    return await task();
+  } finally {
+    release();
+  }
+}
+
 export function registerTeamRoutes(app: FastifyInstance): void {
   app.get('/org/organisations/:orgId/teams/:teamId/people/:userId/avatar', {
     preValidation: [requireDomainHashAuthForDomainQuery(), configVerifier,
@@ -57,6 +76,7 @@ export function registerTeamRoutes(app: FastifyInstance): void {
       const people = await listTeamMembers({
         orgId, teamId, domain, subjectIds: [userId], status: 'all', limit: 100, ...orgCaller(request),
         config: requireVerifiedConfig(request),
+        includeTelephones: false,
       }, { prisma: tenant });
       if (!people.data.some((person) => person.subject === userId)) return false;
       const visibleUser = await tenant.user.findFirst({
@@ -64,7 +84,7 @@ export function registerTeamRoutes(app: FastifyInstance): void {
         select: { id: true },
       });
       return Boolean(visibleUser);
-    });
+    }, { userEpochLock: 'shared' });
     if (!allowed) throw new AppError('NOT_FOUND', 404);
     return sendAvatar(request, reply, await resolveAvatar({ userId }));
   });
@@ -86,11 +106,13 @@ export function registerTeamRoutes(app: FastifyInstance): void {
       const orgId = getOrgIdFromParams(request.params);
 
       setTenantContextFromRequest(request, { orgId, userId: tenantUserId(request) });
-      const teams = await request.withTenantTx((tx) =>
-        listTeams(
-          { orgId, domain, ...orgCaller(request), limit, cursor },
-          { prisma: asPrismaClient(tx) },
-        ),
+      const teams = await request.withTenantTx(
+        (tx) =>
+          listTeams(
+            { orgId, domain, ...orgCaller(request), limit, cursor },
+            { prisma: asPrismaClient(tx) },
+          ),
+        { userEpochLock: 'shared' },
       );
 
       reply.status(200).send(teams);
@@ -121,8 +143,9 @@ export function registerTeamRoutes(app: FastifyInstance): void {
       const body = TeamBodySchema.parse(request.body ?? {});
 
       setTenantContextFromRequest(request, { orgId, userId: tenantUserId(request) });
-      const team = await request.withTenantTx((tx) =>
-        createTeam(
+      const team = await request.withTenantTx((tx) => {
+        const tenant = asPrismaClient(tx);
+        return createTeam(
           {
             orgId,
             domain,
@@ -133,9 +156,9 @@ export function registerTeamRoutes(app: FastifyInstance): void {
             joinCreator: body.join_creator ?? false,
             config,
           },
-          { prisma: asPrismaClient(tx) },
-        ),
-      );
+          { prisma: tenant, auditPrisma: tenant },
+        );
+      });
 
       reply.status(200).send(team);
     },
@@ -196,25 +219,47 @@ export function registerTeamRoutes(app: FastifyInstance): void {
       const teamId = getTeamIdFromParams(request.params);
       const config = requireVerifiedConfig(request);
 
-      setTenantContextFromRequest(request, { orgId, userId: tenantUserId(request) });
-      const roster = await request.withTenantTx((tx) =>
-        listTeamMembers(
-          {
-            orgId,
-            teamId,
-            domain,
-            ...orgCaller(request),
-            config,
-            limit,
-            cursor,
-            direction,
-            status,
-            subjectIds,
-            agentGrantReadOnly: Boolean(request.accessTokenClaims?.agentGrant),
-          },
-          { prisma: asPrismaClient(tx) },
-        ),
+      const actorUserId = tenantUserId(request);
+      let eligibleTelephoneUserIds: string[] = [];
+      setTenantContextFromRequest(request, { orgId, userId: actorUserId });
+      const roster = await request.withTenantTx(
+        (tx) =>
+          listTeamMembers(
+            {
+              orgId,
+              teamId,
+              domain,
+              ...orgCaller(request),
+              config,
+              limit,
+              cursor,
+              direction,
+              status,
+              subjectIds,
+              agentGrantReadOnly: Boolean(request.accessTokenClaims?.agentGrant),
+              includeTelephones: false,
+            },
+            {
+              prisma: asPrismaClient(tx),
+              onEligibleTelephoneUserIds: (ids) => {
+                eligibleTelephoneUserIds = ids;
+              },
+            },
+          ),
+        { userEpochLock: 'shared' },
       );
+
+      if (actorUserId && eligibleTelephoneUserIds.length > 0) {
+        const telephones = await runSingleRosterTelephoneRead(() =>
+          teamTelephoneNumbers({ orgId, teamId, actorUserId, userIds: eligibleTelephoneUserIds }),
+        );
+        if (telephones.size > 0) {
+          for (const member of roster.data) {
+            const number = telephones.get(member.userId);
+            if (number) member.identity.telephoneNumber = number;
+          }
+        }
+      }
 
       reply.status(200).send(roster);
     },
@@ -238,11 +283,13 @@ export function registerTeamRoutes(app: FastifyInstance): void {
       const config = requireVerifiedConfig(request);
 
       setTenantContextFromRequest(request, { orgId, userId: tenantUserId(request) });
-      const candidates = await request.withTenantTx((tx) =>
-        findTeamMemberCandidates(
-          { orgId, teamId, domain, ...orgCaller(request), config, q, limit, cursor, direction },
-          { prisma: asPrismaClient(tx) },
-        ),
+      const candidates = await request.withTenantTx(
+        (tx) =>
+          findTeamMemberCandidates(
+            { orgId, teamId, domain, ...orgCaller(request), config, q, limit, cursor, direction },
+            { prisma: asPrismaClient(tx) },
+          ),
+        { userEpochLock: 'shared' },
       );
 
       reply.status(200).send(candidates);
@@ -277,8 +324,9 @@ export function registerTeamRoutes(app: FastifyInstance): void {
       }
 
       setTenantContextFromRequest(request, { orgId, userId: tenantUserId(request) });
-      const team = await request.withTenantTx((tx) =>
-        updateTeam(
+      const team = await request.withTenantTx((tx) => {
+        const tenant = asPrismaClient(tx);
+        return updateTeam(
           {
             orgId,
             teamId,
@@ -291,9 +339,9 @@ export function registerTeamRoutes(app: FastifyInstance): void {
             iconUrl: body.icon_url,
             config: requireVerifiedConfig(request),
           },
-          { prisma: asPrismaClient(tx) },
-        ),
-      );
+          { prisma: tenant, auditPrisma: tenant },
+        );
+      });
 
       reply.status(200).send(team);
     },
@@ -347,8 +395,9 @@ export function registerTeamRoutes(app: FastifyInstance): void {
       const { userId, teamRole } = AddTeamMemberBodySchema.parse(request.body ?? {});
 
       setTenantContextFromRequest(request, { orgId, userId: tenantUserId(request) });
-      const member = await request.withTenantTx((tx) =>
-        addTeamMember(
+      const member = await request.withTenantTx((tx) => {
+        const tenant = asPrismaClient(tx);
+        return addTeamMember(
           {
             orgId,
             teamId,
@@ -358,9 +407,9 @@ export function registerTeamRoutes(app: FastifyInstance): void {
             teamRole,
             config,
           },
-          { prisma: asPrismaClient(tx) },
-        ),
-      );
+          { prisma: tenant, auditPrisma: tenant },
+        );
+      });
 
       reply.status(200).send(member);
     },
@@ -385,8 +434,9 @@ export function registerTeamRoutes(app: FastifyInstance): void {
       const { teamRole } = ChangeTeamMemberRoleBodySchema.parse(request.body ?? {});
 
       setTenantContextFromRequest(request, { orgId, userId: tenantUserId(request) });
-      const member = await runWithOrgAdminEffectTransaction(request, (tx) =>
-        changeTeamMemberRole(
+      const member = await runWithOrgAdminEffectTransaction(request, (tx) => {
+        const adminTx = asPrismaClient(tx);
+        return changeTeamMemberRole(
           {
             orgId,
             teamId,
@@ -396,9 +446,9 @@ export function registerTeamRoutes(app: FastifyInstance): void {
             teamRole,
             config: requireVerifiedConfig(request),
           },
-          { prisma: asPrismaClient(tx) },
-        ),
-      );
+          { prisma: adminTx, auditPrisma: adminTx },
+        );
+      });
 
       reply.status(200).send(member);
     },
@@ -422,17 +472,20 @@ export function registerTeamRoutes(app: FastifyInstance): void {
       const userId = getMemberUserIdFromParams(request.params);
 
       setTenantContextFromRequest(request, { orgId });
-      await runWithOrgAdminEffectTransaction(request, tx => removeTeamMember(
-        {
-          orgId,
-          teamId,
-          domain,
-          ...orgCaller(request),
-          userId,
-          config: requireVerifiedConfig(request),
-        },
-        { prisma: tx },
-      ));
+      await runWithOrgAdminEffectTransaction(request, (tx) => {
+        const adminTx = asPrismaClient(tx);
+        return removeTeamMember(
+          {
+            orgId,
+            teamId,
+            domain,
+            ...orgCaller(request),
+            userId,
+            config: requireVerifiedConfig(request),
+          },
+          { prisma: adminTx, auditPrisma: adminTx },
+        );
+      });
 
       reply.status(200).send({ ok: true });
     },

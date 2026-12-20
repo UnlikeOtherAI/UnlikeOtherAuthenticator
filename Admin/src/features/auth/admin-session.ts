@@ -7,6 +7,7 @@ import {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
   type PropsWithChildren,
 } from 'react';
@@ -46,6 +47,10 @@ export function AdminSessionProvider({
     adminEnv.bypassAuth ? { email: 'admin@system.local', role: 'superuser' } : null,
   );
   const [isLoading, setIsLoading] = useState(() => !adminEnv.bypassAuth && Boolean(readStoredAdminSession()));
+  const onSessionClearedRef = useRef(onSessionCleared);
+  useEffect(() => {
+    onSessionClearedRef.current = onSessionCleared;
+  }, [onSessionCleared]);
 
   useEffect(() => {
     if (adminEnv.bypassAuth) return;
@@ -66,7 +71,7 @@ export function AdminSessionProvider({
       .catch(() => {
         if (cancelled) return;
         clearStoredAdminSession();
-        onSessionCleared?.();
+        onSessionClearedRef.current?.();
         setAdminUser(null);
         setIsLoading(false);
       });
@@ -74,7 +79,7 @@ export function AdminSessionProvider({
     return () => {
       cancelled = true;
     };
-  }, [onSessionCleared]);
+  }, []);
 
   const value = useMemo<AdminSessionContextValue>(
     () => ({
@@ -89,7 +94,7 @@ export function AdminSessionProvider({
       },
       clearFailedSignIn() {
         clearStoredAdminSession();
-        onSessionCleared?.();
+        onSessionClearedRef.current?.();
         setAdminUser(null);
       },
       async signOut() {
@@ -101,11 +106,11 @@ export function AdminSessionProvider({
           }
         }
         clearStoredAdminSession();
-        onSessionCleared?.();
+        onSessionClearedRef.current?.();
         setAdminUser(null);
       },
     }),
-    [adminUser, isLoading, onSessionCleared],
+    [adminUser, isLoading],
   );
 
   return createElement(AdminSessionContext.Provider, { value }, children);

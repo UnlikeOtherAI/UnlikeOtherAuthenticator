@@ -1,13 +1,76 @@
-import { type PrismaClient, type IdentityDeletionMode } from '@prisma/client';
+import { type Prisma, type PrismaClient, type IdentityDeletionMode } from '@prisma/client';
 import { AppError } from '../utils/errors.js';
 import type { DeletionPreview } from './entity-deletion-preview.service.js';
-import { assertTeamDeletionScope,orphanEligibility, retainedEvidence } from './entity-deletion-preview.service.js';
+import {
+  assertTeamDeletionScope,
+  buildUserTeamInviteWhere,
+  orphanEligibility,
+  resolveProtectedTeamInvites,
+  retainedEvidence,
+} from './entity-deletion-preview.service.js';
 import { lockRefreshSessionUser } from './refresh-session-lock.service.js';
 
 export { scrubIdentityJson } from './identity-audit-sweep.service.js';
 import { scrubOperationalAudits } from './identity-audit-sweep.service.js';
 import { scrubOperatorAttribution } from './identity-operational-sweep.service.js';
 import { eraseEnterprisePerson, retainEnterprisePerson } from './enterprise-identity-retention.service.js';
+
+async function deleteTeamInvitesLeafFirst(
+  tx: PrismaClient,
+  where: Prisma.TeamInviteWhereInput,
+): Promise<void> {
+  if (typeof tx.teamInvite.findMany !== 'function') {
+    await tx.teamInvite.deleteMany({ where });
+    return;
+  }
+  const { rows, protectedIds } = await resolveProtectedTeamInvites(tx, where);
+  if (rows.length === 0) return;
+
+  const byId = new Map(rows.map((row) => [row.id, row]));
+  if (protectedIds.size > 0 && typeof tx.teamInvite.update === 'function') {
+    const now = new Date();
+    for (const id of protectedIds) {
+      const row = byId.get(id);
+      if (!row) continue;
+      const unresolved = !row.acceptedAt && !row.declinedAt && !row.revokedAt;
+      // Preserve payment-bound `email` (trigger `billing_anniversary_admission`, SQLSTATE 23514)
+      // and keep `acceptedUserId` paired when `acceptedAt` is set (`team_invites_acceptance_pair_check`).
+      // Stamp `identityErasedAt` so operational invitation endpoints hide the retained tombstone.
+      await tx.teamInvite.update({
+        where: { id },
+        data: {
+          identityErasedAt: now,
+          inviteName: null,
+          redirectUrl: null,
+          invitedByUserId: null,
+          invitedByName: null,
+          invitedByEmail: null,
+          requestedByUserId: null,
+          ...(row.acceptedAt ? {} : { acceptedUserId: null }),
+          ...(unresolved ? { revokedAt: now, revokedReason: 'REVOKED' as const } : {}),
+        },
+      });
+    }
+  }
+
+  const remaining = new Map(rows.filter((row) => !protectedIds.has(row.id)).map((row) => [row.id, row]));
+  while (remaining.size > 0) {
+    const referenced = new Set<string>();
+    for (const row of remaining.values()) {
+      if (row.resendOfId && remaining.has(row.resendOfId)) referenced.add(row.resendOfId);
+      if (row.billingSeatSourceInviteId && remaining.has(row.billingSeatSourceInviteId)) {
+        referenced.add(row.billingSeatSourceInviteId);
+      }
+    }
+    const leaves = [...remaining.keys()].filter((id) => !referenced.has(id));
+    if (leaves.length === 0) {
+      await tx.teamInvite.deleteMany({ where: { id: { in: [...remaining.keys()] } } });
+      return;
+    }
+    await tx.teamInvite.deleteMany({ where: { id: { in: leaves } } });
+    for (const id of leaves) remaining.delete(id);
+  }
+}
 
 export async function eraseOperationalIdentity(tx: PrismaClient, userId: string, mode: IdentityDeletionMode, auditsAlreadyScrubbed = false): Promise<void> {
   await lockRefreshSessionUser(userId, { prisma: tx });
@@ -68,7 +131,7 @@ export async function eraseOperationalIdentity(tx: PrismaClient, userId: string,
   await tx.orgMember.deleteMany({ where: { userId } });
   await tx.domainRole.deleteMany({ where: { userId } });
   await tx.loginLog.deleteMany({ where: { OR: [{ userId }, ...(email ? [{ userId: null, email: { equals: email, mode: 'insensitive' as const }, ...(user.domain ? { domain: user.domain } : {}) }] : [])] } });
-  await tx.teamInvite.deleteMany({ where: { OR: [{ acceptedUserId: userId }, ...(email ? [{ email: { equals: email, mode: 'insensitive' as const }, team: { org: { ...(user.domain ? { domain: user.domain } : {}) } } }] : [])] } });
+  await deleteTeamInvitesLeafFirst(tx, buildUserTeamInviteWhere(userId, email, user.domain));
   await tx.teamInvite.updateMany({ where: { invitedByUserId: userId }, data: { invitedByUserId: null, invitedByName: null, invitedByEmail: null } });
   await tx.teamInvite.updateMany({ where: { requestedByUserId: userId }, data: { requestedByUserId: null } });
   await tx.teamInviteLink.updateMany({ where: { createdByUserId: userId }, data: { createdByUserId: null, revokedAt: new Date() } });
@@ -102,7 +165,7 @@ export async function sweepDeletion(tx: PrismaClient, preview: DeletionPreview, 
   const deleteOrg = preview.effectiveScope === 'ORGANISATION';
   const teamIds = preview.teamIds;
   const teamWhere = { teamId: { in: teamIds } };
-  await tx.teamInvite.deleteMany({ where: teamWhere });
+  await deleteTeamInvitesLeafFirst(tx, teamWhere);
   await tx.teamInviteLink.deleteMany({ where: teamWhere });
   await tx.accessRequest.deleteMany({ where: teamWhere });
   await tx.teamAvatar.deleteMany({ where: teamWhere });
@@ -133,7 +196,7 @@ export async function sweepDeletion(tx: PrismaClient, preview: DeletionPreview, 
   }
   for (const teamId of teamIds) {
     if ((await tx.team.findUnique({ where: { id: teamId }, select: { lifecycleStatus: true } }))?.lifecycleStatus === 'DELETED') continue;
-    const retained = await retainedEvidence(tx, 'TEAM', teamId);
+    const retained = await retainedEvidence(tx, 'TEAM', teamId, deleteOrg ? teamIds : undefined);
     if (!retained.length) await tx.team.delete({ where: { id: teamId } });
     else await tx.team.update({ where: { id: teamId }, data: { lifecycleStatus: 'DELETED', name: `Deleted team ${teamId}`, slug: `deleted-${teamId}`, groupId: null, description: null, iconUrl: null, allowedEmails: [], allowedEmailDomains: [], lifecycleReason: null, lifecycleInternalNote: null, lifecycleTemplateId: null, lifecycleTemplateRevision: null } });
   }

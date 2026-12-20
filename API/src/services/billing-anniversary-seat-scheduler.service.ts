@@ -102,8 +102,9 @@ export async function runAnniversarySeatCycle(deps?: {
       where: { completedAt: null, nextAttemptAt: { lte: now }, inviteId: deps.inviteId },
       include: { seatSubscription: { include: { stripeSubscription: { include: { account: true } } } } },
     });
-    const storedAccount = due?.seatSubscription.stripeSubscription?.account;
-    if (!due || !storedAccount) return 0;
+    const storedSub = due?.seatSubscription.stripeSubscription;
+    const storedAccount = storedSub?.account;
+    if (!due || !storedAccount || !storedSub?.initialSeatInvoiceId) return 0;
     const runtime = requireStripeBillingEnabled(storedAccount);
     const verified = await resolveStripeAccountContext(runtime.client, runtime.livemode, prisma);
     if (verified.id !== storedAccount.id) throw new Error('BILLING_STRIPE_ACCOUNT_MISMATCH');

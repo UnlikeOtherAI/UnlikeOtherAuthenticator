@@ -406,4 +406,26 @@ describe('GET /auth/callback/:provider team selection', () => {
     );
     expect(finalizeAuthenticatedUserMock).not.toHaveBeenCalled();
   });
+
+  it('holds the chooser with flow=team_chooser for a single-team owner entering organisation management', async () => {
+    verifySocialStateMock.mockResolvedValue({
+      provider: 'google',
+      config_url: CONFIG_URL,
+      redirect_url: REDIRECT_URL,
+      nonce: TEST_NONCE,
+      code_challenge: 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQ',
+      code_challenge_method: 'S256',
+      management_org_id: 'org-1',
+    });
+
+    const response = await runCallback();
+
+    expect(response.statusCode).toBe(302);
+    const location = new URL(response.headers.location as string);
+    expect(location.origin + location.pathname).toBe('http://127.0.0.1:3000/auth');
+    expect(location.searchParams.get('flow')).toBe('team_chooser');
+    expect(location.searchParams.get('login_token')).toBe('login_token_abc');
+    expect(location.searchParams.get('management_org_id')).toBe('org-1');
+    expect(finalizeAuthenticatedUserMock).not.toHaveBeenCalled();
+  });
 });

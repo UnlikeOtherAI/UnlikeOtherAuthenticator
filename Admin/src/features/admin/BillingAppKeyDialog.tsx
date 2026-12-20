@@ -37,6 +37,7 @@ export function BillingAppKeyDialog({
   service: BillingService;
 }) {
   const create = useCreateBillingAppKeyMutation(service.id);
+  const resetCreate = create.reset;
   const form = useForm<BillingAppKeyFormValues>({
     resolver: zodResolver(BillingAppKeyFormSchema),
     defaultValues: defaults(),
@@ -44,8 +45,11 @@ export function BillingAppKeyDialog({
   const purpose = form.watch('purpose');
 
   useEffect(() => {
-    if (open) form.reset(defaults());
-  }, [form, open]);
+    if (open) {
+      form.reset(defaults());
+      resetCreate?.();
+    }
+  }, [form, open, resetCreate]);
 
   useEffect(() => {
     if (purpose !== 'customer_lifecycle') {

@@ -54,11 +54,13 @@ export function registerOrganisationMemberRoutes(app: FastifyInstance) {
       const config = requireVerifiedConfig(request);
 
       setTenantContextFromRequest(request, { orgId });
-      const members = await request.withTenantTx((tx) =>
-        listOrganisationMembers(
-          { orgId, domain, ...orgCaller(request), config, limit, cursor, direction, status },
-          { prisma: asPrismaClient(tx) },
-        ),
+      const members = await request.withTenantTx(
+        (tx) =>
+          listOrganisationMembers(
+            { orgId, domain, ...orgCaller(request), config, limit, cursor, direction, status },
+            { prisma: asPrismaClient(tx) },
+          ),
+        { userEpochLock: 'shared' },
       );
 
       reply.status(200).send(members);
@@ -85,11 +87,13 @@ export function registerOrganisationMemberRoutes(app: FastifyInstance) {
     const config = requireVerifiedConfig(request);
 
     setTenantContextFromRequest(request, { orgId, userId: tenantUserId(request) });
-    const result = await request.withTenantTx((tx) =>
-      listMemberTeamAccess(
-        { orgId, domain, ...orgCaller(request), userId, config },
-        { prisma: asPrismaClient(tx) },
-      ),
+    const result = await request.withTenantTx(
+      (tx) =>
+        listMemberTeamAccess(
+          { orgId, domain, ...orgCaller(request), userId, config },
+          { prisma: asPrismaClient(tx) },
+        ),
+      { userEpochLock: 'shared' },
     );
 
     reply.status(200).send(result);
@@ -134,8 +138,9 @@ export function registerOrganisationMemberRoutes(app: FastifyInstance) {
       const { userId, role } = AddMemberBodySchema.parse(request.body ?? {});
 
       setTenantContextFromRequest(request, { orgId, userId: tenantUserId(request) });
-      const member = await request.withTenantTx((tx) =>
-        addOrganisationMember(
+      const member = await request.withTenantTx((tx) => {
+        const tenant = asPrismaClient(tx);
+        return addOrganisationMember(
           {
             orgId,
             domain,
@@ -144,9 +149,9 @@ export function registerOrganisationMemberRoutes(app: FastifyInstance) {
             role: role ?? 'member',
             config,
           },
-          { prisma: asPrismaClient(tx) },
-        ),
-      );
+          { prisma: tenant, auditPrisma: tenant },
+        );
+      });
 
       reply.status(200).send(member);
     },
@@ -172,8 +177,9 @@ export function registerOrganisationMemberRoutes(app: FastifyInstance) {
       const { role } = SetRoleBodySchema.parse(request.body ?? {});
 
       setTenantContextFromRequest(request, { orgId, userId: tenantUserId(request) });
-      const member = await runWithOrgAdminEffectTransaction(request, (tx) =>
-        changeOrganisationMemberRole(
+      const member = await runWithOrgAdminEffectTransaction(request, (tx) => {
+        const adminTx = asPrismaClient(tx);
+        return changeOrganisationMemberRole(
           {
             orgId,
             domain,
@@ -182,9 +188,9 @@ export function registerOrganisationMemberRoutes(app: FastifyInstance) {
             role,
             config,
           },
-          { prisma: asPrismaClient(tx) },
-        ),
-      );
+          { prisma: adminTx, auditPrisma: adminTx },
+        );
+      });
 
       reply.status(200).send(member);
     },

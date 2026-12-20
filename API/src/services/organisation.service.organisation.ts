@@ -271,15 +271,18 @@ export async function createOrganisation(
     };
   }));
 
-  await auditOrg({
-    orgId: created.id,
-    actorUserId,
-    actor: params.actor,
-    action: 'org.created',
-    targetType: 'organisation',
-    targetId: created.id,
-    metadata: { name: created.name, slug: created.slug, ownerId },
-  }, { prisma: deps?.auditPrisma });
+  const recordAudit = () =>
+    auditOrg({
+      orgId: created.id,
+      actorUserId,
+      actor: params.actor,
+      action: 'org.created',
+      targetType: 'organisation',
+      targetId: created.id,
+      metadata: { name: created.name, slug: created.slug, ownerId },
+    }, { prisma: deps?.auditPrisma });
+  if (deps?.deferAudit) deps.deferAudit(recordAudit);
+  else await recordAudit();
 
   return created;
 }
@@ -403,7 +406,7 @@ export async function updateOrganisation(
       ...(params.agentConnectionMaxDays !== undefined
         ? { agentConnectionMaxDays: updated.agentConnectionMaxDays } : {}),
     },
-  });
+  }, { prisma: deps?.auditPrisma });
 
   return toOrganisationRecord(updated);
 }

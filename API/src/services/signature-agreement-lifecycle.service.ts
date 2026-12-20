@@ -229,6 +229,16 @@ export async function updateDraftAgreementVersion(
   );
   const prisma = prismaClient(deps);
   return runInTransaction(prisma as unknown as PrismaClient, async (tx) => {
+    const agreement = await findAgreementOrThrow(
+      tx as unknown as SignatureLifecyclePrisma,
+      domain,
+      params.agreementId,
+    );
+    // Serialize with publishAgreementVersion on the parent agreement row.
+    await tx.agreement.update({
+      where: { id: agreement.id },
+      data: { updatedAt: currentTime(deps) },
+    });
     const existing = await findVersionOrThrow(
       tx as unknown as SignatureLifecyclePrisma,
       domain,
@@ -238,10 +248,19 @@ export async function updateDraftAgreementVersion(
     if (existing.status !== 'DRAFT') {
       throw new AppError('BAD_REQUEST', 409, 'PUBLISHED_VERSION_IMMUTABLE');
     }
-    const version = await tx.agreementVersion.update({
-      where: { id: existing.id },
+    const updatedCount = await tx.agreementVersion.updateMany({
+      where: { id: existing.id, status: 'DRAFT' },
       data: { title, signingMethod: params.signingMethod, acceptanceStatement },
     });
+    if (updatedCount.count !== 1) {
+      throw new AppError('BAD_REQUEST', 409, 'PUBLISHED_VERSION_IMMUTABLE');
+    }
+    const version = await findVersionOrThrow(
+      tx as unknown as SignatureLifecyclePrisma,
+      domain,
+      params.agreementId,
+      params.versionId,
+    );
     await writeSignatureAdminAudit(
       {
         domain,
@@ -286,9 +305,14 @@ export async function replaceDraftAgreementVersionPdf(
   let version;
   try {
     version = await runInTransaction(prisma as unknown as PrismaClient, async (tx) => {
+      const agreement = await findAgreementOrThrow(
+        tx as unknown as SignatureLifecyclePrisma,
+        domain,
+        initial.agreementId,
+      );
       // Serialize with publishAgreementVersion on the parent agreement row.
       await tx.agreement.update({
-        where: { id: initial.agreementId },
+        where: { id: agreement.id },
         data: { updatedAt: currentTime(deps) },
       });
       const existing = await findVersionOrThrow(

@@ -345,6 +345,7 @@ export function useCreateApiKeyMutation() {
   const queryClient = useQueryClient();
 
   return useMutation({
+    gcTime: 0,
     mutationFn: (input: { name: string; expiresAt?: string | null }) => adminService.createApiKey(input),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ['admin', 'api-keys'] });

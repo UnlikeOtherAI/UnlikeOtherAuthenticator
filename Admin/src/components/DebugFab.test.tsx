@@ -30,4 +30,16 @@ describe('Debug login issuer', () => {
     expect(screen.getByRole('alert').textContent).toContain('Sign in again');
     expect(screen.getByRole('button', { name: 'Create code' }).hasAttribute('disabled')).toBe(false);
   });
+  it('clears the issued one-use grant when the modal closes', async () => {
+    const user = userEvent.setup();
+    vi.mocked(issueAdminDebugLogin).mockResolvedValueOnce({ url: 'https://admin.example/admin/login', token: 'c'.repeat(43), expires_in: 1800 });
+    render(<DebugFab />);
+    await user.click(screen.getByRole('button', { name: 'Debug login' }));
+    await user.click(screen.getByRole('button', { name: 'Create code' }));
+    expect((screen.getByLabelText('Debug login JSON') as HTMLTextAreaElement).value).toContain('c'.repeat(43));
+    await user.click(screen.getByRole('button', { name: 'Close' }));
+    await user.click(screen.getByRole('button', { name: 'Debug login' }));
+    expect(screen.queryByLabelText('Debug login JSON')).toBeNull();
+    expect(screen.getByRole('button', { name: 'Create code' })).toBeTruthy();
+  });
 });

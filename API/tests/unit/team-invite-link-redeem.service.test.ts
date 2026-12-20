@@ -54,6 +54,7 @@ function makePrisma() {
       update: vi.fn(),
       updateMany: vi.fn(),
     },
+    orgAuditLog: { create: vi.fn().mockResolvedValue({}) },
   } as unknown as PrismaClient;
 }
 

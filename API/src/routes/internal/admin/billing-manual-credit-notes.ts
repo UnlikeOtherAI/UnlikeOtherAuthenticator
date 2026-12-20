@@ -15,9 +15,9 @@ const invoiceParams = z.object({ invoiceId: identifier }).strict();
 const noteParams = z.object({ creditNoteId: identifier }).strict();
 const adminRoute: RouteShorthandOptions = {
   preHandler: [requireAdminSuperuser],
-  onSend: async (_request, reply, payload) => {
+  onSend: (_request, reply, payload, done) => {
     reply.header('Cache-Control', 'private, no-store');
-    return payload;
+    done(null, payload);
   },
 };
 

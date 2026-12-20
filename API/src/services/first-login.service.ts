@@ -89,7 +89,7 @@ export async function buildFirstLoginBlock(
       where: {
         userId: params.userId,
         status: 'ACTIVE',
-        org: { domain },
+        org: { domain, lifecycleStatus: 'ACTIVE' },
       },
       select: {
         orgId: true,
@@ -100,7 +100,16 @@ export async function buildFirstLoginBlock(
       where: {
         userId: params.userId,
         status: 'ACTIVE',
-        team: { org: { domain } },
+        team: {
+          lifecycleStatus: 'ACTIVE',
+          org: {
+            domain,
+            lifecycleStatus: 'ACTIVE',
+            members: {
+              some: { userId: params.userId, status: 'ACTIVE' },
+            },
+          },
+        },
       },
       select: {
         teamId: true,
@@ -145,7 +154,7 @@ export async function buildFirstLoginBlock(
       deps?.crossProductPrisma ?? (getAdminPrisma() as unknown as FirstLoginPrisma);
     [productOrgRows, productTeamRows] = await Promise.all([
       crossProductPrisma.orgMember.findMany({
-        where: { userId: params.userId, status: 'ACTIVE' },
+        where: { userId: params.userId, status: 'ACTIVE', org: { lifecycleStatus: 'ACTIVE' } },
         select: { orgId: true, role: true },
       }),
       crossProductPrisma.teamMember.findMany({
@@ -153,7 +162,9 @@ export async function buildFirstLoginBlock(
           userId: params.userId,
           status: 'ACTIVE',
           team: {
+            lifecycleStatus: 'ACTIVE',
             org: {
+              lifecycleStatus: 'ACTIVE',
               members: {
                 some: { userId: params.userId, status: 'ACTIVE' },
               },

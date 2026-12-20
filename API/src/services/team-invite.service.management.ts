@@ -80,10 +80,10 @@ export async function createTeamInvites(
   const invitedByName = normalizeInviteName(params.invitedBy?.name);
   const invitedByEmail = params.invitedBy?.email ? normalizeEmail(params.invitedBy.email) : null;
   const invitedByUserId = params.invitedBy?.userId?.trim() || null;
-  // One inviter for the whole batch, so one lookup rather than one per address.
-  const inviterName =
-    (await resolveInviterName({ invitedByName, invitedByUserId }, { prisma: deps?.inviterPrisma }))
-    ?? undefined;
+  const inviterRow = { invitedByName, invitedByUserId };
+  // Defer admin inviter lookup outside `withTenantTx` when `afterCommit` handles delivery (§10.16).
+  let directInviterName: string | undefined;
+  let directInviterResolved = false;
   const results: TeamInviteCreateResult[] = [];
 
   for (const input of params.invites) {
@@ -187,7 +187,18 @@ export async function createTeamInvites(
       select: TEAM_INVITE_SELECT,
     });
 
-    const deliver = async (prisma: InvitePrisma) => {
+    const deliver = async (prisma: InvitePrisma, context?: { inviterName?: string | null }) => {
+      let inviterName: string | undefined;
+      if (context && 'inviterName' in context) {
+        inviterName = context.inviterName ?? undefined;
+      } else {
+        if (!directInviterResolved) {
+          directInviterName =
+            (await resolveInviterName(inviterRow, { prisma: deps?.inviterPrisma })) ?? undefined;
+          directInviterResolved = true;
+        }
+        inviterName = directInviterName;
+      }
       const token = await issueInviteToken({
         prisma,
         inviteId: invite.id,
@@ -222,7 +233,7 @@ export async function createTeamInvites(
         theme,
       });
     };
-    if (deps?.afterCommit) deps.afterCommit(invite.id, deliver);
+    if (deps?.afterCommit) deps.afterCommit(invite.id, deliver, inviterRow);
     else await deliver(prisma);
 
     results.push({
@@ -257,6 +268,7 @@ export async function listTeamInvites(
     where: {
       orgId: org.id,
       teamId: team.id,
+      identityErasedAt: null,
     },
     orderBy: { createdAt: 'desc' },
     select: TEAM_INVITE_SELECT,
@@ -302,6 +314,7 @@ export async function getTeamInvite(
       id: params.inviteId,
       orgId: org.id,
       teamId: team.id,
+      identityErasedAt: null,
     },
     select: TEAM_INVITE_SELECT,
   });

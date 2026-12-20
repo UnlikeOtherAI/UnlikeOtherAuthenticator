@@ -105,7 +105,7 @@ async function maxExpiresAt(tx: Prisma.TransactionClient, orgId: string, created
 type GrantAuthorityInput = {
   clientDomainId: string; sourceDomain: string; config: Config; product: string; resource: string;
   subjectId: string; orgId: string; teamId: string; tokenVersion: number;
-  assuranceId?: string; agentGrant?: AgentGrantEvidence;
+  assuranceId?: string; mfaSource?: string; agentGrant?: AgentGrantEvidence;
 };
 
 async function accountAuthority(tx: Prisma.TransactionClient, args: GrantAuthorityInput, now?: Date): Promise<{ email: string; twoFaEnabled: boolean }> {
@@ -155,15 +155,18 @@ async function currentTeamContext(
   now?: Date,
 ) {
   const prisma = asPrismaClient(tx);
-  if (args.agentGrant) {
-    if (args.agentGrant.method !== 'independent' && args.agentGrant.orgId !== args.orgId) unavailable();
+  if (args.agentGrant && args.agentGrant.method !== 'independent' && args.agentGrant.orgId !== args.orgId) {
+    unavailable();
+  }
+  const mfaSource = args.agentGrant?.mfaSource ?? args.mfaSource;
+  if (mfaSource !== undefined) {
     await assertAgentGrantOrgControls({
       userId: args.subjectId,
       domain: args.sourceDomain,
       orgId: args.orgId,
       teamId: args.teamId,
       twoFaEnabled: args.config['2fa_enabled'] === true,
-      mfaSource: args.agentGrant.mfaSource,
+      mfaSource,
       userTwoFaEnabled,
       now,
     }, prisma);
@@ -219,7 +222,8 @@ export async function issueAgentConnectionGrant(
     if (proof.method !== 'independent' && proof.method !== 'sso') unavailable();
     await currentAuthority(tx, { clientDomainId: params.clientDomainId, sourceDomain: params.sourceDomain,
       config: params.config, product: params.product, resource: params.resource, subjectId: assertion.sub,
-      orgId: active.orgId, teamId: active.teamId, tokenVersion: assertion.tv, assuranceId: proof.id });
+      orgId: active.orgId, teamId: active.teamId, tokenVersion: assertion.tv, assuranceId: proof.id,
+      mfaSource: proof.mfaSource }, now);
     if (params.teamAvatarUpload) {
       await requireTeamCapability(asPrismaClient(tx), 'teams.manage', {
         orgId: active.orgId, teamId: active.teamId, actorUserId: assertion.sub, config: params.config,

@@ -14,6 +14,7 @@ import { createTeam } from './team.service.teams.js';
 import { addAdminUserToTeam } from './internal-admin-team-members.service.js';
 import { createTeamInvites } from './team-invite.service.management.js';
 import { resendTeamInvite } from './team-invite.service.resend.js';
+import { resolveInviterName, type InviterLabelRow } from './invite-inviter-label.service.js';
 import type { InviteDeliveryQueue } from './team-invite.service.base.js';
 import {
   invitationFundingRequest,
@@ -23,7 +24,12 @@ import { assertEntityAccess } from './entity-lifecycle.service.js';
 import { lockRefreshSessionUser } from './refresh-session-lock.service.js';
 
 type Apply = { draft: Draft; revision: string; requestId: string; confirmAdmins: boolean };
-type Delivery = { email: string; inviteId: string; deliver: Parameters<InviteDeliveryQueue>[1] };
+type Delivery = {
+  email: string;
+  inviteId: string;
+  deliver: Parameters<InviteDeliveryQueue>[1];
+  inviter?: InviterLabelRow;
+};
 
 export async function previewDraft(draft: Draft) {
   const db = getAdminPrisma();
@@ -121,8 +127,8 @@ export async function applyDraft(input: Apply, actor: LifecycleActor) {
       }
       const params = { orgId, teamId, domain, config, configUrl };
       for (const row of plan.rows) {
-        const afterCommit: InviteDeliveryQueue = (inviteId, deliver) =>
-          deliveries.push({ email: row.email, inviteId, deliver });
+        const afterCommit: InviteDeliveryQueue = (inviteId, deliver, inviter) =>
+          deliveries.push({ email: row.email, inviteId, deliver, inviter });
         if (row.action === 'invite') {
           const response = await createTeamInvites(
             {
@@ -130,13 +136,13 @@ export async function applyDraft(input: Apply, actor: LifecycleActor) {
               invitedBy: { userId: actor.userId, email },
               invites: [{ email: row.email, teamRole: row.role }],
             },
-            { prisma: tx, inviterPrisma: tx, afterCommit, requireNewRecipient: true },
+            { prisma: tx, inviterPrisma: db, afterCommit, requireNewRecipient: true },
           );
           if (response.results[0]?.status !== 'invited') changed();
         } else if (row.action === 'resend') {
           const resent = await resendTeamInvite(
             { ...params, inviteId: row.inviteId },
-            { prisma: tx, inviterPrisma: tx, afterCommit },
+            { prisma: tx, inviterPrisma: db, afterCommit },
           );
           if (resent.email !== row.email || resent.teamRole !== row.role) changed();
         }
@@ -172,13 +178,24 @@ export async function applyDraft(input: Apply, actor: LifecycleActor) {
     if (funding.orgId !== target.orgId || funding.teamId !== target.teamId) changed();
     return funding;
   };
+  const resolvedInviters = new Map<string, string | null>();
   for (const item of deliveries) {
     try {
       const funding = await runInTransaction(db, (tx) => check(tx, item.inviteId));
       await collectInvitationPayment(funding);
+      let context: { inviterName?: string | null } | undefined;
+      if (item.inviter) {
+        const key = `${item.inviter.invitedByName ?? ''}\0${item.inviter.invitedByUserId ?? ''}`;
+        let inviterName = resolvedInviters.get(key);
+        if (inviterName === undefined && !resolvedInviters.has(key)) {
+          inviterName = await resolveInviterName(item.inviter, { prisma: db });
+          resolvedInviters.set(key, inviterName);
+        }
+        context = { inviterName: inviterName ?? null };
+      }
       await runInTransaction(db, async (tx) => {
         await check(tx, item.inviteId);
-        await item.deliver(tx);
+        await item.deliver(tx, context);
       });
     } catch {
       failed.push(item.email);

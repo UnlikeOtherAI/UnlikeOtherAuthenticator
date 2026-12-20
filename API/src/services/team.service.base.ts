@@ -411,6 +411,7 @@ export {
   isP2002Error,
   memberAvatarImageUrl,
   normalizeIconUrl,
+  resolveOrganisation,
   teamAvatarImageUrl,
   resolveOrgActor,
   toListLimit,

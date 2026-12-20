@@ -60,10 +60,16 @@ export async function acceptTeamInviteWithinTransaction(params: {
       revokedAt: true,
       expiresAt: true,
       approvalStatus: true,
+      team: {
+        select: {
+          lifecycleStatus: true,
+        },
+      },
       org: {
         select: {
           id: true,
           domain: true,
+          lifecycleStatus: true,
         },
       },
     },
@@ -73,7 +79,11 @@ export async function acceptTeamInviteWithinTransaction(params: {
     throw new AppError('BAD_REQUEST', 400);
   }
   await assertEntryTeam(params.config, invite, params.prisma);
-  if (invite.revokedAt) {
+  if (
+    invite.revokedAt ||
+    (invite.team?.lifecycleStatus && invite.team.lifecycleStatus !== 'ACTIVE') ||
+    (invite.org?.lifecycleStatus && invite.org.lifecycleStatus !== 'ACTIVE')
+  ) {
     throw new AppError('BAD_REQUEST', 400, 'INVITE_INVALID');
   }
 

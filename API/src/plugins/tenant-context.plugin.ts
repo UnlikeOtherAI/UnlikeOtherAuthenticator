@@ -13,14 +13,21 @@ import {
   type TenantContext,
 } from '../db/tenant-context.js';
 
+export type TenantTxOptions = {
+  authority?: 'domain';
+  userEpochLock?: 'exclusive' | 'shared';
+};
+
 declare module 'fastify' {
   interface FastifyRequest {
     tenantContext?: TenantContext;
     adminDb: PrismaClient;
     /** Domain-only is an explicit route policy for access requests/revocation;
      * it never enables domainBackend RLS visibility or replaces a user credential. */
-    withTenantTx: <T>(handler: (tx: Prisma.TransactionClient) => Promise<T>,
-      options?: { authority?: 'domain'; userEpochLock?: 'exclusive' | 'shared' }) => Promise<T>;
+    withTenantTx: <T>(
+      handler: (tx: Prisma.TransactionClient) => Promise<T>,
+      options?: TenantTxOptions,
+    ) => Promise<T>;
   }
 }
 

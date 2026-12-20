@@ -316,7 +316,7 @@ export function registerAuthCallbackRoute(app: FastifyInstance): void {
             },
           );
           autoSelectedTeam = resolveAutoSelectedTeam(choices);
-          if (socialState.machine_request_id || socialState.machine_management || shouldPresentTeamChooser(choices, autoSelectedTeam)) {
+          if (socialState.machine_request_id || socialState.machine_management || socialState.management_org_id || shouldPresentTeamChooser(choices, autoSelectedTeam)) {
             const loginToken = await signLoginSession({
               userId,
               credentialEpoch,
@@ -453,7 +453,7 @@ export function registerAuthCallbackRoute(app: FastifyInstance): void {
         }
         u.searchParams.set('login_token', outcome.loginToken);
         if (socialState.team_hint) u.searchParams.set('team_hint', socialState.team_hint);
-        u.searchParams.set('flow', socialState.management_org_id ? 'organisation_management' : 'team_chooser');
+        u.searchParams.set('flow', 'team_chooser');
         if (socialState.management_org_id) u.searchParams.set('management_org_id', socialState.management_org_id);
         if (socialState.machine_request_id) u.searchParams.set('machine_request_id', socialState.machine_request_id);
         if (socialState.machine_management) u.searchParams.set('machine_management', 'true');
