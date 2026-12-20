@@ -121,7 +121,7 @@ export async function telephoneOwnerActive(tx: PrismaClient,
     try {
       await assertProductParticipation(tx, scope.owner_subject, issuerDomain);
     } catch (error) {
-      if (error instanceof AppError && error.code === 'PRODUCT_ACCOUNT_DELETED') return false;
+      if (error instanceof AppError && error.message === 'PRODUCT_ACCOUNT_DELETED') return false;
       throw error;
     }
   }

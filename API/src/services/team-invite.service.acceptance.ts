@@ -3,7 +3,7 @@ import { isActiveUser, requireIdentityEmail } from './entity-lifecycle.service.j
 import type { Prisma } from '@prisma/client';
 import type { ClientConfig } from './config.service.js';
 import { inviteOrgReach } from './pending-invite-scope.service.js';
-import { resolveProductTeamPolicy } from './product-team-policy.service.js';
+import { resolveProductTeamPolicy, type ProductTeamPolicyPrisma } from './product-team-policy.service.js';
 
 import { AppError } from '../utils/errors.js';
 import { ensureOrgRole, parseOrgFeatureRoles, parseOrgLimit } from './organisation.service.base.js';
@@ -318,7 +318,7 @@ export async function declineTeamInviteForUser(params: {
 }): Promise<void> {
   const policy = await resolveProductTeamPolicy(
     { domain: params.config.domain },
-    { prisma: params.prisma as unknown as Parameters<typeof resolveProductTeamPolicy>[1]['prisma'] },
+    { prisma: params.prisma as unknown as ProductTeamPolicyPrisma },
   );
   const invite = await params.prisma.teamInvite.findFirst({
     where: {

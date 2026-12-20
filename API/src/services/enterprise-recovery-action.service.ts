@@ -32,7 +32,7 @@ async function liveContact(id: string, tx: Prisma.TransactionClient) {
   try {
     await assertProductParticipation(tx, contact.userId, contact.clientDomain);
   } catch (error) {
-    if (error instanceof AppError && error.code === 'PRODUCT_ACCOUNT_DELETED') denied();
+    if (error instanceof AppError && error.message === 'PRODUCT_ACCOUNT_DELETED') denied();
     throw error;
   }
   return { contact, policy, org };

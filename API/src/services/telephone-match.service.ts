@@ -21,7 +21,7 @@ export async function resolveTelephoneMatch(
       try {
         await assertProductParticipation(tx, row.userId, issuerDomain);
       } catch (error) {
-        if (error instanceof AppError && error.code === 'PRODUCT_ACCOUNT_DELETED') continue;
+        if (error instanceof AppError && error.message === 'PRODUCT_ACCOUNT_DELETED') continue;
         throw error;
       }
     }

@@ -32,7 +32,7 @@ export async function recoveryReadiness(clientDomain: string, orgId: string, db:
       await assertProductParticipation(db, person.id, clientDomain);
       participating.add(person.id);
     } catch (error) {
-      if (!(error instanceof AppError && error.code === 'PRODUCT_ACCOUNT_DELETED')) throw error;
+      if (!(error instanceof AppError && error.message === 'PRODUCT_ACCOUNT_DELETED')) throw error;
     }
   }
   const suitable = contacts.filter((contact) => participating.has(contact.userId) && people.some((person) => person.id === contact.userId && person.twoFaEnabled && person.twoFaSecret &&
@@ -64,7 +64,7 @@ export async function setRecoveryContacts(session: Session, revision: number, id
     try {
       await assertProductParticipation(tx, person.id, session.clientDomain);
     } catch (error) {
-      if (error instanceof AppError && error.code === 'PRODUCT_ACCOUNT_DELETED') {
+      if (error instanceof AppError && error.message === 'PRODUCT_ACCOUNT_DELETED') {
         throw new AppError('BAD_REQUEST', 400, 'RECOVERY_EXISTING_FACTOR_REQUIRED');
       }
       throw error;

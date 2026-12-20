@@ -84,7 +84,7 @@ export async function assertAgentGrantOrgControls(
   );
   if (!isTwoFaAuthenticationSufficient({
     policy,
-    userTwoFaEnabled: input.userTwoFaEnabled,
+    twoFaEnabled: input.userTwoFaEnabled,
     twoFaCompleted: input.mfaSource === 'uoa_totp',
   })) {
     unavailable();
