@@ -44,12 +44,13 @@ export function registerTeamSelfJoinRoute(app: FastifyInstance): void {
       const actorUserId = getActorUserId(request as RequestWithClaims);
 
       setTenantContextFromRequest(request, { orgId, userId: actorUserId });
-      const member = await request.withTenantTx((tx) =>
-        selfJoinTeam(
+      const member = await request.withTenantTx((tx) => {
+        const tenant = asPrismaClient(tx);
+        return selfJoinTeam(
           { orgId, teamId, domain, actorUserId, actor: getActorProvenance(request), config },
-          { prisma: asPrismaClient(tx) },
-        ),
-      );
+          { prisma: tenant, auditPrisma: tenant },
+        );
+      });
 
       reply.status(200).send(member);
     },
