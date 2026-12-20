@@ -17,6 +17,10 @@ import {
 } from './config/env.js';
 import { resolveTrustProxy } from './config/trust-proxy.js';
 import { connectPrisma, disconnectPrisma } from './db/prisma.js';
+import {
+  HTTP_CONNECTION_TIMEOUT_MS,
+  HTTP_REQUEST_TIMEOUT_MS,
+} from './db/transaction-timeouts.js';
 import { registerErrorHandler } from './middleware/error-handler.js';
 import { registerProductApiBulkhead } from './middleware/product-api-bulkhead.js';
 import tenantContextPlugin from './plugins/tenant-context.plugin.js';
@@ -63,9 +67,9 @@ export async function createApp(options?: CreateAppOptions): Promise<FastifyInst
     // is the signed config JWT (capped to 64 KiB at the fetch layer). Per-route
     // `bodyLimit` overrides exist where larger bodies are legitimate (e.g. `/email/send`).
     bodyLimit: 64 * 1024,
-    requestTimeout: 30_000,
+    requestTimeout: HTTP_REQUEST_TIMEOUT_MS,
     keepAliveTimeout: 5_000,
-    connectionTimeout: 10_000,
+    connectionTimeout: HTTP_CONNECTION_TIMEOUT_MS,
     // Never log bearer tokens or other secrets. Additionally, avoid automatic request
     // logging to prevent sensitive query params (like config_url) from being persisted.
     disableRequestLogging: true,

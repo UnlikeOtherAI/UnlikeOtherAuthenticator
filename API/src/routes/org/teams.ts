@@ -1,4 +1,5 @@
 import { resolveAvatar } from '../../services/avatar.service.js';
+import { teamTelephoneNumbers } from '../../services/telephone-directory.service.js';
 import { sendAvatar } from '../avatar/shared.js';
 import type { FastifyInstance } from 'fastify';
 
@@ -41,6 +42,24 @@ import {
   requireVerifiedConfig,
   tenantUserId,
 } from './team-route.shared.js';
+
+// Serialize lock-free post-transaction telephone enrichment to one concurrent admin query so two
+// simultaneous roster reads can never occupy both connections in the 2-connection admin pool and
+// starve unrelated `/auth/*` sign-ins.
+let rosterTelephoneQueue: Promise<void> = Promise.resolve();
+
+async function runSingleRosterTelephoneRead<T>(task: () => Promise<T>): Promise<T> {
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => { release = resolve; });
+  const previous = rosterTelephoneQueue;
+  rosterTelephoneQueue = previous.then(() => gate, () => gate);
+  await previous;
+  try {
+    return await task();
+  } finally {
+    release();
+  }
+}
 
 export function registerTeamRoutes(app: FastifyInstance): void {
   app.get('/org/organisations/:orgId/teams/:teamId/people/:userId/avatar', {
@@ -200,10 +219,10 @@ export function registerTeamRoutes(app: FastifyInstance): void {
       const teamId = getTeamIdFromParams(request.params);
       const config = requireVerifiedConfig(request);
 
-      const retainAdminLease = Boolean(tenantUserId(request));
-      setTenantContextFromRequest(request, { orgId, userId: tenantUserId(request) });
+      const actorUserId = tenantUserId(request);
+      setTenantContextFromRequest(request, { orgId, userId: actorUserId });
       const roster = await request.withTenantTx(
-        (tx, leasedAdminDb) =>
+        (tx) =>
           listTeamMembers(
             {
               orgId,
@@ -217,11 +236,27 @@ export function registerTeamRoutes(app: FastifyInstance): void {
               status,
               subjectIds,
               agentGrantReadOnly: Boolean(request.accessTokenClaims?.agentGrant),
+              includeTelephones: false,
             },
-            { prisma: asPrismaClient(tx), telephonePrisma: leasedAdminDb },
+            { prisma: asPrismaClient(tx) },
           ),
-        { userEpochLock: 'shared', retainAdminLease },
+        { userEpochLock: 'shared' },
       );
+
+      const activeUserIds = actorUserId
+        ? roster.data.filter((member) => member.status === 'ACTIVE').map((member) => member.userId)
+        : [];
+      if (actorUserId && activeUserIds.length > 0) {
+        const telephones = await runSingleRosterTelephoneRead(() =>
+          teamTelephoneNumbers({ orgId, teamId, actorUserId, userIds: activeUserIds }),
+        );
+        if (telephones.size > 0) {
+          for (const member of roster.data) {
+            const number = telephones.get(member.userId);
+            if (number) member.identity.telephoneNumber = number;
+          }
+        }
+      }
 
       reply.status(200).send(roster);
     },
@@ -434,17 +469,20 @@ export function registerTeamRoutes(app: FastifyInstance): void {
       const userId = getMemberUserIdFromParams(request.params);
 
       setTenantContextFromRequest(request, { orgId });
-      await runWithOrgAdminEffectTransaction(request, tx => removeTeamMember(
-        {
-          orgId,
-          teamId,
-          domain,
-          ...orgCaller(request),
-          userId,
-          config: requireVerifiedConfig(request),
-        },
-        { prisma: tx },
-      ));
+      await runWithOrgAdminEffectTransaction(request, (tx) => {
+        const adminTx = asPrismaClient(tx);
+        return removeTeamMember(
+          {
+            orgId,
+            teamId,
+            domain,
+            ...orgCaller(request),
+            userId,
+            config: requireVerifiedConfig(request),
+          },
+          { prisma: adminTx, auditPrisma: adminTx },
+        );
+      });
 
       reply.status(200).send({ ok: true });
     },

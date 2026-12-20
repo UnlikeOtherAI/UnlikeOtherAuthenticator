@@ -15,6 +15,7 @@ import {
   resolveOrganisation,
   type OrgActorProvenance,
 } from './organisation.service.base.js';
+import type { OrgAuditLogPrisma } from './org-audit-log.service.js';
 import {
   DAY_MS,
   TEAM_INVITE_LINK_SELECT,
@@ -46,6 +47,7 @@ export type InviteLinkPrisma = PrismaClient;
 export type InviteLinkDeps = {
   env?: ReturnType<typeof getEnv>;
   prisma?: InviteLinkPrisma;
+  auditPrisma?: OrgAuditLogPrisma;
   now?: () => Date;
   sharedSecret?: string;
   generateToken?: () => string;
@@ -133,7 +135,7 @@ export async function createTeamInviteLink(
     targetType: 'invite_link',
     targetId: created.id,
     metadata: { teamId: team.id, roleToAssign, maxUses },
-  });
+  }, { prisma: deps?.auditPrisma });
 
   return { token, link: toInviteLinkRecord(created) };
 }
@@ -241,7 +243,7 @@ export async function revokeTeamInviteLink(
     targetType: 'invite_link',
     targetId: link.id,
     metadata: { teamId: team.id },
-  });
+  }, { prisma: deps?.auditPrisma });
 
   return { revoked: true };
 }

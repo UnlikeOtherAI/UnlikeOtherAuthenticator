@@ -144,7 +144,7 @@ export async function revokeTeamInvite(
     targetType: 'invite',
     targetId: invite.id,
     metadata: { teamId: team.id },
-  });
+  }, { prisma: deps?.auditPrisma });
 
   return { ok: true };
 }

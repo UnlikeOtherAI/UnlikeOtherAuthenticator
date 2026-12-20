@@ -2,6 +2,7 @@ import fastify, { type FastifyInstance } from 'fastify';
 import { afterEach, describe, expect, it } from 'vitest';
 
 import { createApp } from '../../src/app.js';
+import { HTTP_CONNECTION_TIMEOUT_MS } from '../../src/db/transaction-timeouts.js';
 import { registerErrorHandler } from '../../src/middleware/error-handler.js';
 
 type CapturedLogRecord = {
@@ -155,6 +156,7 @@ describe('Fastify 5 reply lifecycle over real HTTP', () => {
     );
 
     await flushPendingIO();
+    expect(app.server.timeout).toBe(HTTP_CONNECTION_TIMEOUT_MS);
     expect(findReplyLifecycleErrors(capture.records)).toEqual([]);
   });
 

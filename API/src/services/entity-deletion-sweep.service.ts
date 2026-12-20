@@ -14,17 +14,91 @@ async function deleteTeamInvitesLeafFirst(
   where: Prisma.TeamInviteWhereInput,
 ): Promise<void> {
   // `resend_of_id` and `billing_seat_source_invite_id` are self-referencing ON DELETE RESTRICT FKs
-  // checked eagerly per row in PostgreSQL. Delete leaves before their predecessors.
+  // checked eagerly per row in PostgreSQL, and `billing_automatic_seat_changes.invite_id` is an
+  // immutable ON DELETE RESTRICT reference. Scrub PII on billing/externally retained chains and
+  // delete all remaining invites leaves-first.
   if (typeof tx.teamInvite.findMany !== 'function') {
     await tx.teamInvite.deleteMany({ where });
     return;
   }
   const rows = await tx.teamInvite.findMany({
     where,
-    select: { id: true, resendOfId: true, billingSeatSourceInviteId: true },
+    select: {
+      id: true,
+      resendOfId: true,
+      billingSeatSourceInviteId: true,
+      acceptedAt: true,
+      declinedAt: true,
+      revokedAt: true,
+    },
   });
   if (rows.length === 0) return;
-  const remaining = new Map(rows.map((row) => [row.id, row]));
+
+  const byId = new Map(rows.map((row) => [row.id, row]));
+  const rowIds = [...byId.keys()];
+  const protectedIds = new Set<string>();
+  if (typeof tx.billingAutomaticSeatChange?.findMany === 'function') {
+    const refs = await tx.billingAutomaticSeatChange.findMany({
+      where: { inviteId: { in: rowIds } },
+      select: { inviteId: true },
+    });
+    for (const ref of refs) {
+      if (ref.inviteId && byId.has(ref.inviteId)) protectedIds.add(ref.inviteId);
+    }
+  }
+  // Protect any invite still referenced by another invite outside `where` (e.g. a replacement with
+  // a different email during single-user erasure).
+  const externalRefs = await tx.teamInvite.findMany({
+    where: {
+      id: { notIn: rowIds },
+      OR: [
+        { resendOfId: { in: rowIds } },
+        { billingSeatSourceInviteId: { in: rowIds } },
+      ],
+    },
+    select: { resendOfId: true, billingSeatSourceInviteId: true },
+  });
+  for (const ref of externalRefs) {
+    if (ref.resendOfId && byId.has(ref.resendOfId)) protectedIds.add(ref.resendOfId);
+    if (ref.billingSeatSourceInviteId && byId.has(ref.billingSeatSourceInviteId)) {
+      protectedIds.add(ref.billingSeatSourceInviteId);
+    }
+  }
+  // Transitive closure: any ancestor referenced by a protected invite must also be retained.
+  const queue = [...protectedIds];
+  while (queue.length > 0) {
+    const row = byId.get(queue.pop()!);
+    if (!row) continue;
+    for (const parentId of [row.resendOfId, row.billingSeatSourceInviteId]) {
+      if (parentId && byId.has(parentId) && !protectedIds.has(parentId)) {
+        protectedIds.add(parentId);
+        queue.push(parentId);
+      }
+    }
+  }
+  if (protectedIds.size > 0 && typeof tx.teamInvite.update === 'function') {
+    const now = new Date();
+    for (const id of protectedIds) {
+      const row = byId.get(id)!;
+      const unresolved = !row.acceptedAt && !row.declinedAt && !row.revokedAt;
+      await tx.teamInvite.update({
+        where: { id },
+        data: {
+          email: `deleted-invite-${id}@redacted.invalid`,
+          inviteName: null,
+          redirectUrl: null,
+          invitedByUserId: null,
+          invitedByName: null,
+          invitedByEmail: null,
+          requestedByUserId: null,
+          acceptedUserId: null,
+          ...(unresolved ? { revokedAt: now, revokedReason: 'REVOKED' as const } : {}),
+        },
+      });
+    }
+  }
+
+  const remaining = new Map(rows.filter((row) => !protectedIds.has(row.id)).map((row) => [row.id, row]));
   while (remaining.size > 0) {
     const referenced = new Set<string>();
     for (const row of remaining.values()) {

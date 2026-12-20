@@ -1,4 +1,6 @@
+import { exportJWK, generateKeyPair } from 'jose';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { resetEnvCache } from '../../src/config/env.js';
 
 const getOAuthClientMock = vi.fn();
 const renderAuthEntrypointHtmlMock = vi.fn();
@@ -28,6 +30,7 @@ const envNames = [
   'DATABASE_URL',
   'MCP_OAUTH_PUBLIC_PROFILE_ENABLED',
   'MCP_OAUTH_DOMAIN',
+  'MCP_OAUTH_ACCESS_TOKEN_PRIVATE_JWK',
 ] as const;
 
 const originalEnv = Object.fromEntries(envNames.map((name) => [name, process.env[name]])) as Record<
@@ -36,11 +39,15 @@ const originalEnv = Object.fromEntries(envNames.map((name) => [name, process.env
 >;
 
 describe('GET /oauth/authorize query sanitization', () => {
-  beforeAll(() => {
+  beforeAll(async () => {
+    const { privateKey } = await generateKeyPair('RS256', { extractable: true });
+    const privateJwk = { ...(await exportJWK(privateKey)), kid: 'test-authorize-kid', use: 'sig', alg: 'RS256' };
     process.env.SHARED_SECRET = 'test-shared-secret-with-enough-length';
     Reflect.deleteProperty(process.env, 'DATABASE_URL');
     process.env.MCP_OAUTH_PUBLIC_PROFILE_ENABLED = 'true';
     process.env.MCP_OAUTH_DOMAIN = 'oauth.test.example';
+    process.env.MCP_OAUTH_ACCESS_TOKEN_PRIVATE_JWK = JSON.stringify(privateJwk);
+    resetEnvCache();
   });
 
   afterAll(() => {
@@ -49,6 +56,7 @@ describe('GET /oauth/authorize query sanitization', () => {
       if (value === undefined) Reflect.deleteProperty(process.env, name);
       else process.env[name] = value;
     }
+    resetEnvCache();
   });
 
   beforeEach(() => {

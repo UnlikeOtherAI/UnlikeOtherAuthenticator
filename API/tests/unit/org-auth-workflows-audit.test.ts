@@ -124,7 +124,12 @@ describe('org and deletion workflow audit regressions', () => {
     const findMany = vi.fn().mockResolvedValue([]);
     const prisma = {
       organisation: {
-        findFirst: vi.fn().mockResolvedValue({ id: 'org-1', domain: 'product.example.com', name: 'Acme' }),
+        findFirst: vi.fn().mockResolvedValue({
+          id: 'org-1',
+          domain: 'product.example.com',
+          name: 'Acme',
+          ownerId: 'owner-1',
+        }),
       },
       teamInvite: { findMany },
     } as unknown as Parameters<typeof listPendingApprovalInvites>[1] extends { prisma?: infer P } ? P : never;
@@ -150,16 +155,20 @@ describe('org and deletion workflow audit regressions', () => {
     const deletedBatches: string[][] = [];
     const tx = {
       teamInvite: {
-        findMany: vi.fn().mockResolvedValue([
-          { id: 'inv-root', resendOfId: null, billingSeatSourceInviteId: null },
-          { id: 'inv-mid', resendOfId: 'inv-root', billingSeatSourceInviteId: 'inv-root' },
-          { id: 'inv-leaf', resendOfId: 'inv-mid', billingSeatSourceInviteId: 'inv-root' },
-        ]),
+        findMany: vi
+          .fn()
+          .mockResolvedValueOnce([
+            { id: 'inv-root', resendOfId: null, billingSeatSourceInviteId: null, acceptedAt: null, declinedAt: null, revokedAt: null },
+            { id: 'inv-mid', resendOfId: 'inv-root', billingSeatSourceInviteId: 'inv-root', acceptedAt: null, declinedAt: null, revokedAt: null },
+            { id: 'inv-leaf', resendOfId: 'inv-mid', billingSeatSourceInviteId: 'inv-root', acceptedAt: null, declinedAt: null, revokedAt: null },
+          ])
+          .mockResolvedValueOnce([]),
         deleteMany: vi.fn().mockImplementation(async (args: { where: { id?: { in?: string[] } } }) => {
           deletedBatches.push(args.where.id?.in ?? []);
           return { count: args.where.id?.in?.length ?? 0 };
         }),
       },
+      billingAutomaticSeatChange: { findMany: vi.fn().mockResolvedValue([]) },
       teamInviteLink: { deleteMany: vi.fn().mockResolvedValue({ count: 0 }) },
       accessRequest: { deleteMany: vi.fn().mockResolvedValue({ count: 0 }) },
       teamAvatar: { deleteMany: vi.fn().mockResolvedValue({ count: 0 }) },
@@ -199,6 +208,71 @@ describe('org and deletion workflow audit regressions', () => {
     await sweepDeletion(tx, preview, false);
 
     expect(deletedBatches).toEqual([['inv-leaf'], ['inv-mid'], ['inv-root']]);
+  });
+
+  it('scrubs PII on billing-referenced invites and their ancestors while deleting unprotected leaves', async () => {
+    const deletedBatches: string[][] = [];
+    const scrubbedIds: string[] = [];
+    const tx = {
+      teamInvite: {
+        findMany: vi
+          .fn()
+          .mockResolvedValueOnce([
+            { id: 'inv-root', resendOfId: null, billingSeatSourceInviteId: null, acceptedAt: null, declinedAt: null, revokedAt: new Date() },
+            { id: 'inv-paid', resendOfId: 'inv-root', billingSeatSourceInviteId: 'inv-root', acceptedAt: null, declinedAt: null, revokedAt: null },
+            { id: 'inv-free', resendOfId: null, billingSeatSourceInviteId: null, acceptedAt: null, declinedAt: null, revokedAt: null },
+          ])
+          .mockResolvedValueOnce([]),
+        update: vi.fn().mockImplementation(async (args: { where: { id: string } }) => {
+          scrubbedIds.push(args.where.id);
+          return { id: args.where.id };
+        }),
+        deleteMany: vi.fn().mockImplementation(async (args: { where: { id?: { in?: string[] } } }) => {
+          deletedBatches.push(args.where.id?.in ?? []);
+          return { count: args.where.id?.in?.length ?? 0 };
+        }),
+      },
+      billingAutomaticSeatChange: { findMany: vi.fn().mockResolvedValue([{ inviteId: 'inv-paid' }]) },
+      teamInviteLink: { deleteMany: vi.fn().mockResolvedValue({ count: 0 }) },
+      accessRequest: { deleteMany: vi.fn().mockResolvedValue({ count: 0 }) },
+      teamAvatar: { deleteMany: vi.fn().mockResolvedValue({ count: 0 }) },
+      ban: { deleteMany: vi.fn().mockResolvedValue({ count: 0 }) },
+      billingServiceAccess: { deleteMany: vi.fn().mockResolvedValue({ count: 0 }) },
+      teamMember: { deleteMany: vi.fn().mockResolvedValue({ count: 0 }) },
+      debugLoginGrant: { deleteMany: vi.fn().mockResolvedValue({ count: 0 }) },
+      authorizationCode: { deleteMany: vi.fn().mockResolvedValue({ count: 0 }) },
+      refreshToken: { deleteMany: vi.fn().mockResolvedValue({ count: 0 }) },
+      team: {
+        updateMany: vi.fn().mockResolvedValue({ count: 1 }),
+        findFirst: vi.fn().mockResolvedValue(null),
+        findUnique: vi.fn().mockResolvedValue({ lifecycleStatus: 'DELETING' }),
+        delete: vi.fn().mockResolvedValue({ id: 'team-1' }),
+      },
+    } as unknown as PrismaClient;
+
+    const preview: DeletionPreview = {
+      scope: 'TEAM',
+      targetId: 'team-1',
+      effectiveScope: 'TEAM',
+      effectiveTargetId: 'team-1',
+      mode: 'ERASE_REFERENCE',
+      name: 'Core',
+      teamIds: ['team-1'],
+      organisationId: 'org-1',
+      deletesEmptyOrganisation: false,
+      candidates: [],
+      retainedEvidence: [],
+      participants: [],
+      blockers: [],
+      confirmation: 'DELETE team-1',
+      digest: 'digest',
+      teamDeletionPolicy: 'preserve-org-v2',
+    };
+
+    await sweepDeletion(tx, preview, false);
+
+    expect(scrubbedIds.sort()).toEqual(['inv-paid', 'inv-root']);
+    expect(deletedBatches).toEqual([['inv-free']]);
   });
 
   it('allows backend mode on invitation-approvals routes without requiring an orgMember row, while rejecting demoted users', async () => {

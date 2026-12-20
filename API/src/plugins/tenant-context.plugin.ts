@@ -16,14 +16,6 @@ import {
 export type TenantTxOptions = {
   authority?: 'domain';
   userEpochLock?: 'exclusive' | 'shared';
-  /**
-   * Keep the pre-leased BYPASSRLS admin connection open through `handler` instead of returning it
-   * right after `assertTenantEffectAuthority`. Required when a tenant handler must read a
-   * `deny_app` table (such as `user_telephones`) while holding the user epoch lock; reaching for
-   * the global `getAdminPrisma()` pool after releasing the lease reintroduces the cross-pool
-   * lock/pool cycle (§10.16).
-   */
-  retainAdminLease?: boolean;
 };
 
 declare module 'fastify' {
@@ -33,7 +25,7 @@ declare module 'fastify' {
     /** Domain-only is an explicit route policy for access requests/revocation;
      * it never enables domainBackend RLS visibility or replaces a user credential. */
     withTenantTx: <T>(
-      handler: (tx: Prisma.TransactionClient, leasedAdminDb?: PrismaClient) => Promise<T>,
+      handler: (tx: Prisma.TransactionClient) => Promise<T>,
       options?: TenantTxOptions,
     ) => Promise<T>;
   }
@@ -89,9 +81,6 @@ const plugin: FastifyPluginAsync = async (app: FastifyInstance) => {
       try {
         return await runWithContext({ context, prisma: getPrisma() }, async (tx) => {
           await assertTenantEffectAuthority(request, context, tx, authority.db, options);
-          if (options?.retainAdminLease) {
-            return handler(tx, authority.db);
-          }
           await authority.release();
           return handler(tx);
         });

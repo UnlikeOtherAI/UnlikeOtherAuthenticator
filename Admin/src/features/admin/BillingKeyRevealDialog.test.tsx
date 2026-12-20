@@ -57,4 +57,25 @@ describe('BillingKeyRevealDialog', () => {
     expect(screen.getByRole('alert').textContent).toContain('Could not copy');
     expect(screen.getByRole('button', { name: 'Copy' })).toBeTruthy();
   });
+
+  it('ignores a delayed clipboard resolution from an earlier key', async () => {
+    const user = userEvent.setup();
+    let resolveFirstCopy!: () => void;
+    vi.spyOn(navigator.clipboard, 'writeText').mockImplementationOnce(
+      () => new Promise<void>((resolve) => { resolveFirstCopy = resolve; }),
+    );
+    const { rerender } = render(
+      <BillingKeyRevealDialog createdKey={makeKey('1', 'uoa_app_secret_old')} onClose={vi.fn()} />,
+    );
+    await user.click(screen.getByRole('button', { name: 'Copy' }));
+
+    rerender(
+      <BillingKeyRevealDialog createdKey={makeKey('2', 'uoa_app_secret_new')} onClose={vi.fn()} />,
+    );
+    resolveFirstCopy();
+    await Promise.resolve();
+
+    expect(screen.getByRole('button', { name: 'Copy' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Copied' })).toBeNull();
+  });
 });

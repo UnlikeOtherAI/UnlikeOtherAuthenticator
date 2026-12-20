@@ -14,11 +14,14 @@ vi.mock('../../src/db/prisma.js', () => ({
 import {
   DEFAULT_TX_MAX_WAIT_MS,
   DEFAULT_TX_TIMEOUT_MS,
+  HTTP_CONNECTION_TIMEOUT_MS,
+  HTTP_REQUEST_TIMEOUT_MS,
   LEASE_MAX_WAIT_MS,
   LEASE_TIMEOUT_MS,
   TENANT_TX_MAX_WAIT_MS,
   TENANT_TX_TIMEOUT_MS,
 } from '../../src/db/transaction-timeouts.js';
+import { auditOrg } from '../../src/services/organisation.service.base.js';
 import { leaseAdminConnection } from '../../src/db/admin-connection-lease.js';
 import { runInTransaction, runWithTenantContext } from '../../src/db/tenant-context.js';
 import { runEnterpriseAuthorityTransaction } from '../../src/services/enterprise-authority-transaction.service.js';
@@ -50,12 +53,43 @@ const ORG = {
 describe('tenant transaction timeout & cross-pool lease resilience', () => {
   useTeamServiceTestEnv();
 
-  it('keeps lease timeout strictly above tenant maxWait + timeout and below Fastify 30s requestTimeout', () => {
+  it('keeps lease timeout strictly above tenant maxWait + timeout and total envelope below HTTP socket timeout', () => {
     expect(DEFAULT_TX_TIMEOUT_MS).toBeGreaterThan(5_000);
     expect(TENANT_TX_TIMEOUT_MS).toBeGreaterThan(5_000);
     expect(TENANT_TX_MAX_WAIT_MS).toBeGreaterThanOrEqual(DEFAULT_TX_MAX_WAIT_MS);
     expect(LEASE_TIMEOUT_MS).toBeGreaterThan(TENANT_TX_MAX_WAIT_MS + TENANT_TX_TIMEOUT_MS);
-    expect(LEASE_MAX_WAIT_MS + LEASE_TIMEOUT_MS).toBeLessThan(30_000);
+    expect(HTTP_CONNECTION_TIMEOUT_MS).toBe(HTTP_REQUEST_TIMEOUT_MS);
+    // Include default PRODUCT_API_QUEUE_WAIT_MS (3_000 ms) in worst-case end-to-end envelope.
+    expect(3_000 + LEASE_MAX_WAIT_MS + LEASE_TIMEOUT_MS).toBeLessThan(HTTP_CONNECTION_TIMEOUT_MS);
+  });
+
+  it('propagates transactional auditOrg errors when deps.prisma is injected while keeping post-commit best-effort', async () => {
+    const failingTx = {
+      orgAuditLog: { create: vi.fn().mockRejectedValue(new Error('rls_denied')) },
+    } as unknown as Pick<PrismaClient, 'orgAuditLog'>;
+    await expect(
+      auditOrg(
+        {
+          orgId: ORG.id,
+          actorUserId: 'u-1',
+          action: 'team.updated',
+          targetType: 'team',
+          targetId: 'team-1',
+        },
+        { prisma: failingTx },
+      ),
+    ).rejects.toThrow('rls_denied');
+
+    // Without injected prisma, best-effort post-commit audit swallows getAdminPrisma() errors.
+    await expect(
+      auditOrg({
+        orgId: ORG.id,
+        actorUserId: 'u-1',
+        action: 'org.created',
+        targetType: 'organisation',
+        targetId: ORG.id,
+      }),
+    ).resolves.toBeUndefined();
   });
 
   it('passes explicit maxWait/timeout in runWithTenantContext, runInTransaction, and runEnterpriseAuthorityTransaction', async () => {

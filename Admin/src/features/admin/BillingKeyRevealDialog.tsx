@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
 import { Button } from '../../components/ui/Button';
 import { Modal } from '../../components/ui/Modal';
@@ -12,18 +12,24 @@ export function BillingKeyRevealDialog({
   onClose: () => void;
 }) {
   const [copyStatus, setCopyStatus] = useState<'idle' | 'copied' | 'failed'>('idle');
+  const copyGenerationRef = useRef(0);
 
   useEffect(() => {
+    copyGenerationRef.current += 1;
     setCopyStatus('idle');
+    return () => {
+      copyGenerationRef.current += 1;
+    };
   }, [createdKey]);
 
   async function copy() {
     if (!createdKey) return;
+    const generation = copyGenerationRef.current;
     try {
       await navigator.clipboard.writeText(createdKey.key);
-      setCopyStatus('copied');
+      if (copyGenerationRef.current === generation) setCopyStatus('copied');
     } catch {
-      setCopyStatus('failed');
+      if (copyGenerationRef.current === generation) setCopyStatus('failed');
     }
   }
 

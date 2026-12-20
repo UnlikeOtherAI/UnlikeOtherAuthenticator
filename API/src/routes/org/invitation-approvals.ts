@@ -109,10 +109,13 @@ export function registerInvitationApprovalRoutes(app: FastifyInstance): void {
       const orgId = getOrgIdFromParams(request.params);
       const caller = orgCaller(request);
       setTenantContextFromRequest(request, { orgId, userId: tenantUserId(request) });
-      const result = await request.withTenantTx(async (tx) => {
-        await assertLiveOrgAdmin(tx, orgId, caller);
-        return listPendingApprovalInvites({ orgId, domain }, { prisma: asPrismaClient(tx) });
-      });
+      const result = await request.withTenantTx(
+        async (tx) => {
+          await assertLiveOrgAdmin(tx, orgId, caller);
+          return listPendingApprovalInvites({ orgId, domain }, { prisma: asPrismaClient(tx) });
+        },
+        { userEpochLock: 'shared' },
+      );
 
       reply.status(200).send(result);
     },
@@ -143,6 +146,7 @@ export function registerInvitationApprovalRoutes(app: FastifyInstance): void {
         request,
         async (tx, afterCommit) => {
           await assertLiveOrgAdmin(tx, orgId, caller);
+          const tenant = asPrismaClient(tx);
           return approveInvite(
             {
               orgId,
@@ -156,7 +160,7 @@ export function registerInvitationApprovalRoutes(app: FastifyInstance): void {
                 ? { reviewerUserId: caller.actorUserId }
                 : { actor: caller.actor }),
             },
-            { prisma: asPrismaClient(tx), afterCommit },
+            { prisma: tenant, auditPrisma: tenant, afterCommit },
           );
         },
         (tx) => assertLiveOrgAdmin(tx, orgId, caller),
@@ -185,6 +189,7 @@ export function registerInvitationApprovalRoutes(app: FastifyInstance): void {
       setTenantContextFromRequest(request, { orgId, userId: tenantUserId(request) });
       const invite = await request.withTenantTx(async (tx) => {
         await assertLiveOrgAdmin(tx, orgId, caller);
+        const tenant = asPrismaClient(tx);
         return denyInvite(
           {
             orgId,
@@ -194,7 +199,7 @@ export function registerInvitationApprovalRoutes(app: FastifyInstance): void {
               ? { reviewerUserId: caller.actorUserId }
               : { actor: caller.actor }),
           },
-          { prisma: asPrismaClient(tx) },
+          { prisma: tenant, auditPrisma: tenant },
         );
       });
 

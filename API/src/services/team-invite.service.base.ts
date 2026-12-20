@@ -2,6 +2,7 @@ import type { PrismaClient } from '@prisma/client';
 import { requireFundedInvitation } from './billing-invitation-seat.service.js';
 import type { ClientConfig } from './config.service.js';
 import type { InviterLabelPrisma } from './invite-inviter-label.service.js';
+import type { OrgAuditLogPrisma } from './org-audit-log.service.js';
 
 import { TEAM_INVITE_TTL_MS } from '../config/constants.js';
 import { getEnv, requireEnv } from '../config/env.js';
@@ -27,6 +28,7 @@ export type InviteDeps = {
   afterCommit?: InviteDeliveryQueue;
   env?: ReturnType<typeof getEnv>;
   prisma?: InvitePrisma;
+  auditPrisma?: OrgAuditLogPrisma;
   /** Reads the inviter's display name for the e-mail; the admin connection when absent. */
   inviterPrisma?: InviterLabelPrisma;
   now?: () => Date;

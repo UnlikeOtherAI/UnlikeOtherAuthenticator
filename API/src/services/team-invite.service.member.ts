@@ -223,7 +223,7 @@ export async function createMemberInvite(
     targetType: 'invite',
     targetId: invite.id,
     metadata: { teamId: team.id, approvalStatus },
-  });
+  }, { prisma: deps?.auditPrisma });
 
   return { status: 'ok' };
 }
@@ -375,7 +375,7 @@ export async function approveInvite(
     targetType: 'invite',
     targetId: updated.id,
     metadata: { teamId: invite.team.id },
-  });
+  }, { prisma: deps?.auditPrisma });
 
   return toInviteRecord(updated, now, org.domain);
 }
@@ -422,7 +422,7 @@ export async function denyInvite(
     targetType: 'invite',
     targetId: updated.id,
     metadata: { teamId: invite.team.id },
-  });
+  }, { prisma: deps?.auditPrisma });
 
   return toInviteRecord(updated, now, org.domain);
 }

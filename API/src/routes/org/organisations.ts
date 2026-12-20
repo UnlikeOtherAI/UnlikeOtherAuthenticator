@@ -64,11 +64,13 @@ export function registerOrganisationRoutes(app: FastifyInstance) {
       // derived from `request.orgBackendCaller`, which the guard above set — the
       // GUC has no other way to be asserted.
       setTenantContextFromRequest(request, { orgId: null });
-      const page = await request.withTenantTx((tx) =>
-        listOrganisationsForDomain(
-          { domain, limit, cursor },
-          { prisma: asPrismaClient(tx) },
-        ),
+      const page = await request.withTenantTx(
+        (tx) =>
+          listOrganisationsForDomain(
+            { domain, limit, cursor },
+            { prisma: asPrismaClient(tx) },
+          ),
+        { userEpochLock: 'shared' },
       );
 
       reply.status(200).send(page);
@@ -136,12 +138,14 @@ export function registerOrganisationRoutes(app: FastifyInstance) {
       // app.user_id); app.org_id is not yet known. The owner is the subject of the
       // INSERT policy either way, so it is `app.user_id` on both paths.
       setTenantContextFromRequest(request, { orgId: null, userId: ownerId });
+      const postCommitAudits: Array<() => Promise<void>> = [];
       const org = await request.withTenantTx((tx) =>
         createOrganisation(
           { domain, name, slug, ownerId, config, ...caller },
-          { prisma: asPrismaClient(tx) },
+          { prisma: asPrismaClient(tx), deferAudit: (write) => postCommitAudits.push(write) },
         ),
       );
+      for (const write of postCommitAudits) await write();
 
       reply.status(200).send(org);
     },
@@ -163,8 +167,10 @@ export function registerOrganisationRoutes(app: FastifyInstance) {
       const orgId = getOrgIdFromParams(request.params);
 
       setTenantContextFromRequest(request, { orgId, userId: tenantUserId(request) });
-      const org = await request.withTenantTx((tx) =>
-        getOrganisation({ orgId, domain, ...orgCaller(request) }, { prisma: asPrismaClient(tx) }),
+      const org = await request.withTenantTx(
+        (tx) =>
+          getOrganisation({ orgId, domain, ...orgCaller(request) }, { prisma: asPrismaClient(tx) }),
+        { userEpochLock: 'shared' },
       );
 
       reply.status(200).send(org);
@@ -190,8 +196,9 @@ export function registerOrganisationRoutes(app: FastifyInstance) {
       const { name, member_invites, icon_url, slug, agent_connection_max_days } = OrgBodySchema.parse(request.body ?? {});
 
       setTenantContextFromRequest(request, { orgId, userId: tenantUserId(request) });
-      const org = await request.withTenantTx((tx) =>
-        updateOrganisation(
+      const org = await request.withTenantTx((tx) => {
+        const tenant = asPrismaClient(tx);
+        return updateOrganisation(
           {
             orgId,
             domain,
@@ -203,9 +210,9 @@ export function registerOrganisationRoutes(app: FastifyInstance) {
             agentConnectionMaxDays: agent_connection_max_days,
             slug,
           },
-          { prisma: asPrismaClient(tx) },
-        ),
-      );
+          { prisma: tenant, auditPrisma: tenant },
+        );
+      });
 
       reply.status(200).send(org);
     },

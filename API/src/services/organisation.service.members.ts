@@ -164,7 +164,7 @@ export async function addOrganisationMember(
     targetType: 'org_member',
     targetId: createdMember.id,
     metadata: reactivated ? { userId, role, reactivated: true } : { userId, role },
-  });
+  }, { prisma: deps?.auditPrisma });
 
   return toMemberRecord(createdMember, org.domain);
 }
@@ -223,7 +223,7 @@ export async function changeOrganisationMemberRole(
     targetType: 'org_member',
     targetId: updated.id,
     metadata: { userId, role, previousRole },
-  });
+  }, { prisma: deps?.auditPrisma });
 
   return toMemberRecord(updated, org.domain);
 }

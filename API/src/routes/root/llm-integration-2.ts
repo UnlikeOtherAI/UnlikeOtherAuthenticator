@@ -475,7 +475,8 @@ config-JWT flow above.
 - \`POST /oauth/register\` — RFC 7591 dynamic registration. PUBLIC clients only: send
   \`redirect_uris\` (https / loopback http / native scheme), get a \`client_id\`, **no secret**.
 - \`GET /oauth/authorize?response_type=code&client_id=&redirect_uri=&code_challenge=&code_challenge_method=S256&state=&resource=\`
-  — renders the first-party login UI; on success redirects to \`redirect_uri?code=&state=\`.
+  — renders the first-party login UI (and preserves server-issued \`flow=signatures&signing_token=\`
+  during required agreement signing); on success redirects to \`redirect_uri?code=&state=\`.
 - \`POST /oauth/token\` — PKCE exchange (\`code\`, \`redirect_uri\`, \`code_verifier\`, \`client_id\`),
   **no client secret**. Returns a resource-bound **RS256** access token (\`aud\` = the requested \`resource\`).
   Clients registered with an enabled native-app \`app_id\` also receive \`refresh_token\` +
