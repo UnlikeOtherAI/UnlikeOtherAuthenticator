@@ -9,7 +9,10 @@ import { testUiTheme } from '../helpers/test-config.js';
 // the request under test must still succeed (and consume its buckets) end to end.
 vi.mock('../../src/services/auth-reset-password.service.js', () => ({
   requestPasswordReset: vi.fn(async () => undefined),
-  resetPasswordWithToken: vi.fn(async () => ({ userId: 'user', userKey: 'reset@example.test' })),
+  resetPasswordWithToken: vi.fn(async (_params: unknown, deps: { onPasswordReset: (key: string) => void }) => {
+    deps.onPasswordReset('reset@example.test');
+    return { userId: 'user' };
+  }),
 }));
 
 vi.mock('../../src/middleware/config-verifier.js', () => ({
