@@ -207,17 +207,16 @@ describe.skipIf(!hasDatabase)('accepting a guest invitation', () => {
     });
   });
 
-  it('refuses a guest invitation or membership that names no product', async () => {
+  it('shows a guest row that names no product, from before the issuing product, to no product', async () => {
     const seeded = await seed();
-    const now = new Date();
-    await expect(handle.prisma.teamInvite.create({
-      data: {
-        orgId: seeded.orgId, teamId: seeded.otherTeamId, email: 'other@outside.example', teamRole: 'guest',
-        lastSentAt: now, expiresAt: new Date(now.getTime() + 60_000),
-      },
-    })).rejects.toThrow(/team_invites_guest_issuer_domain/);
-    await expect(handle.prisma.teamMember.create({
+    await handle.prisma.teamMember.create({
       data: { teamId: seeded.otherTeamId, userId: seeded.guestId, teamRole: 'guest' },
-    })).rejects.toThrow(/team_members_guest_domain/);
+    });
+
+    for (const product of [domain, ownerDomain]) {
+      expect(await handle.prisma.teamMember.count({
+        where: { userId: seeded.guestId, AND: [productTeamMemberWhere(product)] },
+      })).toBe(0);
+    }
   });
 });

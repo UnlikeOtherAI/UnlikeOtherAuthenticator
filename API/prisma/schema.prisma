@@ -1737,8 +1737,9 @@ model TeamMember {
   // (role-grants.ts GUEST_ROLE), so the column stays unused.
   isGuest         Boolean          @default(false) @map("is_guest")
   // The product (client domain) a `guest` row belongs to: the issuer of the invitation that granted
-  // it. Only that product sees the membership (guest-membership.ts). Required on guest rows and
-  // ignored on every other role (migration 20261220230000_guest_issuing_product).
+  // it. Only that product sees the membership (guest-membership.ts); a guest row without one, from
+  // before migration 20261220230000_guest_issuing_product, is visible to no product. Ignored on
+  // every other role.
   guestDomain     String?          @map("guest_domain")
   createdAt       DateTime         @default(now()) @map("created_at")
   updatedAt       DateTime         @updatedAt @map("updated_at")
@@ -1774,9 +1775,9 @@ model TeamInvite {
   teamRole          String               @default("member") @map("team_role")
   // Opaque reference from the inviting product (migration 20261220190000_team_guest_role).
   clientReference   String?              @map("client_reference")
-  // The product (client domain) that created the invitation. Required on guest invitations, which
-  // only that product offers and whose membership only it sees (guest-membership.ts); NULL on
-  // full invitations created before migration 20261220230000_guest_issuing_product.
+  // The product (client domain) that created the invitation. Only that product offers a guest
+  // invitation and sees the membership it grants (guest-membership.ts); NULL on invitations created
+  // before migration 20261220230000_guest_issuing_product.
   issuerDomain      String?              @map("issuer_domain")
   redirectUrl       String?              @map("redirect_url")
   invitedByUserId   String?              @map("invited_by_user_id")
