@@ -36,8 +36,9 @@ function injectSsrIntoRootDiv(baseHtml: string, ssrHtml: string): string {
   const rootDivRe = /<div\s+id=(["'])root\1[^>]*>\s*<\/div>/i;
   if (!rootDivRe.test(baseHtml)) return baseHtml;
   return baseHtml.replace(rootDivRe, (match) => {
-    // Replace the empty content between `>` and `</div>`.
-    return match.replace(/>\s*<\/div>/i, `>${ssrHtml}</div>`);
+    // Replace the empty content between `>` and `</div>` using a replacer function
+    // so `$&`, `` $` ``, `$'` in SSR output stay literal and cannot inject HTML/attributes.
+    return match.replace(/>\s*<\/div>/i, () => `>${ssrHtml}</div>`);
   });
 }
 

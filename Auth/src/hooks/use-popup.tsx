@@ -257,17 +257,20 @@ export function PopupProvider(props: {
       ['enterprise_link_intent', parsed.enterpriseLinkIntent ?? null],
       ['twofa_token', parsed.twoFaToken],
       ['twofa_setup_token', parsed.twoFaSetupToken],
+      ['email_token', parsed.emailToken],
       ['invite_token', parsed.inviteToken],
       ['invite_email', parsed.inviteEmail],
       ['invite_name', parsed.inviteName],
     ];
-    const present = bridgeParams.filter(([, token]) => token);
-    if (present.length === 0) return;
     const url = new URL(window.location.href);
-    if (present.some(([param, token]) => url.searchParams.get(param) !== token)) return;
-    for (const [param] of present) url.searchParams.delete(param);
+    const toDelete = bridgeParams.filter(([param, token]) => token && url.searchParams.get(param) === token);
+    const hasBareToken = url.searchParams.has('token');
+    if (toDelete.length === 0 && !hasBareToken) return;
+    for (const [param] of toDelete) url.searchParams.delete(param);
+    if (hasBareToken) url.searchParams.delete('token');
     window.history.replaceState(window.history.state, '', `${url.pathname}${url.search}${url.hash}`);
   }, [
+    parsed.emailToken,
     parsed.enterpriseLinkIntent,
     parsed.inviteEmail,
     parsed.inviteName,

@@ -98,7 +98,7 @@ export function matchesRule(rule: BanRule, principal: Principal): boolean {
  * generic `ACCESS_DENIED` (no enumeration) when a ban matches.
  */
 export async function assertNotBannedAtLogin(
-  params: { userId: string; domain: string; ip?: string | null },
+  params: { userId: string; domain: string; ip?: string | null; orgId?: string | null; teamId?: string | null },
   deps?: BanDeps,
 ): Promise<void> {
   const prisma = resolvePrisma(deps?.prisma);
@@ -123,8 +123,8 @@ export async function assertNotBannedAtLogin(
   // A SUPERUSER on the login domain bypasses every ban, like the allow-list.
   if (user.domainRoles.some((role) => role.role === 'SUPERUSER')) return;
 
-  const orgIds = user.orgMembers.map((member) => member.orgId);
-  const teamIds = user.teamMembers.map((member) => member.teamId);
+  const orgIds = [...new Set([...user.orgMembers.map((member) => member.orgId), ...(params.orgId ? [params.orgId] : [])])];
+  const teamIds = [...new Set([...user.teamMembers.map((member) => member.teamId), ...(params.teamId ? [params.teamId] : [])])];
 
   const bans = await prisma.ban.findMany({
     where: {

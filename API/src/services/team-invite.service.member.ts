@@ -89,7 +89,7 @@ export async function createMemberInvite(
       })
     : undefined;
 
-  const { approvalStatus, teamRole } = await memberInvitePermission(prisma, {
+  const { approvalStatus, teamRole, manager } = await memberInvitePermission(prisma, {
     orgId: org.id, teamId: team.id, actorUserId: params.actorUserId,
     config: params.config, teamRole: params.invite.teamRole,
   });
@@ -127,6 +127,9 @@ export async function createMemberInvite(
     where: { ...ACTIONABLE_TEAM_INVITE_WHERE, teamId: team.id, email },
     orderBy: { createdAt: 'desc' },
     select: {
+      id: true,
+      invitedByUserId: true,
+      teamRole: true,
       acceptedAt: true,
       declinedAt: true,
       revokedAt: true,
@@ -137,7 +140,16 @@ export async function createMemberInvite(
   const replacesExisting =
     decideTeamInviteTransition({ transition: 'create', invite: existingInvite, now }).kind ===
     'no-op';
-  if (replacesExisting) {
+  if (replacesExisting && existingInvite) {
+    // Non-managers may not silently revoke/replace an admin's or another member's actionable invite.
+    const canReplace =
+      manager ||
+      (existingInvite.invitedByUserId === params.actorUserId &&
+        existingInvite.approvalStatus === 'PENDING' &&
+        existingInvite.teamRole === teamRole);
+    if (!canReplace) {
+      return { status: 'ok' };
+    }
     await prisma.teamInvite.updateMany({
       where: { ...ACTIONABLE_TEAM_INVITE_WHERE, teamId: team.id, email },
       data: { revokedAt: now, revokedReason: 'REPLACED' },
@@ -155,6 +167,7 @@ export async function createMemberInvite(
       invitedByUserId: params.actorUserId,
       requestedByUserId: approvalStatus === 'PENDING' ? params.actorUserId : null,
       approvalStatus,
+      ...(replacesExisting && existingInvite ? { resendOfId: existingInvite.id } : {}),
       lastSentAt: now,
       expiresAt: computeInviteExpiresAt(now),
     },
@@ -224,8 +237,8 @@ async function findOrgInviteOrThrow(params: {
     where: { id: params.inviteId, orgId: params.orgId },
     select: {
       ...TEAM_INVITE_SELECT,
-      team: { select: { id: true, name: true } },
-      org: { select: { name: true, domain: true } },
+      team: { select: { id: true, name: true, lifecycleStatus: true } },
+      org: { select: { name: true, domain: true, lifecycleStatus: true } },
     },
   });
   if (!invite) {
@@ -290,6 +303,9 @@ export async function approveInvite(
 
   const org = await resolveOrganisation(prisma, { orgId: params.orgId });
   const invite = await findOrgInviteOrThrow({ prisma, orgId: org.id, inviteId: params.inviteId });
+  if (invite.team.lifecycleStatus !== 'ACTIVE' || invite.org.lifecycleStatus !== 'ACTIVE') {
+    throw new AppError('BAD_REQUEST', 400);
+  }
 
   // Shared policy: only an unresolved, unexpired invite still awaiting approval. A revoked,
   // declined or accepted invite is no longer approvable — approving would email a link acceptance
@@ -384,6 +400,9 @@ export async function denyInvite(
 
   const org = await resolveOrganisation(prisma, { orgId: params.orgId });
   const invite = await findOrgInviteOrThrow({ prisma, orgId: org.id, inviteId: params.inviteId });
+  if (invite.team.lifecycleStatus !== 'ACTIVE' || invite.org.lifecycleStatus !== 'ACTIVE') {
+    throw new AppError('BAD_REQUEST', 400);
+  }
 
   // Shared policy: only an unresolved invite still awaiting approval. A revoked, declined or
   // accepted invite already carries its terminal state and denying it after the fact would

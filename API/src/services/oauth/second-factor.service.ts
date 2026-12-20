@@ -1,7 +1,9 @@
 import { authorizeCredentialSurface } from '../credential-route-registry.service.js';
 import { createHash } from 'node:crypto';
+import type { FastifyRequest } from 'fastify';
 import type { PrismaClient } from '@prisma/client';
 import { getAuthServiceIdentifier, requireEnv } from '../../config/env.js';
+import { checkCredential } from '../../routes/auth/credential-attempts.js';
 import { AppError } from '../../utils/errors.js';
 import { decryptTwoFaSecret } from '../../utils/twofa-secret.js';
 import type { ClientConfig } from '../config.service.js';
@@ -15,7 +17,7 @@ import { enrollTwoFactorForUser } from '../twofactor-enroll.service.js';
  * to the entire validated authorization request, so it cannot be retargeted. */
 export async function completePublicSecondFactor(input: {
   userId: string; credentialEpoch: number; twoFaEnabled: boolean; authenticationEvidenceId?: string; authMethod?: string;
-  config: ClientConfig; context: Record<string, unknown>; code?: string; setupToken?: string;
+  config: ClientConfig; context: Record<string, unknown>; code?: string; setupToken?: string; request?: FastifyRequest;
 }, prisma: PrismaClient) {
   await authorizeCredentialSurface('public_authorization', { userId: input.userId, clientDomain: input.config.domain,
     credentialEpoch: input.credentialEpoch, authenticationEvidenceId: input.authenticationEvidenceId, method: input.authMethod }, prisma);
@@ -23,7 +25,9 @@ export async function completePublicSecondFactor(input: {
   if (policy === 'OFF') return { completed: false };
   if (input.twoFaEnabled) {
     if (!input.code) return { response: { ok: true, twofa_required: true } };
-    await verifyTwoFactorForLogin({ userId: input.userId, code: input.code }, { prisma });
+    const verify = () => verifyTwoFactorForLogin({ userId: input.userId, code: input.code! }, { prisma });
+    if (input.request) await checkCredential(input.request, 'verify', input.userId, verify);
+    else await verify();
     return { completed: true };
   }
   if (policy !== 'REQUIRED') return { completed: false };
@@ -46,6 +50,8 @@ export async function completePublicSecondFactor(input: {
     throw new AppError('UNAUTHORIZED', 401, 'AUTHENTICATION_FAILED');
   }
   const totpSecret = decryptTwoFaSecret({ encryptedSecret: setup.encryptedSecret, sharedSecret });
-  await enrollTwoFactorForUser({ userId: input.userId, totpSecret, code: input.code }, { prisma });
+  const enroll = () => enrollTwoFactorForUser({ userId: input.userId, totpSecret, code: input.code! }, { prisma });
+  if (input.request) await checkCredential(input.request, 'enroll', input.userId, enroll);
+  else await enroll();
   return { completed: true };
 }

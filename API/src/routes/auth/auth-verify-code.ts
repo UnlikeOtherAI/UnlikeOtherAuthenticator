@@ -71,6 +71,9 @@ export function registerAuthVerifyCodeRoute(app: FastifyInstance): void {
       if (!config || !configUrl) {
         throw new AppError('BAD_REQUEST', 400, 'MISSING_CONFIG');
       }
+      if (!config.login_flow?.email_code_enabled) {
+        throw new AppError('FORBIDDEN', 403, 'AUTH_METHOD_DISABLED');
+      }
       const redirectUrl = selectRedirectUrl({
         allowedRedirectUrls: config.redirect_urls,
         requestedRedirectUrl: redirect_url,
@@ -79,7 +82,7 @@ export function registerAuthVerifyCodeRoute(app: FastifyInstance): void {
       const requestAccess = parseRequestAccessFlag(request_access);
 
       const { userId, credentialEpoch } = await verifyLoginCode(
-        { email, config, code },
+        { email, config, configUrl, code },
         { prisma: request.adminDb },
       );
 

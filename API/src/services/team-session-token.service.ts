@@ -4,7 +4,9 @@ import { getEnv, requireEnv } from '../config/env.js';
 import { getPrisma } from '../db/prisma.js';
 import { AppError } from '../utils/errors.js';
 import type { ClientConfig } from './config.service.js';
+import { debugLoginConfigIdentity } from './debug-login.service.js';
 import { sealEnterpriseSecret } from './enterprise-secret.service.js';
+import { assertLoginOrganization } from './login-organization.service.js';
 import { lockTokenIssuanceProductPolicy } from './product-team-policy-lock.service.js';
 import { hashRefreshToken, matchesRefreshClientId } from './refresh-token-replay.service.js';
 import {
@@ -64,26 +66,34 @@ export async function exchangeTeamSessionForTokens(
   const target = { orgId: params.organizationId, teamId: params.teamId };
 
   return runRefreshTokenExchangeTransaction(adminPrisma, async (tx: PrismaClient) => {
+    assertLoginOrganization(params.config, target.orgId);
     await lockTokenIssuanceProductPolicy(
       { clientDomainId: params.authenticatedClientDomainId, domain: params.config.domain },
       { prisma: tx },
     );
     const now = deps?.now?.() ?? new Date();
-    const source = await tx.refreshToken.findUnique({ where: {
-      tokenHash: hashRefreshToken(params.refreshToken, sharedSecret),
-    } });
-    if (!source || source.domain !== params.config.domain || !matchesRefreshClientId(source.clientId, params.clientId)
-      || source.revokedAt || source.securityRevokedAt || source.replacedByTokenId
-      || source.expiresAt <= now) {
+    const tokenHash = hashRefreshToken(params.refreshToken, sharedSecret);
+    const initial = await tx.refreshToken.findUnique({ where: { tokenHash } });
+    if (!initial || initial.domain !== params.config.domain || !matchesRefreshClientId(initial.clientId, params.clientId)
+      || debugLoginConfigIdentity(initial.configUrl) !== debugLoginConfigIdentity(params.configUrl)
+      || initial.revokedAt || initial.securityRevokedAt || initial.replacedByTokenId
+      || initial.expiresAt <= now) {
       throw invalidRefreshToken();
     }
     // A proof-free legacy family keeps the team-switch grant; this grant only carries proof.
-    if (!source.assuranceId) throw interactionRequired();
+    if (!initial.assuranceId) throw interactionRequired();
     // The source already is that team's session: there is nothing to issue.
-    if (source.orgId === target.orgId && source.teamId === target.teamId) {
+    if (initial.orgId === target.orgId && initial.teamId === target.teamId) {
       throw new AppError('BAD_REQUEST', 400, 'INVALID_TOKEN_REQUEST');
     }
-    await createRefreshTokenFamilyDecisionLock({ prisma: tx })(source);
+    await createRefreshTokenFamilyDecisionLock({ prisma: tx })(initial);
+    // Re-read the exact source row under the family lock so a concurrent rotation or
+    // revocation cannot leave a rotated predecessor eligible to derive a new session.
+    const source = await tx.refreshToken.findUnique({ where: { id: initial.id } });
+    if (!source || !source.assuranceId || source.revokedAt || source.securityRevokedAt
+      || source.replacedByTokenId || source.expiresAt <= now) {
+      throw invalidRefreshToken();
+    }
     const user = await tx.user.findUnique({ where: { id: source.userId, lifecycleStatus: 'ACTIVE' },
       select: { tokenVersion: true } });
     if (!user) throw invalidRefreshToken();

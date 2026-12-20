@@ -123,6 +123,7 @@ export function registerAuthVerifyEmailRoute(app: FastifyInstance): void {
             token,
             password,
             name,
+            requestAccess: parseRequestAccessFlag(request_access),
             config,
             configUrl,
           },

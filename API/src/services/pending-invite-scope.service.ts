@@ -33,6 +33,8 @@ export function pendingInviteStatusWhere(params: {
     acceptedAt: null,
     declinedAt: null,
     revokedAt: null,
+    team: { lifecycleStatus: 'ACTIVE' },
+    org: { lifecycleStatus: 'ACTIVE' },
     approvalStatus: params.includePendingApproval
       ? { in: ['NOT_REQUIRED', 'APPROVED', 'PENDING'] }
       : { in: ['NOT_REQUIRED', 'APPROVED'] },

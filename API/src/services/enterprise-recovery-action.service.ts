@@ -9,6 +9,8 @@ import { lockProductTeamPolicyShared } from './product-team-policy-lock.service.
 import { lockRefreshSessionUserDomain } from './refresh-session-lock.service.js';
 import { verifyTwoFactorForLogin } from './twofactor-login.service.js';
 import { lockAndWithdrawConnectionMemberships } from './membership-provenance.service.js';
+import { isActiveUser } from './entity-lifecycle.service.js';
+import { assertProductParticipation } from './product-participation.service.js';
 
 type Purpose = 'confirm' | 'drill' | 'recover';
 function denied(): never { throw new AppError('UNAUTHORIZED', 401, 'AUTHENTICATION_FAILED'); }
@@ -23,10 +25,16 @@ async function liveContact(id: string, tx: Prisma.TransactionClient) {
     tx.clientDomain.findUnique({ where: { domain: contact.clientDomain } }),
     tx.orgMember.findUnique({ where: { orgId_userId: { orgId: contact.orgId, userId: contact.userId } } }),
   ]);
-  if (!person || person.lifecycleStatus !== 'ACTIVE' || !person.twoFaEnabled || !person.twoFaSecret ||
+  if (!person || !isActiveUser(person) || !person.twoFaEnabled || !person.twoFaSecret ||
     person.tokenVersion !== contact.credentialEpoch || hashAssuranceReference(person.twoFaSecret) !== contact.factorHash ||
     !policy || policy.recoveryRevision !== contact.policyRevision || org?.lifecycleStatus !== 'ACTIVE' ||
     client?.status !== 'active' || member?.status !== 'ACTIVE') denied();
+  try {
+    await assertProductParticipation(tx, contact.userId, contact.clientDomain);
+  } catch (error) {
+    if (error instanceof AppError && error.code === 'PRODUCT_ACCOUNT_DELETED') denied();
+    throw error;
+  }
   return { contact, policy, org };
 }
 

@@ -41,6 +41,13 @@ export async function assertOrgAccessPolicy(
       throw new AppError('FORBIDDEN', 403, 'SSO_TEAM_REAUTH_REQUIRED');
     }
   }
+  if (binding.agentGrant && (
+    binding.agentGrant.subjectId !== binding.userId
+    || binding.agentGrant.sourceDomain !== binding.domain
+    || (binding.agentGrant.method !== 'independent' && binding.agentGrant.orgId !== binding.orgId)
+  )) {
+    throw new AppError('FORBIDDEN', 403, 'SSO_TEAM_REAUTH_REQUIRED');
+  }
   const policy = await db.orgSsoPolicy.findUnique({ where: { clientDomain_orgId: {
     clientDomain: binding.domain, orgId: binding.orgId,
   } } });

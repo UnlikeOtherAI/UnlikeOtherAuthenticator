@@ -1,4 +1,5 @@
 import { assertEntryTeam } from './entry-team-interface.service.js';
+import { assertLoginOrganization } from './login-organization.service.js';
 import type { PrismaClient } from '@prisma/client';
 
 import { getEnv, requireEnv } from '../config/env.js';
@@ -51,6 +52,7 @@ export async function exchangeTeamSwitchForTokens(
   const targetTeam = { orgId: params.organizationId, teamId: params.teamId };
 
   return runRefreshTokenExchangeTransaction(adminPrisma, async (tx: PrismaClient) => {
+    assertLoginOrganization(params.config, targetTeam.orgId);
     await lockTokenIssuanceProductPolicy(
       { clientDomainId: params.authenticatedClientDomainId, domain: params.config.domain },
       { prisma: tx, afterLock: deps?.afterProductTeamPolicyLock },

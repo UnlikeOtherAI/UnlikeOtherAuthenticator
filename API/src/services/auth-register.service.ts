@@ -122,12 +122,26 @@ function buildRegistrationEmailLandingLink(params: {
   return url.toString();
 }
 
-function isNewUserEmailRegistrationAllowed(params: {
+export function isEmailAuthMethodAllowed(config: ClientConfig): boolean {
+  return (
+    config.enabled_auth_methods.includes('email_password') ||
+    config.registration_mode === 'passwordless' ||
+    Boolean(config.login_flow?.email_code_enabled)
+  );
+}
+
+export function isNewUserEmailRegistrationAllowed(params: {
   email: string;
   config: ClientConfig;
+  requestAccess?: boolean;
+  adminDomain?: boolean;
 }): boolean {
   if (params.config.allow_registration === false) {
     return false;
+  }
+
+  if (params.requestAccess && params.config.access_requests?.enabled && !params.adminDomain) {
+    return true;
   }
 
   const domains = params.config.allowed_registration_domains;
@@ -178,7 +192,7 @@ export async function requestRegistrationInstructions(
       ip: params.ip ?? null,
     },
   );
-  if (banned) {
+  if (banned || !isEmailAuthMethodAllowed(params.config)) {
     await (deps?.consumeAccountFlowTimingBudget ?? consumeAccountFlowTimingBudget)();
     return { status: 'sent', delivery: 'blocked' };
   }
@@ -204,10 +218,11 @@ export async function requestRegistrationInstructions(
   if (
     !existing &&
     !adminBootstrap &&
-    (adminDomain || !params.requestAccess) &&
     !isNewUserEmailRegistrationAllowed({
       email,
       config: params.config,
+      requestAccess: params.requestAccess,
+      adminDomain,
     })
   ) {
     // Don't leak "registration blocked" vs "registration in progress" via timing.

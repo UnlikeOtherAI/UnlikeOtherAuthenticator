@@ -127,6 +127,8 @@ export async function verifyConfidentialSubjectToken(
     audience: string;
     /** Admit an `agent_grant` assertion. Only token exchange and organisation reads opt in. */
     allowAgentGrant?: boolean;
+    /** Whether the calling product's signed config enables 2FA (`config['2fa_enabled']`). */
+    twoFaEnabled?: boolean;
     /** Exact avatar PUT audience used by grant assertions on that route. */
     teamAvatarUploadAudience?: string;
   },
@@ -186,7 +188,7 @@ export async function verifyConfidentialSubjectToken(
       await assertProductParticipation(db, assertion.sub, sourceDomain);
       const verifiedAgentGrant = await admitAgentGrantAssertion({ handle: assertion.agent_grant, sourceDomain,
         subjectId: assertion.sub, orgId: assertion.active.orgId, teamId: assertion.active.teamId,
-        tokenVersion: assertion.tv }, db, new Date(now * 1000));
+        tokenVersion: assertion.tv, twoFaEnabled: params.twoFaEnabled }, db, new Date(now * 1000));
       return { ...assertion, verifiedAgentGrant, verifiedAssuranceId: undefined };
     }
     const artifact = credentialArtifactSource(assertion, 'reference');
@@ -241,6 +243,24 @@ async function exchangeConfidentialSubjectTokenInsidePolicyLock(
   }
 
   const prisma = deps.prisma ?? getAdminPrisma();
+  // Re-lock and re-verify agent_connection_grants inside the policy transaction so a
+  // concurrent revocation cannot race admission.
+  if (assertion.verifiedAgentGrant && assertion.active) {
+    await admitAgentGrantAssertion(
+      {
+        handle: assertion.verifiedAgentGrant.id,
+        sourceDomain,
+        subjectId: assertion.sub,
+        orgId: assertion.active.orgId,
+        teamId: assertion.active.teamId,
+        tokenVersion: assertion.tv,
+        twoFaEnabled: params.config['2fa_enabled'] === true,
+        lock: true,
+      },
+      prisma,
+      new Date((deps.now?.() ?? Math.floor(Date.now() / 1000)) * 1000),
+    );
+  }
   const sourceAssurance = assertion.verifiedAssuranceId ? await validateSessionAssurance({
     id: assertion.verifiedAssuranceId, userId: assertion.sub, credentialEpoch: assertion.tv,
     clientDomain: sourceDomain, orgId: assertion.active?.orgId, teamId: assertion.active?.teamId,
@@ -401,6 +421,7 @@ export async function exchangeConfidentialSubjectToken(
       sourceDomain,
       audience: `${issuer}/auth/token`,
       allowAgentGrant: true,
+      twoFaEnabled: params.config['2fa_enabled'] === true,
     },
     deps,
   );

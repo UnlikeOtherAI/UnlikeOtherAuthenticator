@@ -321,15 +321,17 @@ export function registerTwoFactorSelfServiceRoutes(app: FastifyInstance): void {
 
       const { code } = DisableBodySchema.parse(request.body);
       const claims = await requireAccessTokenClaims(request);
-      await disableTwoFactorForUser(
-        {
-          userId: claims.userId,
-          code,
-          credentialEpoch: claims.tokenVersion,
-          config,
-          orgId: claims.active?.orgId,
-        },
-        { prisma: request.adminDb },
+      await checkCredential(request, 'verify', claims.userId, () =>
+        disableTwoFactorForUser(
+          {
+            userId: claims.userId,
+            code,
+            credentialEpoch: claims.tokenVersion,
+            config,
+            orgId: claims.active?.orgId,
+          },
+          { prisma: request.adminDb },
+        ),
       );
 
       reply.status(200).send({ ok: true });

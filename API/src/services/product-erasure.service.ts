@@ -63,27 +63,72 @@ export async function commitProductErasure(db: Db, subject: string, policy: Prod
   const domains = await db.clientDomain.findMany({ where: { domain: { in: policy.domains }, status: 'active' }, select: { id: true } });
   if (domains.length !== policy.domains.length) throw new AppError('BAD_REQUEST', 409, 'DELETION_INVENTORY_UNAVAILABLE');
   const clients = await db.oAuthClient.findMany({ where: { nativeApp: { identifier: { in: policy.nativeApps } } }, select: { clientId: true } });
+  const now = new Date();
   const domain = { in: policy.domains };
   const clientIds = { in: clients.map(client => client.clientId) };
   const refreshClientIds = { in: refreshClientIdCandidates(clients.map(client => client.clientId)) };
+  const issuerUrls = policy.domains.map(d => 'https://' + d);
+  const matchingAppKeys = await db.billingAppKey.findMany({
+    where: { actorIssuer: { in: issuerUrls } },
+    select: { id: true, serviceId: true, service: { select: { identifier: true } } },
+  });
+  const matchingAppKeyIds = matchingAppKeys.map(k => k.id);
+  const matchingServices = new Set(matchingAppKeys.map(k => k.service.identifier));
   await db.refreshToken.updateMany({ where: { userId: subject, revokedAt: null, OR: [{ domain }, { clientId: refreshClientIds }] },
-    data: { revokedAt: new Date() } });
+    data: { revokedAt: now } });
   for (const clientDomain of policy.domains) {
     await revokeEnterpriseScope({ clientDomain, scope: 'user', userId: subject, revision: policy.revision }, db);
+  }
+  await db.agentConnectionGrant.updateMany({ where: { subjectId: subject, sourceDomain: domain, revokedAt: null },
+    data: { revokedAt: now } });
+  await db.salesResearchJobGrant.updateMany({ where: { subjectId: subject, sourceDomain: domain, revokedAt: null },
+    data: { revokedAt: now } });
+  await db.billingJobComputeRenewal.updateMany({
+    where: { subjectId: subject, revokedAt: null, OR: [{ identityDomain: domain }, { originSourceDomain: domain }] },
+    data: { revokedAt: now },
+  });
+  const recoveryContacts = await db.enterpriseRecoveryContact.findMany({
+    where: { userId: subject, clientDomain: domain, revokedAt: null },
+    select: { id: true },
+  });
+  if (recoveryContacts.length) {
+    const contactIds = recoveryContacts.map(c => c.id);
+    await db.enterpriseRecoveryContact.updateMany({ where: { id: { in: contactIds }, revokedAt: null }, data: { revokedAt: now } });
+    await db.enterpriseRecoveryChallenge.deleteMany({ where: { contactId: { in: contactIds }, consumedAt: null } });
+  }
+  if (matchingAppKeyIds.length) {
+    await db.billingSmsDispatchGrant.updateMany({
+      where: { userId: subject, appKeyId: { in: matchingAppKeyIds }, revokedAt: null },
+      data: { revokedAt: now },
+    });
+    await db.billingVoiceGrant.updateMany({
+      where: { userId: subject, appKeyId: { in: matchingAppKeyIds }, revokedAt: null },
+      data: { revokedAt: now },
+    });
+  }
+  if (policy.id === 'nessie' || matchingServices.has('nessie')) {
+    await db.telephoneSmsAdmission.deleteMany({ where: { subjectId: subject } });
+    await db.telephoneLookup.deleteMany({ where: { admittedSubjectId: subject } });
+    await db.userTelephone.deleteMany({ where: { userId: subject } });
+    await db.telephoneCallChallenge.deleteMany({ where: { userId: subject } });
+    await db.telephoneChallenge.deleteMany({ where: { userId: subject } });
+  }
+  if (policy.id === 'deeptest' || policy.id === 'nessie' || matchingServices.has('deeptest') || matchingServices.has('nessie')) {
+    await db.user.update({ where: { id: subject }, data: { deeptestNessieInferenceAllowed: false } });
   }
   await db.loginLog.deleteMany({ where: { userId: subject, domain } });
   const retiredRoles = await db.domainRole.findMany({ where: { userId: subject, domain, role: 'SUPERUSER' }, select: { domain: true } });
   const newlyClosed = retiredRoles.map(r => r.domain).filter(d => !policy.closedBootstrapDomains.includes(d));
   if (newlyClosed.length) await db.productErasurePolicy.update({ where: { id: policy.id }, data: { closedBootstrapDomains: { push: newlyClosed } } });
   await db.domainRole.deleteMany({ where: { userId: subject, domain } });
-  await db.authenticationEvidence.updateMany({ where: { userId: subject, clientDomain: domain, revokedAt: null }, data: { revokedAt: new Date() } });
+  await db.authenticationEvidence.updateMany({ where: { userId: subject, clientDomain: domain, revokedAt: null }, data: { revokedAt: now } });
   await db.debugLoginGrant.deleteMany({ where: { userId: subject, domain } });
   await db.machineEnrollment.updateMany({ where: { subject, clientDomain: domain, status: { not: 'revoked' } },
     data: { status: 'revoked', reason: 'all_devices_revoked', sourceVersion: { increment: 1 } } });
   await db.verificationToken.deleteMany({ where: { userId: subject, domain, type: { not: 'ACCOUNT_DELETION' } } });
   await db.authorizationCode.deleteMany({ where: { userId: subject, OR: [{ domain }, { oauthClientId: clientIds }] } });
   await db.billingServiceAccess.deleteMany({ where: { userId: subject,
-    appKey: { actorIssuer: { in: policy.domains.map(d => 'https://' + d) } } } });
+    appKey: { actorIssuer: { in: issuerUrls } } } });
   for (const setting of policy.settings) {
     const [namespace, key] = setting.split('/');
     await db.userSetting.deleteMany({ where: { userId: subject, namespace, key } });

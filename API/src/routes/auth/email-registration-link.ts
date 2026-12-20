@@ -166,7 +166,8 @@ export function registerAuthEmailRegistrationLinkRoute(app: FastifyInstance): vo
           isAppError(err) &&
           (err.message === 'INVITE_EXPIRED' || err.message === 'INVITE_INVALID')
         ) {
-          reply.status(400).type('text/html; charset=utf-8').send(renderInviteUnavailableHtml(err));
+          reply.header('Cache-Control', 'no-store, no-cache').header('Pragma', 'no-cache').header('Referrer-Policy', 'no-referrer')
+            .status(400).type('text/html; charset=utf-8').send(renderInviteUnavailableHtml(err));
           return;
         }
 
@@ -235,6 +236,9 @@ export function registerAuthEmailRegistrationLinkRoute(app: FastifyInstance): vo
             ? `Sign in to ${brand} to get started.`
             : 'You can close this tab and sign in.';
           reply
+            .header('Cache-Control', 'no-store, no-cache')
+            .header('Pragma', 'no-cache')
+            .header('Referrer-Policy', 'no-referrer')
             .status(200)
             .type('text/html; charset=utf-8')
             .send(
@@ -256,6 +260,9 @@ export function registerAuthEmailRegistrationLinkRoute(app: FastifyInstance): vo
             'email invitation could not be accepted',
           );
           reply
+            .header('Cache-Control', 'no-store, no-cache')
+            .header('Pragma', 'no-cache')
+            .header('Referrer-Policy', 'no-referrer')
             .status(400)
             .type('text/html; charset=utf-8')
             .send(renderInviteUnavailableHtml(continuation.error));
@@ -287,6 +294,7 @@ export function registerAuthEmailRegistrationLinkRoute(app: FastifyInstance): vo
           const { userId, credentialEpoch, twoFaEnabled, acceptedInvite } = await verifyEmailToken(
             {
               token,
+              requestAccess: parseRequestAccessFlag(request_access),
               config,
               configUrl,
             },

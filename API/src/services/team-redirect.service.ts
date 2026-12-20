@@ -1,8 +1,10 @@
+import { isReservedLabel } from '@unlikeotherai/slug';
 import { expandTeamRedirectTemplate } from '../utils/team-redirect-template.js';
 import { resolveTeamById } from './team-hostname.service.js';
 
 type TeamRedirectConfig = {
   domain: string;
+  hostnames?: { reserved_labels?: string[] };
   login_flow?: { team_redirect?: { redirect_url: string; template: string } };
 };
 
@@ -24,5 +26,9 @@ export async function resolveTeamRedirectUrl(
   }
   const team = await resolveTeamById({ domain: params.config.domain, teamId: params.teamId }, deps);
   if (!team || team.orgId !== params.orgId) return params.redirectUrl;
+  const reserved = params.config.hostnames?.reserved_labels;
+  if (isReservedLabel(team.orgSlug, reserved) || isReservedLabel(team.teamSlug, reserved)) {
+    return params.redirectUrl;
+  }
   return expandTeamRedirectTemplate(rule.template, team) ?? params.redirectUrl;
 }

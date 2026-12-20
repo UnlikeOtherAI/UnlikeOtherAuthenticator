@@ -85,6 +85,7 @@ export function useRemoveBillingAssignmentMutation(serviceId: string) {
 export function useCreateBillingAppKeyMutation(serviceId: string) {
   const refresh = useRefreshBillingServices();
   return useMutation({
+    gcTime: 0,
     mutationFn: (input: BillingAppKeyFormValues) =>
       billingAdminService.createAppKey(serviceId, input),
     onSuccess: refresh,

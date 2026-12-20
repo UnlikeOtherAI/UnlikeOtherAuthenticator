@@ -92,7 +92,9 @@ export async function reserveAuthorizedSms(input: { request: BillingSmsReserveRe
   const prisma = deps.prisma ?? getAdminPrisma();
   const body = input.request;
   const actor = authority.actor;
-  const paid = await readSmsNumber({ product: body.product, resource_id: body.number_id, credential: input.credential }, deps);
+  const paid = await readSmsNumber({ product: body.product, resource_id: body.number_id,
+    credential: input.credential, expectedOrganisationId: body.organisation_id,
+    subject: { teamId: body.team_id, userId: body.user_id } }, deps);
   if (paid.organisation_id !== body.organisation_id || paid.phone_number !== body.from || !paid.acquisition_authorized) {
     throw new AppError('BAD_REQUEST', 409, 'BILLING_SMS_PAYMENT_NOT_ACTIVE');
   }

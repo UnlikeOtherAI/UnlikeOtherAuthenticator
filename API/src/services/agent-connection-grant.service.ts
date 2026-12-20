@@ -8,8 +8,12 @@ import { asPrismaClient } from '../db/tenant-context.js';
 import { AppError } from '../utils/errors.js';
 import { assertAgentGrantEvidence, type AgentGrantEvidence } from './agent-connection-grant-evidence.service.js';
 import {
-  DAY_MS, RESOURCE_SCOPES, effectiveExpiry, evidenceOf, isFirstPartyAgentConnection, type Grant,
+  DAY_MS, RESOURCE_SCOPES, assertAgentGrantOrgControls, effectiveExpiry, evidenceOf,
+  isFirstPartyAgentConnection, type Grant,
 } from './agent-connection-grant-policy.service.js';
+import { assertNotBannedAtLogin } from './ban-policy.service.js';
+import { assertEmailDomainAllowedForLogin } from './login-domain-policy.service.js';
+import { evaluateSignaturePolicy } from './signature-policy.service.js';
 import { isAuthenticationEpochMismatchError, lockAndAssertAuthenticationEpoch } from './authentication-epoch.service.js';
 import {
   CONFIDENTIAL_ASSERTION_CLOCK_TOLERANCE_SECONDS,
@@ -51,7 +55,7 @@ const ConnectionId = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._:-]{0,159}$/u);
 const Product = z.string().regex(/^[a-z][a-z0-9-]{0,99}$/u);
 const Resource = z.string().url().max(2048);
 
-type Config = RoleGrantsConfig & { org_features?: { enabled?: boolean; groups_enabled?: boolean } };
+type Config = RoleGrantsConfig & { '2fa_enabled'?: boolean; org_features?: { enabled?: boolean; groups_enabled?: boolean } };
 
 function unavailable(): never {
   throw new AppError('FORBIDDEN', 403, 'AGENT_GRANT_UNAVAILABLE');
@@ -103,7 +107,7 @@ type GrantAuthorityInput = {
   assuranceId?: string; agentGrant?: AgentGrantEvidence;
 };
 
-async function accountAuthority(tx: Prisma.TransactionClient, args: GrantAuthorityInput): Promise<string> {
+async function accountAuthority(tx: Prisma.TransactionClient, args: GrantAuthorityInput, now?: Date): Promise<{ email: string; twoFaEnabled: boolean }> {
   const prisma = asPrismaClient(tx);
   await lockTokenIssuanceProductPolicy({ clientDomainId: args.clientDomainId, domain: args.sourceDomain }, { prisma });
   try {
@@ -113,6 +117,12 @@ async function accountAuthority(tx: Prisma.TransactionClient, args: GrantAuthori
     if (isAuthenticationEpochMismatchError(error)) return unavailable();
     throw error;
   }
+  try {
+    await assertProductParticipation(prisma, args.subjectId, args.sourceDomain);
+  } catch (error) {
+    if (error instanceof AppError && [401, 403].includes(error.statusCode)) unavailable();
+    throw error;
+  }
   if (!isFirstPartyAgentConnection(args.product, args.sourceDomain, args.resource)) {
     await resolveConfidentialDelegation({ authenticatedClientDomainId: args.clientDomainId,
       sourceDomain: args.sourceDomain, product: args.product, resource: args.resource,
@@ -120,16 +130,43 @@ async function accountAuthority(tx: Prisma.TransactionClient, args: GrantAuthori
   }
   if (args.agentGrant) await assertAgentGrantEvidence(args.agentGrant, prisma);
   const [user, domainRole] = await Promise.all([
-    tx.user.findFirst({ where: { id: args.subjectId, lifecycleStatus: 'ACTIVE' }, select: { email: true } }),
+    tx.user.findFirst({ where: { id: args.subjectId, lifecycleStatus: 'ACTIVE' }, select: { email: true, twoFaEnabled: true } }),
     tx.domainRole.findUnique({ where: { domain_userId: { domain: args.sourceDomain, userId: args.subjectId } },
       select: { role: true } }),
   ]);
   if (!user?.email || !domainRole) unavailable();
-  return user.email;
+  try {
+    await assertNotBannedAtLogin({ userId: args.subjectId, domain: args.sourceDomain, ip: null }, { prisma });
+    await assertEmailDomainAllowedForLogin({ userId: args.subjectId, domain: args.sourceDomain }, { prisma });
+  } catch (error) {
+    if (error instanceof AppError && [401, 403].includes(error.statusCode)) unavailable();
+    throw error;
+  }
+  const signatures = await evaluateSignaturePolicy({ domain: args.sourceDomain, userId: args.subjectId, now }, { prisma });
+  if (!signatures.complete) unavailable();
+  return { email: user.email, twoFaEnabled: user.twoFaEnabled };
 }
 
-async function currentTeamContext(tx: Prisma.TransactionClient, args: GrantAuthorityInput) {
+async function currentTeamContext(
+  tx: Prisma.TransactionClient,
+  args: GrantAuthorityInput,
+  userTwoFaEnabled: boolean,
+  now?: Date,
+) {
   const prisma = asPrismaClient(tx);
+  if (args.agentGrant) {
+    if (args.agentGrant.method !== 'independent' && args.agentGrant.orgId !== args.orgId) unavailable();
+    await assertAgentGrantOrgControls({
+      userId: args.subjectId,
+      domain: args.sourceDomain,
+      orgId: args.orgId,
+      teamId: args.teamId,
+      twoFaEnabled: args.config['2fa_enabled'] === true,
+      mfaSource: args.agentGrant.mfaSource,
+      userTwoFaEnabled,
+      now,
+    }, prisma);
+  }
   const org = await getActiveClientOrgContext({ userId: args.subjectId, domain: args.sourceDomain, orgId: args.orgId,
       groupsEnabled: args.config.org_features?.groups_enabled, assuranceId: args.assuranceId,
       agentGrant: args.agentGrant }, { crossProductPrisma: prisma, policyPrisma: prisma, prisma });
@@ -137,9 +174,9 @@ async function currentTeamContext(tx: Prisma.TransactionClient, args: GrantAutho
   return agentGrantOrgContext(org, args.teamId);
 }
 
-async function currentAuthority(tx: Prisma.TransactionClient, args: GrantAuthorityInput) {
-  const email = await accountAuthority(tx, args);
-  return { email, org: await currentTeamContext(tx, args) };
+async function currentAuthority(tx: Prisma.TransactionClient, args: GrantAuthorityInput, now?: Date) {
+  const account = await accountAuthority(tx, args, now);
+  return { email: account.email, twoFaEnabled: account.twoFaEnabled, org: await currentTeamContext(tx, args, account.twoFaEnabled, now) };
 }
 
 export async function issueAgentConnectionGrant(
@@ -233,13 +270,13 @@ export async function authorizeAgentTeamAvatarUpload(
     || row.orgId !== params.orgId || row.teamId !== params.teamId) unavailable();
 
   const args = { ...row, config: params.config, agentGrant: evidenceOf(row) };
-  await accountAuthority(tx, args);
+  const account = await accountAuthority(tx, args);
   // The policy lock fences lifecycle changes. Hold the organisation and the
   // actor's membership rows to serialize with ownership and role changes.
   if (!await lockTeamOrganisationRow(row.orgId, { prisma: tx })) unavailable();
   await lockTeamMembershipRows({ orgId: row.orgId, teamId: row.teamId, userId: row.subjectId }, { prisma: tx });
   await assertProductParticipation(asPrismaClient(tx), row.subjectId, row.sourceDomain);
-  await currentTeamContext(tx, args);
+  await currentTeamContext(tx, args, account.twoFaEnabled);
   await requireTeamCapability(asPrismaClient(tx), 'teams.manage', {
     orgId: row.orgId, teamId: row.teamId, actorUserId: row.subjectId, config: params.config,
   });
@@ -291,13 +328,18 @@ export async function renewAgentConnectionGrant(
     if (row.revokedAt || effectiveExpiry(row.idleExpiresAt, max) <= now) unavailable();
     const target = params.target ?? { org_id: row.orgId, team_id: row.teamId };
     const directory = params.listTeams || params.connectionOnly;
-    if ((params.listTeams && !row.allTeams) || (directory && (params.resource || params.target))) invalidRequest();
-    if (!row.allTeams && (target.org_id !== row.orgId || target.team_id !== row.teamId)) unavailable();
+    if ((directory && !row.allTeams) || (directory && (params.resource || params.target))) invalidRequest();
+    if ((!row.allTeams && (target.org_id !== row.orgId || target.team_id !== row.teamId))
+      || (row.method !== 'independent' && target.org_id !== row.orgId)) unavailable();
     const args = { ...row, config: params.config, orgId: target.org_id, teamId: target.team_id,
       agentGrant: evidenceOf(row) };
     let current: Awaited<ReturnType<typeof currentAuthority>> | undefined;
-    if (directory) await accountAuthority(tx, args);
-    else current = await currentAuthority(tx, args);
+    let account: { email: string; twoFaEnabled: boolean };
+    if (directory) account = await accountAuthority(tx, args, now);
+    else {
+      current = await currentAuthority(tx, args, now);
+      account = { email: current.email, twoFaEnabled: current.twoFaEnabled };
+    }
     const targetLimit = target.org_id === row.orgId ? max : await maxExpiresAt(tx, target.org_id, row.createdAt);
     if (targetLimit && targetLimit <= now) unavailable();
     let idleExpiresAt = row.idleExpiresAt;
@@ -311,7 +353,10 @@ export async function renewAgentConnectionGrant(
       expiresAt: expiresAt.toISOString(), ...(current ? { org: current.org } : {}) };
     if (params.listTeams) {
       if (!row.allTeams) unavailable();
-      const memberships = await tx.orgMember.findMany({ where: { userId: row.subjectId, status: 'ACTIVE' }, select: { orgId: true } });
+      const memberships = await tx.orgMember.findMany({
+        where: { userId: row.subjectId, status: 'ACTIVE', ...(row.method !== 'independent' ? { orgId: row.orgId } : {}) },
+        select: { orgId: true },
+      });
       const teams: NonNullable<AgentGrantRenewal['teams']> = [];
       for (const { orgId } of memberships) {
         const limit = await maxExpiresAt(tx, orgId, row.createdAt);
@@ -319,6 +364,11 @@ export async function renewAgentConnectionGrant(
         const prisma = asPrismaClient(tx);
         let org: OrgContext | null;
         try {
+          await assertAgentGrantOrgControls({
+            userId: row.subjectId, domain: row.sourceDomain, orgId,
+            twoFaEnabled: params.config['2fa_enabled'] === true,
+            mfaSource: row.mfaSource, userTwoFaEnabled: account.twoFaEnabled, now,
+          }, prisma);
           org = await getActiveClientOrgContext({ userId: row.subjectId, domain: row.sourceDomain,
             orgId, agentGrant: evidenceOf(row) }, { prisma, crossProductPrisma: prisma, policyPrisma: prisma });
         } catch (error) {

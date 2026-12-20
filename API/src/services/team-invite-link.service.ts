@@ -80,7 +80,7 @@ export async function createTeamInviteLink(
   const org = await resolveOrganisation(prisma, { orgId: params.orgId });
 
   const team = await prisma.team.findFirst({
-    where: { id: params.teamId, orgId: org.id },
+    where: { id: params.teamId, orgId: org.id, lifecycleStatus: 'ACTIVE' },
     select: { id: true, joinPolicy: true },
   });
   if (!team) {
@@ -294,7 +294,7 @@ async function findValidInviteLink(
   // scoped to one team. The org's ORIGIN domain comes back because the caller's next checks bind
   // the invitation and its accepted membership to that tenant, not to who is redeeming.
   const team = await prisma.team.findFirst({
-    where: { id: link.teamId, orgId: link.orgId },
+    where: { id: link.teamId, orgId: link.orgId, lifecycleStatus: 'ACTIVE', org: { lifecycleStatus: 'ACTIVE' } },
     select: { id: true, orgId: true, joinPolicy: true, org: { select: { domain: true } } },
   });
   if (!team) throw new AppError('BAD_REQUEST', 400);

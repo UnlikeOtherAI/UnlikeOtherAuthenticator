@@ -95,9 +95,11 @@ export function registerAuthLoginRoute(app: FastifyInstance): void {
       const outcome = await runWithRequestAdminTransaction(request, async (prisma) => {
         await lockProductTeamPolicyShared(prisma);
         const adminIdentity = await resolveAdminPasswordIdentity(prisma, config, configUrl, email);
-        const identity = adminIdentity ?? buildUserIdentity({ email, domain: config.domain, userScope: config.user_scope });
+        // Key the per-identity attempt bucket strictly on the configured domain/scope —
+        // never switch buckets based on a pre-auth SUPERUSER grant lookup (anti-enumeration).
+        const bucketIdentity = buildUserIdentity({ email, domain: config.domain, userScope: config.user_scope });
         const { userId, twoFaEnabled, credentialEpoch } = await checkCredential(
-          request, 'password', identity.userKey,
+          request, 'password', bucketIdentity.userKey,
           () => loginWithEmailPassword({ email, password, config, adminIdentity }, { prisma }),
         );
         const authenticationState = await lockAndAssertAuthenticationEpoch(

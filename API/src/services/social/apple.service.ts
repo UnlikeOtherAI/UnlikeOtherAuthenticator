@@ -63,6 +63,7 @@ async function fetchAppleJwksKeys(now?: Date): Promise<AppleJwk[]> {
     res = await fetch(APPLE_JWKS_URL, {
       method: 'GET',
       headers: { accept: 'application/json' },
+      signal: AbortSignal.timeout(15_000),
     });
   } catch {
     throw new AppError('UNAUTHORIZED', 401, 'APPLE_JWKS_FETCH_FAILED');
@@ -198,6 +199,7 @@ async function exchangeCodeForIdToken(params: {
       method: 'POST',
       headers: { 'content-type': 'application/x-www-form-urlencoded' },
       body,
+      signal: AbortSignal.timeout(15_000),
     });
   } catch {
     throw new AppError('UNAUTHORIZED', 401, 'APPLE_TOKEN_EXCHANGE_FAILED');

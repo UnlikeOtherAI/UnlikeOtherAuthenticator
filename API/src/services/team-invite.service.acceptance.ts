@@ -1,7 +1,9 @@
 import { assertEntryTeam } from './entry-team-interface.service.js';
-import { requireIdentityEmail } from './entity-lifecycle.service.js';
+import { isActiveUser, requireIdentityEmail } from './entity-lifecycle.service.js';
 import type { Prisma } from '@prisma/client';
 import type { ClientConfig } from './config.service.js';
+import { inviteOrgReach } from './pending-invite-scope.service.js';
+import { resolveProductTeamPolicy } from './product-team-policy.service.js';
 
 import { AppError } from '../utils/errors.js';
 import { ensureOrgRole, parseOrgFeatureRoles, parseOrgLimit } from './organisation.service.base.js';
@@ -107,10 +109,10 @@ export async function acceptTeamInviteWithinTransaction(params: {
   assertTeamInviteTransition({ transition: 'accept', invite, now: params.now });
 
   const user = await params.prisma.user.findUnique({
-    where: { lifecycleStatus: 'ACTIVE', id: params.userId },
-    select: { id: true, email: true, name: true },
+    where: { id: params.userId },
+    select: { id: true, email: true, name: true, lifecycleStatus: true, accountExpiresAt: true },
   });
-  if (!user) {
+  if (!user || !isActiveUser(user, params.now)) {
     throw new AppError('BAD_REQUEST', 400);
   }
 
@@ -314,8 +316,17 @@ export async function declineTeamInviteForUser(params: {
   config: ClientConfig;
   now: Date;
 }): Promise<void> {
-  const invite = await params.prisma.teamInvite.findUnique({
-    where: { id: params.teamInviteId },
+  const policy = await resolveProductTeamPolicy(
+    { domain: params.config.domain },
+    { prisma: params.prisma as unknown as Parameters<typeof resolveProductTeamPolicy>[1]['prisma'] },
+  );
+  const invite = await params.prisma.teamInvite.findFirst({
+    where: {
+      AND: [
+        { id: params.teamInviteId },
+        inviteOrgReach({ userId: params.userId, domain: params.config.domain, policy }),
+      ],
+    },
     select: {
       id: true,
       email: true,
@@ -327,20 +338,15 @@ export async function declineTeamInviteForUser(params: {
     },
   });
 
-  if (!invite || invite.revokedAt || invite.acceptedAt) {
+  if (!invite || invite.revokedAt || invite.acceptedAt || invite.approvalStatus === 'PENDING') {
     throw new AppError('BAD_REQUEST', 400);
   }
 
-  // The invite's org may have been created by another UOA-integrated product: one organisation is
-  // usable from every product, so the org's ORIGIN domain is not a predicate here. Declining is
-  // bound by the invitee's own identity — the email match below against the already-verified
-  // userId — which is the only thing that ever made this call the invitee's to make.
-
   const user = await params.prisma.user.findUnique({
-    where: { lifecycleStatus: 'ACTIVE', id: params.userId },
-    select: { email: true },
+    where: { id: params.userId },
+    select: { email: true, lifecycleStatus: true, accountExpiresAt: true },
   });
-  if (!user || requireIdentityEmail(user.email).toLowerCase() !== invite.email.toLowerCase()) {
+  if (!user || !isActiveUser(user, params.now) || requireIdentityEmail(user.email).toLowerCase() !== invite.email.toLowerCase()) {
     throw new AppError('BAD_REQUEST', 400);
   }
 
@@ -349,13 +355,15 @@ export async function declineTeamInviteForUser(params: {
     return;
   }
 
-  // Everything the shared policy still refuses at this point — in practice a DENIED invite, which
-  // `pendingInviteStatusWhere` never surfaces to an invitee, so this is a floor rather than a gate.
   assertTeamInviteTransition({ transition: 'decline', invite, now: params.now });
 
   await params.prisma.teamInvite.update({
     where: { id: invite.id },
     data: { declinedAt: params.now },
     select: { id: true },
+  });
+  await params.prisma.verificationToken.updateMany({
+    where: { teamInviteId: invite.id, usedAt: null },
+    data: { usedAt: params.now },
   });
 }

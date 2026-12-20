@@ -28,6 +28,7 @@ function NewUserForm({ onClose, onCreated }: Props) {
         ...(values.name ? { name: values.name } : {}),
         ...(values.accountExpiresAt ? { accountExpiresAt: new Date(values.accountExpiresAt).toISOString() } : {}),
       });
+      mutation.reset?.();
       form.reset();
       onClose();
       onCreated(user.id);

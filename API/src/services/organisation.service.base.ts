@@ -309,9 +309,10 @@ export function deriveSlugWithValidation(
   prisma: Pick<OrgServicePrisma, '$queryRaw'>,
   name: string,
   existingSlugToIgnore?: string,
+  reservedLabels?: Iterable<string>,
 ): Promise<string> {
   const base = deriveSlugBase(name, { fallback: ORG_SLUG_FALLBACK });
-  return resolveUniqueSlugWithCollisionRetries(domain, prisma, base, existingSlugToIgnore);
+  return resolveUniqueSlugWithCollisionRetries(domain, prisma, base, existingSlugToIgnore, reservedLabels);
 }
 
 /**
@@ -323,11 +324,13 @@ export function deriveAvailableOrgSlug(params: {
   domain: string;
   prisma: Pick<OrgServicePrisma, '$queryRaw'>;
   name: string;
+  reservedLabels?: Iterable<string>;
 }): Promise<string> {
   return ensureAvailableOrgSlug({
     domain: params.domain,
     prisma: params.prisma,
     slug: deriveSlugBase(params.name, { fallback: ORG_SLUG_FALLBACK }),
+    reservedLabels: params.reservedLabels,
   });
 }
 

@@ -10,6 +10,7 @@ import { assertEnterpriseProvisioningActive } from './enterprise-identity-status
  * evidence against the live authorities instead of the session row.
  */
 export type AgentGrantEvidence = {
+  id?: string;
   subjectId: string;
   sourceDomain: string;
   orgId: string;

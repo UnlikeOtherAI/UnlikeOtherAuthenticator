@@ -132,6 +132,10 @@ export async function requestPasswordReset(
 ): Promise<void> {
   const env = deps?.env ?? getEnv();
   if (!env.DATABASE_URL) return;
+  if (!params.config.enabled_auth_methods.includes('email_password')) {
+    await (deps?.consumeAccountFlowTimingBudget ?? consumeAccountFlowTimingBudget)();
+    return;
+  }
 
   const identityBuilder = deps?.buildUserIdentity ?? buildUserIdentity;
   const scoped = identityBuilder({
@@ -206,7 +210,9 @@ export async function validatePasswordResetToken(
   },
   deps?: { prisma?: ResetPasswordPrisma },
 ): Promise<void> {
-  void params.config; // Included for future-proofing; configVerifier already validates domain integrity.
+  if (!params.config.enabled_auth_methods.includes('email_password')) {
+    throw new AppError('FORBIDDEN', 403, 'AUTH_METHOD_DISABLED');
+  }
   const env = getEnv();
   if (!env.DATABASE_URL) {
     throw new AppError('INTERNAL', 500, 'DATABASE_DISABLED');
@@ -244,8 +250,10 @@ export async function validatePasswordResetToken(
 export async function resetPasswordWithToken(
   params: { token: string; password: string; config: ClientConfig; configUrl: string },
   deps?: ResetPasswordDeps,
-): Promise<{ userId: string; userKey: string }> {
-  void params.config; // configVerifier already validates the config + domain integrity.
+): Promise<{ userId: string; userKey: string; email: string }> {
+  if (!params.config.enabled_auth_methods.includes('email_password')) {
+    throw new AppError('FORBIDDEN', 403, 'AUTH_METHOD_DISABLED');
+  }
   const env = deps?.env ?? getEnv();
   if (!env.DATABASE_URL) {
     throw new AppError('INTERNAL', 500, 'DATABASE_DISABLED');
@@ -263,6 +271,7 @@ export async function resetPasswordWithToken(
       select: {
         id: true,
         type: true,
+        email: true,
         userKey: true,
         userId: true,
         tokenVersion: true,
@@ -321,7 +330,7 @@ export async function resetPasswordWithToken(
       prisma: tx,
     });
 
-    return { userId: epoch.userId, userKey: tokenRow.userKey };
+    return { userId: epoch.userId, userKey: tokenRow.userKey, email: tokenRow.email };
   });
 
   return result;

@@ -63,6 +63,25 @@ export function sanitizeTeamHintInUrl(rawUrl: string): string {
   return rest ? `${rawUrl.slice(0, qIdx)}?${rest}` : rawUrl.slice(0, qIdx);
 }
 
+/**
+ * Strips internal-only SSR parameters (`handoff_target`) that must only be synthesized
+ * server-side by `sendDeepLinkHandoff`, never accepted from an external browser query string.
+ */
+function stripExternalOnlyParams(rawUrl: string): string {
+  const qIdx = rawUrl.indexOf('?');
+  if (qIdx === -1) return rawUrl;
+
+  const query = rawUrl.slice(qIdx + 1);
+  if (!query.includes('handoff_target')) return rawUrl;
+
+  const params = new URLSearchParams(query);
+  if (!params.has('handoff_target')) return rawUrl;
+
+  params.delete('handoff_target');
+  const rest = params.toString();
+  return rest ? `${rawUrl.slice(0, qIdx)}?${rest}` : rawUrl.slice(0, qIdx);
+}
+
 export function registerAuthEntrypointRoute(app: FastifyInstance): void {
   // OAuth popup entrypoint. This must start by fetching the config JWT from a URL supplied by the client.
   app.get(
@@ -93,7 +112,7 @@ export function registerAuthEntrypointRoute(app: FastifyInstance): void {
         consumeSocialPreference(reply);
         return reply.header('Cache-Control', 'no-store').header('Pragma', 'no-cache').redirect(preferred);
       }
-      const requestUrl = sanitizeTeamHintInUrl(request.raw.url ?? '');
+      const requestUrl = sanitizeTeamHintInUrl(stripExternalOnlyParams(request.raw.url ?? ''));
       const html = await renderAuthEntrypointHtml({
         config: request.config,
         configUrl: request.configUrl,

@@ -104,9 +104,17 @@ export async function beginTeamArchive(params: {
       settleAfter: await providerSettleAfter(tx, params.teamId, now),
     } });
     await tx.team.update({ where: { id: params.teamId }, data: {
-      lifecycleStatus: 'ARCHIVED', lifecycleChangedAt: now,
+      lifecycleStatus: 'ARCHIVED', lifecycleChangedAt: now, isDefault: false,
       lifecycleReason: 'Team archived by an organisation owner or admin.',
     } });
+    const replacementDefault = await tx.team.findFirst({
+      where: { orgId: params.orgId, id: { not: params.teamId }, lifecycleStatus: 'ACTIVE' },
+      orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+      select: { id: true },
+    });
+    if (replacementDefault && !await tx.team.count({ where: { orgId: params.orgId, isDefault: true, lifecycleStatus: 'ACTIVE' } })) {
+      await tx.team.update({ where: { id: replacementDefault.id }, data: { isDefault: true } });
+    }
     await revokeLifecycleSessions(tx, 'TEAM', params.teamId);
     await tx.billingCreditSetupCheckout.updateMany({ where: {
       creditAccount: { teamId: params.teamId, scope: 'TEAM' }, status: { in: ['CREATING', 'OPEN', 'NEEDS_REVIEW'] },
