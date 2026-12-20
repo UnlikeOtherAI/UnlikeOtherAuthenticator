@@ -1646,7 +1646,10 @@ account (`ACCOUNT_EXPIRED`).
 - When a user is added to an org, they are auto-added to the default team.
 - The default team **cannot be deleted**.
 - The default team can be renamed but `isDefault` cannot be changed.
-- A user cannot be removed from their last team — remove them from the org instead.
+- A user cannot be removed from their last team — remove them from the org instead. The exception
+  is an org guest (§24.1d): removing a guest from the last team it was invited to also removes
+  its organisation membership and revokes its sessions for the organisation, because a guest has
+  no standing in the organisation apart from those teams.
 - Removing a user from a non-final team tombstones that exact team membership and, in the same
   transaction, revokes every scoped refresh-token family for `(userId, teamId)` across all issuing
   product domains. Other-team sessions remain valid, and re-adding the membership does not restore
@@ -1992,7 +1995,7 @@ All errors use `AppError` from `utils/errors.ts`. The global error handler retur
 | DELETE | `/org/organisations/:orgId/teams/:teamId`                 | Delete team (not default)        | Owner, Admin   |
 | POST   | `/org/organisations/:orgId/teams/:teamId/members`         | Add user to team                 | Owner, Admin   |
 | PUT    | `/org/organisations/:orgId/teams/:teamId/members/:userId` | Change team role                 | Owner, Admin   |
-| DELETE | `/org/organisations/:orgId/teams/:teamId/members/:userId` | Remove from team (not last team) | Owner, Admin   |
+| DELETE | `/org/organisations/:orgId/teams/:teamId/members/:userId` | Remove from team (not last team, except a guest's) | Owner, Admin   |
 
 #### Group Management (Read-Only)
 
