@@ -328,7 +328,7 @@ export async function renewAgentConnectionGrant(
     if (row.revokedAt || effectiveExpiry(row.idleExpiresAt, max) <= now) unavailable();
     const target = params.target ?? { org_id: row.orgId, team_id: row.teamId };
     const directory = params.listTeams || params.connectionOnly;
-    if ((directory && !row.allTeams) || (directory && (params.resource || params.target))) invalidRequest();
+    if ((params.listTeams && !row.allTeams) || (directory && (params.resource || params.target))) invalidRequest();
     if ((!row.allTeams && (target.org_id !== row.orgId || target.team_id !== row.teamId))
       || (row.method !== 'independent' && target.org_id !== row.orgId)) unavailable();
     const args = { ...row, config: params.config, orgId: target.org_id, teamId: target.team_id,
