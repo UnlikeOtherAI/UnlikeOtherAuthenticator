@@ -43,6 +43,7 @@ for (const admin of [false, true]) {
     });
     await page.goto('/');
     await expect(page.getByText(service, { exact: true })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Check access status' })).toHaveCount(0);
     const address = 'operator@example.test';
     const email = page.getByLabel('Email', { exact: true }).first();
     const click = (name: string) => page.getByRole('button', { name, exact: true }).click();
