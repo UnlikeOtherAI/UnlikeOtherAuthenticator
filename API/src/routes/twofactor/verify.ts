@@ -13,6 +13,7 @@ import { verifyTwoFaChallenge } from '../../services/twofactor-challenge.service
 import { verifyTwoFactorForLogin } from '../../services/twofactor-login.service.js';
 import { selectRedirectUrl } from '../../services/authorization-code.service.js';
 import { AppError } from '../../utils/errors.js';
+import { checkCredential } from '../auth/credential-attempts.js';
 import { twoFactorVerifyRateLimiter } from '../auth/rate-limit-keys.js';
 
 const BodySchema = z
@@ -81,7 +82,9 @@ export function registerTwoFactorVerifyRoute(app: FastifyInstance): void {
           allowedRedirectUrls: config.redirect_urls,
           requestedRedirectUrl: lockedChallenge.redirectUrl,
         });
-        await verifyTwoFactorForLogin({ userId: lockedChallenge.userId, code }, { prisma });
+        await checkCredential(request, 'verify', lockedChallenge.userId, () =>
+          verifyTwoFactorForLogin({ userId: lockedChallenge.userId, code }, { prisma }),
+        );
 
         const decision = await finalizeAuthenticatedUser(
           {
