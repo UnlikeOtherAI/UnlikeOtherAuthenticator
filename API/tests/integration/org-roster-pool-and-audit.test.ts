@@ -340,10 +340,18 @@ describe('bounded pools: concurrent roster reads + transactional uoa_app org aud
     const service = await db.prisma.billingService.create({
       data: { identifier: 'nessie', name: 'Nessie', active: true },
     });
-    const tariff = await db.prisma.billingTariff.create({
+    const contractTariff = await db.prisma.billingTariff.create({
+      data: {
+        serviceId: service.id, key: `nessie-manual-${randomUUID().slice(0, 8)}`, version: 1, name: 'Manual Seat',
+        mode: 'CUSTOM', collectionMode: 'MANUAL', markupBps: 0, currency: 'USD',
+        monthlyChargeBasis: 'PER_SEAT', seatPolicy: 'AUTOMATIC', seatChargeTiming: 'PRORATED',
+        anniversarySeats: false, monthlyAmountMinor: 1000n,
+      },
+    });
+    const nessieAnnivTariff = await db.prisma.billingTariff.create({
       data: {
         serviceId: service.id, key: `nessie-anniv-${randomUUID().slice(0, 8)}`, version: 1, name: 'Nessie Anniv',
-        mode: 'CUSTOM', collectionMode: 'MANUAL', markupBps: 0, currency: 'USD',
+        mode: 'CUSTOM', collectionMode: 'STRIPE', usagePaymentMode: 'PREPAID', markupBps: 0, currency: 'USD',
         monthlyChargeBasis: 'PER_SEAT', seatPolicy: 'AUTOMATIC', seatChargeTiming: 'PRORATED',
         anniversarySeats: true, monthlyAmountMinor: 1000n,
       },
@@ -355,11 +363,11 @@ describe('bounded pools: concurrent roster reads + transactional uoa_app org aud
       data: { contractId: contract.id, version: 1, usageMarkupBps: 0, currency: 'USD', paymentTermsDays: 30, effectiveFromMonth: '2030-11' },
     });
     const term = await db.prisma.billingContractServiceTerm.create({
-      data: { contractVersionId: version.id, serviceId: service.id, tariffId: tariff.id, monthlyAmountMinor: 1000n },
+      data: { contractVersionId: version.id, serviceId: service.id, tariffId: contractTariff.id, monthlyAmountMinor: 1000n },
     });
     const seatSub = await db.prisma.billingSeatSubscription.create({
       data: {
-        contractServiceTermId: term.id, serviceId: service.id, tariffId: tariff.id,
+        contractServiceTermId: term.id, serviceId: service.id, tariffId: contractTariff.id,
         orgId, teamId: null, scope: 'ORGANISATION', seatPolicy: 'AUTOMATIC', seatChargeTiming: 'PRORATED',
         unitAmountMinor: 1000n, currency: 'USD', activatedAt: now, baselineCapturedAt: now,
         commercialEffectiveAt: now, endedAt,
@@ -383,6 +391,15 @@ describe('bounded pools: concurrent roster reads + transactional uoa_app org aud
       data: {
         orgId, teamId: delTeam.id, email: 'paid-pending@example.test', inviteName: 'Pending Name',
         billingSeatRequired: true, lastSentAt: now,
+      },
+    });
+    // Standalone initially-funded pending invite (no BillingAutomaticSeatChange row): must close
+    // via UPDATE (firing `billing_invitation_seat_closed`) rather than physical DELETE.
+    const invInitiallyFunded = await db.prisma.teamInvite.create({
+      data: {
+        orgId, teamId: delTeam.id, email: 'initial-funded@example.test', inviteName: 'Initial Funded',
+        billingSeatRequired: true, billingSeatSubscriptionId: seatSub.id, billingSeatFundedAt: now,
+        lastSentAt: now,
       },
     });
     const invFreeRoot = await db.prisma.teamInvite.create({
@@ -412,12 +429,12 @@ describe('bounded pools: concurrent roster reads + transactional uoa_app org aud
     });
     // Activate the Nessie anniversary paid-seat scope so `billing_anniversary_admission` fires on UPDATE.
     const assignment = await db.prisma.billingTariffAssignment.create({
-      data: { serviceId: service.id, tariffId: tariff.id, orgId, scope: 'ORGANISATION', scopeKey: orgId },
+      data: { serviceId: service.id, tariffId: nessieAnnivTariff.id, orgId, scope: 'ORGANISATION', scopeKey: orgId },
     });
     await db.prisma.billingTariffTermEvent.create({
       data: {
         serviceId: service.id, source: 'ORGANISATION', scopeKey: orgId,
-        effectiveFromMonth: '2020-01', tariffId: tariff.id, assignmentId: assignment.id, reason: 'test',
+        effectiveFromMonth: '2020-01', tariffId: nessieAnnivTariff.id, assignmentId: assignment.id, reason: 'test',
       },
     });
     const paidScope = await db.prisma.$queryRaw<{ tariff_id: string }[]>`
@@ -425,7 +442,7 @@ describe('bounded pools: concurrent roster reads + transactional uoa_app org aud
     `;
     expect(paidScope).toHaveLength(1);
 
-    // 1) Sweep team with paid seat changes + free resend chain under active Nessie paid-seat trigger.
+    // 1) Sweep team with paid seat changes + initially-funded invite + free resend chain under active Nessie trigger.
     await db.prisma.$transaction(async (tx) => {
       const preview = await previewEntityDeletion(tx as typeof db.prisma, 'TEAM', delTeam.id, 'RETAIN_REFERENCE');
       expect(preview.retainedEvidence.some((e) => e.model === 'BillingAutomaticSeatChange')).toBe(true);
@@ -434,12 +451,17 @@ describe('bounded pools: concurrent roster reads + transactional uoa_app org aud
     expect((await db.prisma.team.findUniqueOrThrow({ where: { id: delTeam.id } })).lifecycleStatus).toBe('DELETED');
     const keptDelInvites = await db.prisma.teamInvite.findMany({
       where: { teamId: delTeam.id },
-      select: { id: true, inviteName: true, invitedByName: true, acceptedUserId: true, revokedAt: true, identityErasedAt: true },
+      select: { id: true, inviteName: true, invitedByName: true, acceptedUserId: true, revokedAt: true, billingSeatEndedAt: true, identityErasedAt: true },
     });
-    expect(keptDelInvites.map((r) => r.id).sort()).toEqual([invPaidAccepted.id, invPaidPending.id, invRoot.id].sort());
+    expect(keptDelInvites.map((r) => r.id).sort()).toEqual(
+      [invInitiallyFunded.id, invPaidAccepted.id, invPaidPending.id, invRoot.id].sort(),
+    );
     expect(keptDelInvites.every((r) => r.inviteName === null && r.invitedByName === null && r.identityErasedAt !== null)).toBe(true);
     expect(keptDelInvites.find((r) => r.id === invPaidAccepted.id)?.acceptedUserId).toBe(outsiderId);
     expect(keptDelInvites.find((r) => r.id === invPaidPending.id)?.revokedAt).not.toBeNull();
+    const closedInitial = keptDelInvites.find((r) => r.id === invInitiallyFunded.id);
+    expect(closedInitial?.revokedAt).not.toBeNull();
+    expect(closedInitial?.billingSeatEndedAt).not.toBeNull();
     expect(await db.prisma.teamInvite.count({ where: { id: { in: [invFreeRoot.id, invFreeLeaf.id] } } })).toBe(0);
 
     // 2) Cross-team paid invite dependency (no seat-change row) soft-deletes crossTeamA safely.
