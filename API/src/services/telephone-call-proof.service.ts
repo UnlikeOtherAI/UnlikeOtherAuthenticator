@@ -31,14 +31,15 @@ export async function telephoneCallProof(input: {
       appKeyId_callId: { appKeyId: input.credential.id, callId: assertion.call_id },
     } });
     if (!lookup || lookup.requestHash !== binding) throw telephoneDenied();
-    const candidate = await resolveTelephoneMatch(tx, assertion, number);
+    const issuerDomain = new URL(input.credential.actorIssuer).hostname;
+    const candidate = await resolveTelephoneMatch(tx, assertion, number, issuerDomain);
     if (candidate.state !== 'verified') return refused(candidate.state);
     await lockAndAssertGlobalAuthenticationEpoch({ userId: candidate.subject, credentialEpoch: candidate.tokenVersion }, { prisma: tx });
     await telephoneLock(tx, telephoneDigest(number));
     await telephoneLock(tx, `proof:${input.credential.id}:${assertion.call_id}`);
     const now = deps.now?.() ?? new Date();
     if (assertion.exp <= Math.floor(Date.now() / 1000)) throw telephoneDenied();
-    const current = await resolveTelephoneMatch(tx, assertion, number);
+    const current = await resolveTelephoneMatch(tx, assertion, number, issuerDomain);
     if (current.state !== 'verified') return refused(current.state);
     if (current.subject !== candidate.subject || current.tokenVersion !== candidate.tokenVersion) return refused('invalid');
 

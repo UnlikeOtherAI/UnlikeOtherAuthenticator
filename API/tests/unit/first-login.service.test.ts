@@ -157,8 +157,31 @@ describe('first-login.service', () => {
     });
 
     expect(prisma.orgMember.findMany).toHaveBeenCalledWith({
-      where: { userId: 'user-1', status: 'ACTIVE', org: { domain: 'client.example.com' } },
+      where: {
+        userId: 'user-1',
+        status: 'ACTIVE',
+        org: { domain: 'client.example.com', lifecycleStatus: 'ACTIVE' },
+      },
       select: { orgId: true, role: true },
+    });
+    expect(prisma.teamMember.findMany).toHaveBeenCalledWith({
+      where: {
+        userId: 'user-1',
+        status: 'ACTIVE',
+        team: {
+          lifecycleStatus: 'ACTIVE',
+          org: {
+            domain: 'client.example.com',
+            lifecycleStatus: 'ACTIVE',
+            members: { some: { userId: 'user-1', status: 'ACTIVE' } },
+          },
+        },
+      },
+      select: {
+        teamId: true,
+        teamRole: true,
+        team: { select: { orgId: true, iconUrl: true } },
+      },
     });
     expect(prisma.teamInvite.findMany).toHaveBeenCalledWith({
       where: {
@@ -166,9 +189,10 @@ describe('first-login.service', () => {
         acceptedAt: null,
         declinedAt: null,
         revokedAt: null,
+        team: { lifecycleStatus: 'ACTIVE' },
         approvalStatus: { in: ['NOT_REQUIRED', 'APPROVED'] },
         OR: [{ expiresAt: null }, { expiresAt: { gt: expect.any(Date) } }],
-        org: { domain: 'client.example.com' },
+        org: { domain: 'client.example.com', lifecycleStatus: 'ACTIVE' },
       },
       select: {
         id: true,
@@ -230,12 +254,18 @@ describe('first-login.service', () => {
         },
       ],
     });
+    expect(crossProductPrisma.orgMember.findMany).toHaveBeenCalledWith({
+      where: { userId: 'user-1', status: 'ACTIVE', org: { lifecycleStatus: 'ACTIVE' } },
+      select: { orgId: true, role: true },
+    });
     expect(crossProductPrisma.teamMember.findMany).toHaveBeenCalledWith({
       where: {
         userId: 'user-1',
         status: 'ACTIVE',
         team: {
+          lifecycleStatus: 'ACTIVE',
           org: {
+            lifecycleStatus: 'ACTIVE',
             members: { some: { userId: 'user-1', status: 'ACTIVE' } },
           },
         },

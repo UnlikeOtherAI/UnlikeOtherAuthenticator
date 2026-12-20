@@ -279,6 +279,39 @@ describe('resetPasswordWithToken', () => {
     };
   }
 
+  it.each(['commit', 'rollback'])('keeps the reset result private and clears failures only on commit (%s)', async (outcome) => {
+    const stores = makeConsumePrisma();
+    const onPasswordReset = vi.fn();
+    const prisma = {
+      ...stores,
+      $transaction: async (fn: (tx: unknown) => Promise<unknown>) => {
+        const result = await fn({ ...stores, externalIdentity: { findFirst: async () => null } });
+        expect(onPasswordReset).not.toHaveBeenCalled();
+        if (outcome === 'rollback') throw new Error('commit failed');
+        return result;
+      },
+    };
+    const reset = resetPasswordWithToken(
+      { token: 'fixture', password: 'fixture', config: baseConfig(), configUrl: 'https://client.example.com/auth-config' },
+      {
+        prisma: prisma as never,
+        env: testEnv(),
+        sharedSecret: 'fixture',
+        hashEmailToken: () => 'fixture',
+        hashPassword: async () => 'fixture',
+        revokeAllRefreshTokensForUser: vi.fn() as never,
+        onPasswordReset,
+      },
+    );
+    if (outcome === 'rollback') {
+      await expect(reset).rejects.toThrow('commit failed');
+      expect(onPasswordReset).not.toHaveBeenCalled();
+    } else {
+      await expect(reset).resolves.toEqual({ userId: 'u1' });
+      expect(onPasswordReset).toHaveBeenCalledExactlyOnceWith('existing@example.com');
+    }
+  });
+
   it('rejects a sibling reset token from a superseded credential epoch', async () => {
     const prisma = makeConsumePrisma({ tokenVersion: 6, userTokenVersion: 7 });
     const revokeAllRefreshTokensForUser = vi.fn(async () => undefined);
@@ -365,5 +398,57 @@ describe('resetPasswordWithToken', () => {
 
     expect(prisma.user.update).not.toHaveBeenCalled();
     expect(prisma.verificationToken.updateMany).not.toHaveBeenCalled();
+  });
+
+  it('clears both the account userKey and config-scoped login bucket on cross-scope admin reset', async () => {
+    const stores = makeConsumePrisma();
+    const accountUserKey = 'other.example.com:admin@example.com';
+    stores.user.findUnique.mockResolvedValue({
+      lifecycleStatus: 'ACTIVE',
+      id: 'u1',
+      tokenVersion: 7,
+      userKey: accountUserKey,
+    });
+    stores.verificationToken.findUnique.mockResolvedValue({
+      id: 't1',
+      type: 'PASSWORD_RESET',
+      email: 'admin@example.com',
+      userKey: accountUserKey,
+      userId: 'u1',
+      tokenVersion: 7,
+      configUrl: 'https://client.example.com/auth-config',
+      expiresAt: new Date('2099-02-10T00:30:00.000Z'),
+      usedAt: null,
+    });
+    const onPasswordReset = vi.fn();
+    const prisma = {
+      ...stores,
+      $transaction: async (fn: (tx: unknown) => Promise<unknown>) =>
+        fn({ ...stores, externalIdentity: { findFirst: async () => null } }),
+    };
+
+    await expect(
+      resetPasswordWithToken(
+        {
+          token: 'fixture',
+          password: 'new-password',
+          config: baseConfig({ user_scope: 'global' }),
+          configUrl: 'https://client.example.com/auth-config',
+        },
+        {
+          prisma: prisma as never,
+          env: testEnv(),
+          sharedSecret: 'fixture',
+          hashEmailToken: () => 'fixture',
+          hashPassword: async () => 'fixture',
+          revokeAllRefreshTokensForUser: vi.fn() as never,
+          onPasswordReset,
+        },
+      ),
+    ).resolves.toEqual({ userId: 'u1' });
+
+    expect(onPasswordReset).toHaveBeenCalledTimes(2);
+    expect(onPasswordReset).toHaveBeenNthCalledWith(1, accountUserKey);
+    expect(onPasswordReset).toHaveBeenNthCalledWith(2, 'admin@example.com');
   });
 });

@@ -30,7 +30,8 @@ export async function admitTelephoneSms(input: {
     if (assertion.exp <= Math.floor(now.getTime() / 1000)) throw telephoneDenied();
     if (!prior && await tx.telephoneSmsAdmission.count({ where: { appKeyId: input.credential.id,
       createdAt: { gt: new Date(now.getTime() - 60000) } } }) >= 120) throw new AppError('RATE_LIMITED', 429, 'RATE_LIMITED');
-    const activeOwner = await telephoneOwnerActive(tx, assertion);
+    const issuerDomain = new URL(input.credential.actorIssuer).hostname;
+    const activeOwner = await telephoneOwnerActive(tx, assertion, issuerDomain);
     const owner = assertion.owner_subject === undefined ? {} : { ownerActive: true as const };
     if (!activeOwner) {
       if (!prior) await tx.telephoneSmsAdmission.create({ data: { ...where.appKeyId_messageSid,
@@ -39,12 +40,12 @@ export async function admitTelephoneSms(input: {
     }
     // An originally ineligible message cannot acquire a person after later enrollment.
     if (prior && prior.status !== 'admitted') return { ...refused(prior.status), ...owner };
-    const candidate = await resolveTelephoneMatch(tx, assertion, number);
+    const candidate = await resolveTelephoneMatch(tx, assertion, number, issuerDomain);
     if (candidate.state === 'verified') {
       await lockAndAssertGlobalAuthenticationEpoch({ userId: candidate.subject, credentialEpoch: candidate.tokenVersion }, { prisma: tx });
       await telephoneLock(tx, telephoneDigest(number));
     }
-    const current = await resolveTelephoneMatch(tx, assertion, number);
+    const current = await resolveTelephoneMatch(tx, assertion, number, issuerDomain);
     let status: 'admitted' | 'pending' | 'ambiguous' | 'no_match' | 'invalid' = current.state === 'verified' ? 'admitted' : current.state;
     if (current.state === 'verified' && (candidate.state !== 'verified' || candidate.subject !== current.subject
       || candidate.tokenVersion !== current.tokenVersion || (prior && (prior.subjectId !== current.subject

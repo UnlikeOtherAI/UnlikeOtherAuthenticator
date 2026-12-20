@@ -170,6 +170,7 @@ async function resolveSubjectAssertionClaims(
     sourceDomain,
     audience: ORG_SUBJECT_ASSERTION_AUDIENCE,
     ...(teamAvatarUploadAudience ? { teamAvatarUploadAudience } : {}),
+    twoFaEnabled: request.config?.['2fa_enabled'] === true,
     allowAgentGrant: request.method === 'GET' && [
       '/org/me',
       '/org/organisations/:orgId/teams/:teamId',

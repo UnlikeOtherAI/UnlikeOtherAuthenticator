@@ -60,7 +60,8 @@ const prismaMock = vi.hoisted(() => ({
     create: vi.fn(),
     update: vi.fn(),
   },
-  teamInvite: { findUnique: vi.fn(), update: vi.fn(), findMany: vi.fn() },
+  teamInvite: { findFirst: vi.fn(), findUnique: vi.fn(), update: vi.fn(), findMany: vi.fn() },
+  verificationToken: { updateMany: vi.fn() },
   teamInviteLink: { findUnique: vi.fn(), updateMany: vi.fn() },
   user: { findUnique: vi.fn(), update: vi.fn() },
   orgMember: { findMany: vi.fn().mockResolvedValue([]), findFirst: vi.fn(), count: vi.fn(), create: vi.fn() },
@@ -183,6 +184,7 @@ describe('POST /auth/select-team', () => {
     prismaMock.team.findMany.mockResolvedValue([]);
     prismaMock.organisation.findMany.mockResolvedValue([]);
     prismaMock.authorizationCode.create.mockResolvedValue({ id: 'code-row-1' });
+    prismaMock.verificationToken.updateMany.mockResolvedValue({ count: 0 });
     prismaMock.loginSessionUse.create.mockResolvedValue({ id: 'session-use-1' });
     prismaMock.$executeRaw.mockResolvedValue(1);
     prismaMock.$queryRaw.mockResolvedValue([]);
@@ -457,7 +459,7 @@ describe('POST /auth/select-team', () => {
   });
   it('declines a pending invite and returns a refreshed chooser payload', async () => {
     const loginToken = await mintLoginToken('user-1');
-    prismaMock.teamInvite.findUnique.mockResolvedValue({ lifecycleStatus: 'ACTIVE',
+    prismaMock.teamInvite.findFirst.mockResolvedValue({ lifecycleStatus: 'ACTIVE',
       id: 'invite-1',
       email: 'jane@example.com',
       acceptedAt: null,

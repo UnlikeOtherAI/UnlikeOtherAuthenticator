@@ -29,7 +29,7 @@ export async function lookupTelephone(input: {
       createdAt: { gt: new Date(now.getTime() - 60_000) } } }) >= 120) {
       throw new AppError('RATE_LIMITED', 429, 'RATE_LIMITED');
     }
-    const candidate = await resolveTelephoneMatch(tx, assertion, number);
+    const candidate = await resolveTelephoneMatch(tx, assertion, number, new URL(input.credential.actorIssuer).hostname);
     const match = candidate.state === 'no_match' ? null : candidate.state === 'verified'
       ? { state: candidate.state, subject: candidate.subject, verifiedAt: candidate.verifiedAt.toISOString() }
       : { state: candidate.state };

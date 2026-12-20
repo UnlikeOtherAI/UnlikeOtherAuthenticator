@@ -59,8 +59,9 @@ export function registerTeamInviteLinkRoutes(app: FastifyInstance): void {
       const body = InviteLinkCreateBodySchema.parse(request.body ?? {});
 
       setTenantContextFromRequest(request, { orgId, userId: tenantUserId(request) });
-      const result = await request.withTenantTx((tx) =>
-        createTeamInviteLink(
+      const result = await request.withTenantTx((tx) => {
+        const tenant = asPrismaClient(tx);
+        return createTeamInviteLink(
           {
             orgId,
             teamId,
@@ -71,9 +72,9 @@ export function registerTeamInviteLinkRoutes(app: FastifyInstance): void {
             expiresInDays: body.expiresInDays,
             config,
           },
-          { prisma: asPrismaClient(tx) },
-        ),
-      );
+          { prisma: tenant, auditPrisma: tenant },
+        );
+      });
 
       reply.status(200).send(result);
     },
@@ -96,11 +97,13 @@ export function registerTeamInviteLinkRoutes(app: FastifyInstance): void {
       const teamId = getTeamIdFromParams(request.params);
 
       setTenantContextFromRequest(request, { orgId, userId: tenantUserId(request) });
-      const result = await request.withTenantTx((tx) =>
-        listTeamInviteLinks(
-          { orgId, teamId, domain, ...orgCaller(request), config: requireVerifiedConfig(request) },
-          { prisma: asPrismaClient(tx) },
-        ),
+      const result = await request.withTenantTx(
+        (tx) =>
+          listTeamInviteLinks(
+            { orgId, teamId, domain, ...orgCaller(request), config: requireVerifiedConfig(request) },
+            { prisma: asPrismaClient(tx) },
+          ),
+        { userEpochLock: 'shared' },
       );
 
       reply.status(200).send(result);
@@ -125,8 +128,9 @@ export function registerTeamInviteLinkRoutes(app: FastifyInstance): void {
       const linkId = getLinkIdFromParams(request.params);
 
       setTenantContextFromRequest(request, { orgId, userId: tenantUserId(request) });
-      const result = await request.withTenantTx((tx) =>
-        revokeTeamInviteLink(
+      const result = await request.withTenantTx((tx) => {
+        const tenant = asPrismaClient(tx);
+        return revokeTeamInviteLink(
           {
             orgId,
             teamId,
@@ -135,9 +139,9 @@ export function registerTeamInviteLinkRoutes(app: FastifyInstance): void {
             ...orgCaller(request),
             config: requireVerifiedConfig(request),
           },
-          { prisma: asPrismaClient(tx) },
-        ),
-      );
+          { prisma: tenant, auditPrisma: tenant },
+        );
+      });
 
       reply.status(200).send(result);
     },

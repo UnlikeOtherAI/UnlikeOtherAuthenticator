@@ -59,6 +59,7 @@ async function exchangeCodeForAccessToken(params: {
       method: 'POST',
       headers: { 'content-type': 'application/x-www-form-urlencoded' },
       body,
+      signal: AbortSignal.timeout(15_000),
     });
   } catch {
     throw new AppError('UNAUTHORIZED', 401, 'LINKEDIN_TOKEN_EXCHANGE_FAILED');
@@ -89,6 +90,7 @@ async function fetchLinkedInUserInfo(params: { accessToken: string }): Promise<u
     res = await fetch(LINKEDIN_USERINFO_URL, {
       method: 'GET',
       headers: { authorization: `Bearer ${params.accessToken}` },
+      signal: AbortSignal.timeout(15_000),
     });
   } catch {
     throw new AppError('UNAUTHORIZED', 401, 'LINKEDIN_USERINFO_FAILED');

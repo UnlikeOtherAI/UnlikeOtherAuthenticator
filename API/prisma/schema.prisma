@@ -1762,7 +1762,7 @@ model TeamInvite {
   email             String
   inviteName        String?              @map("invite_name") @db.VarChar(120)
   teamRole          String               @default("member") @map("team_role")
-  // Opaque reference from the inviting product (migration 20261217120000_team_guest_role).
+  // Opaque reference from the inviting product (migration 20261220190000_team_guest_role).
   clientReference   String?              @map("client_reference")
   redirectUrl       String?              @map("redirect_url")
   invitedByUserId   String?              @map("invited_by_user_id")
@@ -1777,6 +1777,7 @@ model TeamInvite {
   // row); REVOKED = explicitly cancelled via DELETE .../invitations/:inviteId. Nullable only
   // because unresolved invites have no reason yet; a set `revokedAt` always carries one.
   revokedReason     InviteRevokedReason? @map("revoked_reason")
+  identityErasedAt  DateTime?            @map("identity_erased_at") @db.Timestamptz(3)
   openedAt          DateTime?            @map("opened_at")
   openCount         Int                  @default(0) @map("open_count")
   lastSentAt        DateTime             @map("last_sent_at")

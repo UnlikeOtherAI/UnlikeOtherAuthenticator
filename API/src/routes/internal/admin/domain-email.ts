@@ -20,8 +20,16 @@ const ConfigBodySchema = z
   .object({
     mailingDomain: z.string().trim().min(3),
     fromAddress: z.string().trim().email(),
-    fromName: z.string().trim().optional(),
-    replyToDefault: z.string().trim().email().optional(),
+    fromName: z
+      .string()
+      .trim()
+      .max(120)
+      .refine((v) => !/[\r\n\p{Cc}\p{Cf}]/u.test(v), 'Invalid control characters in fromName')
+      .optional(),
+    replyToDefault: z.preprocess(
+      (value) => (typeof value === 'string' && value.trim() === '' ? undefined : value),
+      z.string().trim().email().optional(),
+    ),
   })
   .strict();
 

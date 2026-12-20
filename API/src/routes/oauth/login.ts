@@ -3,8 +3,10 @@ import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 
 import { asPrismaClient } from '../../db/tenant-context.js';
-import { createRateLimiter } from '../../middleware/rate-limiter.js';
 import { loginWithEmailPassword } from '../../services/auth-login.service.js';
+import { buildUserIdentity } from '../../services/user-scope.service.js';
+import { checkCredential } from '../auth/credential-attempts.js';
+import { oauthLoginRateLimiter } from '../auth/rate-limit-keys.js';
 import { buildMcpClientConfig } from '../../services/oauth/config.service.js';
 import { validatePublicScopes } from '../../services/oauth/scopes.service.js';
 import { getOAuthClient } from '../../services/oauth/client.service.js';
@@ -44,15 +46,9 @@ const QuerySchema = z
   .strip();
 
 export function registerOAuthLoginRoute(app: FastifyInstance): void {
-  const limiter = createRateLimiter({
-    limit: 10,
-    windowMs: 5 * 60 * 1000,
-    keyBuilder: (request) => `oauth-login:ip:${request.ip || 'unknown'}`,
-  });
-
   app.post(
     '/oauth/login',
-    { preHandler: [requireMcpOAuthPublicProfile, limiter] },
+    { preHandler: [requireMcpOAuthPublicProfile, oauthLoginRateLimiter] },
     async (request, reply) => {
       const { email, password, remember_me, code, setup_token } = BodySchema.parse(request.body);
       const q = QuerySchema.parse(request.query);
@@ -80,9 +76,10 @@ export function registerOAuthLoginRoute(app: FastifyInstance): void {
       const outcome = await request.adminDb.$transaction(async (tx) => {
         const prisma = asPrismaClient(tx);
         await lockProductTeamPolicyShared(prisma);
-        const { userId, twoFaEnabled, credentialEpoch } = await loginWithEmailPassword(
-          { email, password, config },
-          { prisma },
+        const identity = buildUserIdentity({ email, domain: config.domain, userScope: config.user_scope });
+        const { userId, twoFaEnabled, credentialEpoch } = await checkCredential(
+          request, 'password', identity.userKey,
+          () => loginWithEmailPassword({ email, password, config }, { prisma }),
         );
 
         const authenticationEvidenceId = await recordIndependentAuthentication({ userId, credentialEpoch, method: 'email_password',
@@ -90,7 +87,7 @@ export function registerOAuthLoginRoute(app: FastifyInstance): void {
           redirectUrl: q.redirect_uri, codeChallenge: q.code_challenge }, prisma);
         const factor = await completePublicSecondFactor({
           userId, credentialEpoch, twoFaEnabled, config, context: q, authenticationEvidenceId, authMethod: 'email_password',
-          code, setupToken: setup_token,
+          code, setupToken: setup_token, request,
         }, prisma);
         if (factor.response) return { kind: 'factor' as const, response: factor.response };
 

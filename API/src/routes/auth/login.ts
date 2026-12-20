@@ -24,6 +24,8 @@ import { resolveProductTeamBeforeTwoFa } from '../../services/required-team-plac
 import { finalizeWithTwoFaPolicy } from '../../services/team-finalize.service.js';
 import { selectRedirectUrl } from '../../services/authorization-code.service.js';
 import { parseRequiredPkceChallenge } from '../../utils/pkce.js';
+import { buildUserIdentity } from '../../services/user-scope.service.js';
+import { checkCredential } from './credential-attempts.js';
 import { loginRateLimiter } from './rate-limit-keys.js';
 
 const LoginBodySchema = z
@@ -93,9 +95,12 @@ export function registerAuthLoginRoute(app: FastifyInstance): void {
       const outcome = await runWithRequestAdminTransaction(request, async (prisma) => {
         await lockProductTeamPolicyShared(prisma);
         const adminIdentity = await resolveAdminPasswordIdentity(prisma, config, configUrl, email);
-        const { userId, twoFaEnabled, credentialEpoch } = await loginWithEmailPassword(
-          { email, password, config, adminIdentity },
-          { prisma },
+        // Key the per-identity attempt bucket strictly on the configured domain/scope —
+        // never switch buckets based on a pre-auth SUPERUSER grant lookup (anti-enumeration).
+        const bucketIdentity = buildUserIdentity({ email, domain: config.domain, userScope: config.user_scope });
+        const { userId, twoFaEnabled, credentialEpoch } = await checkCredential(
+          request, 'password', bucketIdentity.userKey,
+          () => loginWithEmailPassword({ email, password, config, adminIdentity }, { prisma }),
         );
         const authenticationState = await lockAndAssertAuthenticationEpoch(
           { userId, domain: config.domain, credentialEpoch },

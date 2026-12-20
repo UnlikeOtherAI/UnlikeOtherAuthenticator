@@ -77,6 +77,7 @@ export async function listMemberTeamAccess(
   const teams = await prisma.team.findMany({
     where: {
       orgId: scope.org.id,
+      lifecycleStatus: 'ACTIVE',
       ...(scope.teamIds === null ? {} : { id: { in: scope.teamIds } }),
     },
     orderBy: [{ name: 'asc' }, { id: 'asc' }],

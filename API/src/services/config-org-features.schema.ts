@@ -108,7 +108,7 @@ function validateGuestRole(features: ParsedOrgFeatures, ctx: z.RefinementCtx): v
       path: [inOrg ? 'team_roles' : 'org_roles'],
     });
   }
-  // A full team membership lifts an org guest to `member` (migration 20261217120000_team_guest_role),
+  // A full team membership lifts an org guest to `member` (migration 20261220190000_team_guest_role),
   // so that role must exist wherever guests do.
   if (inOrg && !features.org_roles.includes('member')) {
     ctx.addIssue({

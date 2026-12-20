@@ -7,7 +7,7 @@ import { makeAcceptanceTx, makeConfig } from '../helpers/team-invite-fixtures.js
  * Accepting guest invitations (role-grants.ts GUEST_ROLE): a guest invitation gives a NEW org
  * membership the org role `guest`, never lowers an existing one, and a full invitation into a team
  * where the person is a guest upgrades them. Lifting the org role itself is the database's job
- * (migration 20261217120000_team_guest_role), so it is not asserted here.
+ * (migration 20261220190000_team_guest_role), so it is not asserted here.
  */
 const guestConfig = () => makeConfig({
   org_features: {

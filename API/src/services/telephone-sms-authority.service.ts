@@ -30,7 +30,7 @@ export async function lockTelephoneSmsAuthority(tx: Prisma.TransactionClient, ch
   const live = await tx.telephoneCallChallenge.findUniqueOrThrow({ where: { id: challenge.id } });
   if (live.usedAt || live.expiresAt <= new Date() || live.attempts >= 5) throw telephoneDenied();
   const match = await resolveTelephoneMatch(tx as PrismaClient,
-    { organisation_id: live.organisationId, team_id: live.teamId }, live.number);
+    { organisation_id: live.organisationId, team_id: live.teamId }, live.number, new URL(credential.actorIssuer).hostname);
   if (match.state !== 'verified' || match.subject !== live.userId || match.tokenVersion !== live.tokenVersion
     || match.verifiedAt.getTime() !== live.numberVerifiedAt.getTime()) throw telephoneDenied();
   await assertActivePrepaidSubject(tx, { userId: live.userId, organisationId: live.organisationId, teamId: live.teamId }, live.tokenVersion);

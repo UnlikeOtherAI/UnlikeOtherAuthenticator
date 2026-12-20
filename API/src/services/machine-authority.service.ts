@@ -12,6 +12,8 @@ import { activeTeamAuthorityWhere } from './organisation-team-authority.service.
 import { assertIndependentSourceStillAdmitted } from './credential-admission.service.js';
 import { assertEnterpriseProvisioningActive } from './enterprise-identity-status.service.js';
 import { assertNotBannedAtLogin } from './ban-policy.service.js';
+import { assertEmailDomainAllowedForLogin } from './login-domain-policy.service.js';
+import { evaluateSignaturePolicy } from './signature-policy.service.js';
 import { machineRefused } from './machine-crypto.js';
 import { MACHINE_CREDENTIAL_MS, MACHINE_RECHECK_MS, MachineBinding, type MachineReasonCode } from './machine-contract.js';
 
@@ -82,7 +84,7 @@ export async function machineAdmission(row: MachineEnrollment, auth: MachineAuth
   let sourceDeadline = Infinity;
   if (row.status === 'allowed') {
     const user = await tx.user.findUnique({ where: { id: row.subject },
-      select: { lifecycleStatus: true, accountExpiresAt: true, tokenVersion: true, twoFaEnabled: true } });
+      select: { email: true, lifecycleStatus: true, accountExpiresAt: true, tokenVersion: true, twoFaEnabled: true } });
     const domain = await tx.clientDomain.findUnique({ where: { domain: row.clientDomain }, select: { status: true, twoFaPolicy: true } });
     const organization = await tx.organisation.findUnique({ where: { id: row.orgId }, select: { twoFaPolicy: true } });
     const role = await tx.domainRole.findUnique({ where: { domain_userId: { domain: row.clientDomain, userId: row.subject } } });
@@ -90,11 +92,14 @@ export async function machineAdmission(row: MachineEnrollment, auth: MachineAuth
     const team = await tx.team.findFirst({ where: { id: row.teamId, orgId: row.orgId,
       AND: [activeTeamAuthorityWhere(row.subject)] }, select: { id: true } });
     const policy = await tx.orgSsoPolicy.findUnique({ where: { clientDomain_orgId: { clientDomain: row.clientDomain, orgId: row.orgId } } });
+    const unpaid = team ? await tx.$queryRaw<Array<{ team_id: string | null }>>`
+      SELECT team_id FROM billing_pending_product_seats(${row.orgId},${row.subject},${row.clientDomain})` : [];
+    const seatBlocked = unpaid.some((seat) => seat.team_id === null || seat.team_id === row.teamId);
     if (!user) reason = 'account_unavailable';
     else if (user.tokenVersion !== auth.credentialEpoch) reason = 'security_reset';
     else if (!isActiveUser(user, now)) reason = 'account_unavailable';
     else if (domain?.status !== 'active' || product.scope !== 'all_active_memberships' || product.product !== 'nessie') reason = 'product_disabled';
-    else if (!role || !team) { reason = 'access_removed'; status = 'access_removed'; }
+    else if (!role || !team || seatBlocked) { reason = 'access_removed'; status = 'access_removed'; }
     else if ((policy?.generation ?? 0) !== auth.policyGeneration) {
       reason = 'sso_policy_changed'; status = 'reauthorization_required';
     } else if (!auth.personalFactorCompleted && (user.twoFaEnabled || domain.twoFaPolicy === 'REQUIRED' || organization?.twoFaPolicy === 'REQUIRED')) {
@@ -102,6 +107,14 @@ export async function machineAdmission(row: MachineEnrollment, auth: MachineAuth
     } else if (auth.expiresAt <= now) { reason = 'authorization_expired'; status = 'reauthorization_required'; }
     else if (row.lastActiveAt.getTime() + MACHINE_CREDENTIAL_MS <= now.getTime()) { reason = 'inactive'; status = 'reauthorization_required'; }
     else if (credentialExpiresAt <= now) { reason = 'credential_expired'; status = 'reauthorization_required'; }
+    if (!reason && auth.provenance === 'independent' && policy?.enforcement === 'required_for_verified_domains') {
+      const emailDomain = user?.email?.split('@')[1]?.toLowerCase();
+      const governed = Boolean(emailDomain && await tx.organisationEmailDomain.findFirst({
+        where: { clientDomain: row.clientDomain, orgId: row.orgId, emailDomain, verifiedAt: { not: null } },
+        select: { id: true },
+      }));
+      if (governed) { reason = 'sso_policy_changed'; status = 'reauthorization_required'; }
+    }
     if (!reason) {
       try {
         if (auth.provenance === 'independent') await assertIndependentSourceStillAdmitted({ userId: row.subject,
@@ -130,12 +143,17 @@ export async function machineAdmission(row: MachineEnrollment, auth: MachineAuth
     }
     if (!reason) {
       try {
-        // Reuse canonical account admission. Backend egress is not a native device IP.
-        await assertNotBannedAtLogin({ userId: row.subject, domain: row.clientDomain, ip: null }, { prisma: tx });
+        // Reuse canonical account admission (including cross-domain org/team bans and allowlists).
+        await assertNotBannedAtLogin({ userId: row.subject, domain: row.clientDomain, ip: null, orgId: row.orgId, teamId: row.teamId }, { prisma: tx });
+        await assertEmailDomainAllowedForLogin({ userId: row.subject, domain: row.clientDomain, orgId: row.orgId, teamId: row.teamId }, { prisma: tx });
       } catch (error) {
         if (!(error instanceof AppError) || error.statusCode >= 500) throw error;
         reason = 'access_removed'; status = 'access_removed';
       }
+    }
+    if (!reason) {
+      const signatures = await evaluateSignaturePolicy({ domain: row.clientDomain, userId: row.subject, now }, { prisma: tx });
+      if (!signatures.complete) { reason = 'authentication_policy_changed'; status = 'reauthorization_required'; }
     }
     if (reason) row = await stopMachine(row, status, reason, tx);
     const deadline = Math.min(now.getTime() + MACHINE_RECHECK_MS, auth.expiresAt.getTime(),

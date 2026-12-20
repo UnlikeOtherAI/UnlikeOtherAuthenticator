@@ -1,3 +1,4 @@
+import type { Prisma } from '@prisma/client';
 import { withInvitationDelivery } from './invitation-delivery.js';
 import { getOrganisationMember } from '../../services/organisation.service.base.js';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
@@ -67,6 +68,22 @@ async function parseDomainQueryHook(request: FastifyRequest): Promise<void> {
   assertVerifiedDomainMatchesQuery(request, parsed.domain);
 }
 
+async function assertLiveOrgAdmin(
+  tx: Prisma.TransactionClient,
+  orgId: string,
+  caller: ReturnType<typeof orgCaller>,
+): Promise<void> {
+  if (!('actorUserId' in caller)) return;
+  const member = await getOrganisationMember(
+    asPrismaClient(tx),
+    { orgId, userId: caller.actorUserId },
+    { activeOnly: true },
+  );
+  if (!member || !['owner', 'admin'].includes(member.role)) {
+    throw new AppError('FORBIDDEN', 403);
+  }
+}
+
 /**
  * Member-invite approval workflow (Phase 4 Task 4, design §4.7). Org-level, owner/admin only —
  * `requireOrgRole('owner', 'admin')` on every route here.
@@ -90,9 +107,14 @@ export function registerInvitationApprovalRoutes(app: FastifyInstance): void {
       }
 
       const orgId = getOrgIdFromParams(request.params);
-      setTenantContextFromRequest(request, { orgId });
-      const result = await request.withTenantTx((tx) =>
-        listPendingApprovalInvites({ orgId, domain }, { prisma: asPrismaClient(tx) }),
+      const caller = orgCaller(request);
+      setTenantContextFromRequest(request, { orgId, userId: tenantUserId(request) });
+      const result = await request.withTenantTx(
+        async (tx) => {
+          await assertLiveOrgAdmin(tx, orgId, caller);
+          return listPendingApprovalInvites({ orgId, domain }, { prisma: asPrismaClient(tx) });
+        },
+        { userEpochLock: 'shared' },
       );
 
       reply.status(200).send(result);
@@ -120,27 +142,28 @@ export function registerInvitationApprovalRoutes(app: FastifyInstance): void {
       const caller = orgCaller(request);
 
       setTenantContextFromRequest(request, { orgId, userId: tenantUserId(request) });
-      const invite = await withInvitationDelivery(request, (tx, afterCommit) =>
-        approveInvite(
-          {
-            orgId,
-            domain,
-            inviteId,
-            config,
-            configUrl,
-            // The reviewer is the acting user; in backend mode nobody reviewed
-            // it, the backend decided, and `actor` records that instead.
-            ...('actorUserId' in caller
-              ? { reviewerUserId: caller.actorUserId }
-              : { actor: caller.actor }),
-          },
-          { prisma: asPrismaClient(tx), afterCommit },
-        ),
-        async tx => {
-          if (!('actorUserId' in caller)) return;
-          const member = await getOrganisationMember(asPrismaClient(tx), { orgId, userId: caller.actorUserId }, { activeOnly: true });
-          if (!member || !['owner', 'admin'].includes(member.role)) throw new AppError('FORBIDDEN', 403);
+      const invite = await withInvitationDelivery(
+        request,
+        async (tx, afterCommit) => {
+          await assertLiveOrgAdmin(tx, orgId, caller);
+          const tenant = asPrismaClient(tx);
+          return approveInvite(
+            {
+              orgId,
+              domain,
+              inviteId,
+              config,
+              configUrl,
+              // The reviewer is the acting user; in backend mode nobody reviewed
+              // it, the backend decided, and `actor` records that instead.
+              ...('actorUserId' in caller
+                ? { reviewerUserId: caller.actorUserId }
+                : { actor: caller.actor }),
+            },
+            { prisma: tenant, auditPrisma: tenant, afterCommit },
+          );
         },
+        (tx) => assertLiveOrgAdmin(tx, orgId, caller),
       );
 
       reply.status(200).send(invite);
@@ -164,8 +187,10 @@ export function registerInvitationApprovalRoutes(app: FastifyInstance): void {
       const caller = orgCaller(request);
 
       setTenantContextFromRequest(request, { orgId, userId: tenantUserId(request) });
-      const invite = await request.withTenantTx((tx) =>
-        denyInvite(
+      const invite = await request.withTenantTx(async (tx) => {
+        await assertLiveOrgAdmin(tx, orgId, caller);
+        const tenant = asPrismaClient(tx);
+        return denyInvite(
           {
             orgId,
             domain,
@@ -174,9 +199,9 @@ export function registerInvitationApprovalRoutes(app: FastifyInstance): void {
               ? { reviewerUserId: caller.actorUserId }
               : { actor: caller.actor }),
           },
-          { prisma: asPrismaClient(tx) },
-        ),
-      );
+          { prisma: tenant, auditPrisma: tenant },
+        );
+      });
 
       reply.status(200).send(invite);
     },

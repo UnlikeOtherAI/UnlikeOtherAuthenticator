@@ -5,11 +5,16 @@ import { LOGIN_SESSION_AUDIENCE } from '../../config/constants.js';
 import { requireEnv } from '../../config/env.js';
 import { configVerifier } from '../../middleware/config-verifier.js';
 import { createRateLimiter } from '../../middleware/rate-limiter.js';
+import { assertLoginOrganization } from '../../services/login-organization.service.js';
 import { verifyLoginSession } from '../../services/login-session.service.js';
+import { activeAuthorityUserWhere } from '../../services/organisation-team-authority.service.js';
+import { resolveProductTeamPolicy } from '../../services/product-team-policy.service.js';
+import { configRoleHoldsCapability } from '../../services/role-grants.js';
 import {
   checkOrgSlugAvailability,
   checkTeamSlugAvailability,
 } from '../../services/team-hostname.service.js';
+import { normalizeDomain } from '../../utils/domain.js';
 import { AppError } from '../../utils/errors.js';
 
 /**
@@ -61,7 +66,7 @@ export function registerAuthSlugAvailableRoute(app: FastifyInstance): void {
 
       const { SHARED_SECRET } = requireEnv('SHARED_SECRET');
       // Verified, deliberately not consumed.
-      await verifyLoginSession({ prisma: request.adminDb,
+      const session = await verifyLoginSession({ prisma: request.adminDb,
         token: login_token,
         config,
         configUrl,
@@ -70,6 +75,31 @@ export function registerAuthSlugAvailableRoute(app: FastifyInstance): void {
       });
 
       const reservedLabels = config.hostnames?.reserved_labels;
+
+      if (org_id) {
+        if (!config.org_features?.enabled || !config.org_features.allow_user_create_team) {
+          throw new AppError('UNAUTHORIZED', 401, 'AUTHENTICATION_FAILED');
+        }
+        assertLoginOrganization(config, org_id);
+        const policy = await resolveProductTeamPolicy({ domain: config.domain }, { prisma: request.adminDb });
+        const membership = await request.adminDb.orgMember.findFirst({
+          where: {
+            orgId: org_id,
+            userId: session.userId,
+            status: 'ACTIVE',
+            user: activeAuthorityUserWhere(),
+            org: {
+              lifecycleStatus: 'ACTIVE',
+              ...(policy.scope === 'all_active_memberships' ? {} : { domain: normalizeDomain(config.domain) }),
+            },
+          },
+          select: { role: true, org: { select: { ownerId: true } } },
+        });
+        const effectiveRole = membership?.org.ownerId === session.userId ? 'owner' : membership?.role;
+        if (!membership || !configRoleHoldsCapability(config, 'org', effectiveRole, 'teams.manage')) {
+          throw new AppError('UNAUTHORIZED', 401, 'AUTHENTICATION_FAILED');
+        }
+      }
 
       const result = org_id
         ? await checkTeamSlugAvailability({ orgId: org_id, slug, reservedLabels })

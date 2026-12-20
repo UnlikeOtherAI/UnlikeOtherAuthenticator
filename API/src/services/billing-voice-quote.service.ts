@@ -26,7 +26,9 @@ export function assertVoiceRoute(grant: BillingVoiceGrant, body: BillingVoiceQuo
 export async function assertVoiceNumber(grant: BillingVoiceGrant, body: Pick<BillingVoiceQuoteRequestV1, 'from' | 'to'>,
   credential: VerifiedBillingAppKey, deps: VoiceDependencies): Promise<string> {
   const prisma = deps.prisma ?? getAdminPrisma();
-  const paid = await readSmsNumber({ product: credential.service.identifier, resource_id: grant.numberId, credential }, deps);
+  const paid = await readSmsNumber({ product: credential.service.identifier, resource_id: grant.numberId,
+    credential, expectedOrganisationId: grant.orgId,
+    subject: { teamId: grant.teamId, userId: grant.userId } }, deps);
   const local = grant.direction === 'inbound' ? body.to : body.from;
   if (!paid.acquisition_authorized || paid.organisation_id !== grant.orgId || paid.phone_number !== local) {
     throw new AppError('FORBIDDEN', 403, 'BILLING_VOICE_NUMBER_NOT_ACTIVE');

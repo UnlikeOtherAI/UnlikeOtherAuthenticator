@@ -248,6 +248,8 @@ describe('buildSessionChoices', () => {
             acceptedAt: null,
             declinedAt: null,
             revokedAt: null,
+            team: { lifecycleStatus: 'ACTIVE' },
+            org: { lifecycleStatus: 'ACTIVE' },
             approvalStatus: { in: ['NOT_REQUIRED', 'APPROVED'] },
             OR: [{ expiresAt: null }, { expiresAt: { gt: expect.any(Date) } }],
           },

@@ -17,7 +17,11 @@ export async function resolveAdminPasswordIdentity(
       !config['2fa_enabled'] || !config.enabled_auth_methods.includes('email_password')) return;
 
   const grants = await prisma.user.findMany({
-    where: { email, domainRoles: { some: { domain: config.domain, role: 'SUPERUSER' } } },
+    where: {
+      email,
+      lifecycleStatus: 'ACTIVE',
+      domainRoles: { some: { domain: config.domain, role: 'SUPERUSER' } },
+    },
     select: { id: true, userKey: true, domain: true },
     take: 2,
   });

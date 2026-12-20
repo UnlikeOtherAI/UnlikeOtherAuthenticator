@@ -6,6 +6,7 @@ import { PasswordInput } from '../ui/PasswordInput.js';
 import { Switch } from '../ui/Switch.js';
 import { useNoUnrequestedFocus } from '../../hooks/use-no-unrequested-focus.js';
 import { usePopup } from '../../hooks/use-popup.js';
+import { signInFeedback } from '../../utils/sign-in-feedback.js';
 import { useTranslation } from '../../i18n/use-translation.js';
 import { postJson } from '../../utils/api.js';
 import { isEmailCodeEnabled, isRegistrationAllowed } from '../../utils/auth-config.js';
@@ -80,6 +81,7 @@ export function LoginForm(): React.JSX.Element {
     state,
     resource,
     scope,
+    pendingEmail,
     setPendingEmail,
     setLoginToken,
     setSessionChoices,
@@ -90,7 +92,7 @@ export function LoginForm(): React.JSX.Element {
 
   const [publicFactor, setPublicFactor] = useState<LoginResponse | null>(null);
   const [code, setCode] = useState('');
-  const [email, setEmail] = useState('');
+  const [email, setEmail] = useState(pendingEmail ?? '');
   const [password, setPassword] = useState('');
   const [rememberMe, setRememberMe] = useState(rememberMeDefault);
   const [error, setError] = useState<string | null>(null);
@@ -144,7 +146,7 @@ export function LoginForm(): React.JSX.Element {
         setView('account-renewal');
         return;
       }
-      setError(t('form.login.error'));
+      setError(signInFeedback(t, result, t('form.login.error')));
       return;
     }
 
@@ -157,7 +159,7 @@ export function LoginForm(): React.JSX.Element {
     // /auth/verify-code and /auth/select-team do — including the team chooser when
     // `team_selection: "auto"`. Decode once, then apply generically.
     const outcome = interpretTeamResponse(result.data);
-    if (outcome.kind === 'chooser') {
+    if (outcome.kind === 'chooser' || outcome.kind === 'twofa' || outcome.kind === 'twofa_enroll') {
       setPendingEmail(email);
     }
     const applied = applyTeamOutcome(outcome, {
@@ -232,7 +234,7 @@ export function LoginForm(): React.JSX.Element {
         />
       )}
 
-      {error && <p className="text-sm text-[var(--uoa-color-danger)]">{error}</p>}
+      {error && <p role="alert" className="text-sm text-[var(--uoa-color-danger)]">{error}</p>}
 
       <div className="mt-2">
         <Button variant="primary" type="submit" disabled={loading}>
@@ -244,7 +246,7 @@ export function LoginForm(): React.JSX.Element {
         <button
           type="button"
           className="text-[var(--uoa-color-primary)] hover:underline"
-          onClick={() => setView('reset-password')} hidden={Boolean(clientId)}
+          onClick={() => { setPendingEmail(email); setView('reset-password'); }} hidden={Boolean(clientId)}
         >
           {t('nav.forgotPassword')}
         </button>

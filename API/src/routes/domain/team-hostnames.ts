@@ -197,9 +197,14 @@ export function registerDomainTeamHostnameRoutes(app: FastifyInstance): void {
           reply.status(400).send({ ok: false, error: 'ORG_ID_REQUIRED' });
           return;
         }
+        const org = await resolveOrgById({ domain: query.domain, orgId: query.org_id });
+        if (!org) {
+          reply.status(404).send({ ok: false, error: 'NOT_FOUND' });
+          return;
+        }
 
         const result = await checkTeamSlugAvailability({
-          orgId: query.org_id,
+          orgId: org.orgId,
           slug: query.slug,
           reservedLabels: reserved,
         });

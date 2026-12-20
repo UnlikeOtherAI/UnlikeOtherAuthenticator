@@ -4,7 +4,7 @@ import React, { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
-import { PopupProvider } from './use-popup.js';
+import { PopupProvider, usePopup } from './use-popup.js';
 
 /**
  * The signing_token cleanup already exists; the sibling bridge tokens minted by
@@ -14,13 +14,16 @@ import { PopupProvider } from './use-popup.js';
 let container: HTMLDivElement;
 let root: Root | null;
 
-async function mountWithSearch(search: string): Promise<void> {
+async function mountWithSearch(
+  search: string,
+  options?: { initialSearch?: string; child?: React.ReactNode },
+): Promise<void> {
   window.history.replaceState(window.history.state, '', `/${search}`);
   await act(async () => {
     root = createRoot(container);
     root.render(
-      <PopupProvider configUrl="">
-        <div />
+      <PopupProvider configUrl="" initialSearch={options?.initialSearch}>
+        {options?.child ?? <div />}
       </PopupProvider>,
     );
   });
@@ -64,5 +67,44 @@ describe('PopupProvider — bridge tokens are stripped from the URL once parsed'
     const params = new URLSearchParams(window.location.search);
     expect(params.get('team_hint')).toBe('design');
     expect(params.get('twofa_token')).toBeNull();
+  });
+
+  it('strips email_token from the URL while preserving it in PopupContext state', async () => {
+    let observedToken: string | null = null;
+    let observedView: string | null = null;
+    function Probe() {
+      const popup = usePopup();
+      observedToken = popup.emailToken;
+      observedView = popup.view;
+      return null;
+    }
+
+    await mountWithSearch('?email_token=verify-secret-123&email_token_type=PASSWORD_RESET', {
+      child: <Probe />,
+    });
+
+    const params = new URLSearchParams(window.location.search);
+    expect(params.get('email_token')).toBeNull();
+    expect(params.get('email_token_type')).toBe('PASSWORD_RESET');
+    expect(observedToken).toBe('verify-secret-123');
+    expect(observedView).toBe('set-password');
+  });
+
+  it('strips bare ?token from email-link landing URLs while preserving SSR initialSearch emailToken', async () => {
+    let observedToken: string | null = null;
+    function Probe() {
+      observedToken = usePopup().emailToken;
+      return null;
+    }
+
+    await mountWithSearch('?config_url=https%3A%2F%2Fclient.example.com%2Fauth-config&token=raw-email-secret', {
+      initialSearch: '?config_url=https%3A%2F%2Fclient.example.com%2Fauth-config&email_token=raw-email-secret&email_token_type=VERIFY_EMAIL_SET_PASSWORD',
+      child: <Probe />,
+    });
+
+    const params = new URLSearchParams(window.location.search);
+    expect(params.get('token')).toBeNull();
+    expect(params.get('config_url')).toBe('https://client.example.com/auth-config');
+    expect(observedToken).toBe('raw-email-secret');
   });
 });

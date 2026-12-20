@@ -93,9 +93,9 @@ export async function issueLoginCode(
   const hashFn = deps?.hashEmailToken ?? hashEmailToken;
   const expiresAt = new Date(now.getTime() + LOGIN_CODE_TTL_MS);
 
-  // Supersede any prior unused LOGIN_CODE for this user before minting a new one.
+  // Supersede any prior unused LOGIN_CODE for this user and config before minting a new one.
   await prisma.verificationToken.updateMany({
-    where: { userKey, type: 'LOGIN_CODE', usedAt: null },
+    where: { userKey, type: 'LOGIN_CODE', configUrl: params.configUrl, usedAt: null },
     data: { usedAt: now },
   });
 
@@ -147,6 +147,7 @@ export async function verifyLoginCode(
   params: {
     email: string;
     config: ClientConfig;
+    configUrl?: string;
     code: string;
   },
   deps?: LoginCodeDeps,
@@ -168,11 +169,14 @@ export async function verifyLoginCode(
   const hashFn = deps?.hashEmailToken ?? hashEmailToken;
 
   const candidateHash = hashLoginCode({ code: params.code, userKey, sharedSecret, hashFn });
-  return runInTransaction(prisma, async (tx) => {
+  // Return null instead of throwing inside the transaction so a failed attempt's
+  // `attemptCount` increment commits instead of rolling back.
+  const verified = await runInTransaction(prisma, async (tx) => {
     const token = await tx.verificationToken.findFirst({
       where: {
         userKey,
         type: 'LOGIN_CODE',
+        ...(params.configUrl ? { configUrl: params.configUrl } : {}),
         usedAt: null,
         attemptCount: { lt: LOGIN_CODE_MAX_ATTEMPTS },
       },
@@ -187,14 +191,12 @@ export async function verifyLoginCode(
       },
     });
 
-    if (!token) {
-      throw new AppError('UNAUTHORIZED', 401, 'AUTHENTICATION_FAILED');
-    }
+    if (!token) return null;
 
     const epoch = await lockAndReadVerificationTokenEpoch(tx, token, deps?.afterUserLock);
     const decisionNow = readNow();
     if (epoch?.kind !== 'user' || token.expiresAt.getTime() <= decisionNow.getTime()) {
-      throw new AppError('UNAUTHORIZED', 401, 'AUTHENTICATION_FAILED');
+      return null;
     }
 
     const matches = constantTimeStringEqual(candidateHash, token.tokenHash);
@@ -205,11 +207,12 @@ export async function verifyLoginCode(
           tokenVersion: epoch.credentialEpoch,
           userId: epoch.userId,
           usedAt: null,
+          attemptCount: { lt: LOGIN_CODE_MAX_ATTEMPTS },
           expiresAt: { gt: decisionNow },
         },
         data: { attemptCount: { increment: 1 } },
       });
-      throw new AppError('UNAUTHORIZED', 401, 'AUTHENTICATION_FAILED');
+      return null;
     }
 
     const updated = await tx.verificationToken.updateMany({
@@ -218,14 +221,18 @@ export async function verifyLoginCode(
         tokenVersion: epoch.credentialEpoch,
         userId: epoch.userId,
         usedAt: null,
+        attemptCount: { lt: LOGIN_CODE_MAX_ATTEMPTS },
         expiresAt: { gt: decisionNow },
       },
       data: { usedAt: decisionNow },
     });
-    if (updated.count !== 1) {
-      throw new AppError('UNAUTHORIZED', 401, 'AUTHENTICATION_FAILED');
-    }
+    if (updated.count !== 1) return null;
 
     return { userId: epoch.userId, credentialEpoch: epoch.credentialEpoch };
   });
+
+  if (!verified) {
+    throw new AppError('UNAUTHORIZED', 401, 'AUTHENTICATION_FAILED');
+  }
+  return verified;
 }

@@ -103,7 +103,11 @@ export async function addOrganisationMember(
     }
 
     const defaultTeam = await tx.team.findFirst({
-      where: { orgId: org.id, isDefault: true },
+      where: { orgId: org.id, isDefault: true, lifecycleStatus: 'ACTIVE' },
+      select: { id: true },
+    }) ?? await tx.team.findFirst({
+      where: { orgId: org.id, lifecycleStatus: 'ACTIVE' },
+      orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
       select: { id: true },
     });
     if (!defaultTeam) {
@@ -160,7 +164,7 @@ export async function addOrganisationMember(
     targetType: 'org_member',
     targetId: createdMember.id,
     metadata: reactivated ? { userId, role, reactivated: true } : { userId, role },
-  });
+  }, { prisma: deps?.auditPrisma });
 
   return toMemberRecord(createdMember, org.domain);
 }
@@ -219,7 +223,7 @@ export async function changeOrganisationMemberRole(
     targetType: 'org_member',
     targetId: updated.id,
     metadata: { userId, role, previousRole },
-  });
+  }, { prisma: deps?.auditPrisma });
 
   return toMemberRecord(updated, org.domain);
 }

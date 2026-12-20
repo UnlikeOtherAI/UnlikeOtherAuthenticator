@@ -148,7 +148,7 @@ describe('getTeamInvite (GET .../teams/:teamId/invitations/:inviteId)', () => {
 
     expect(prisma.teamInvite.findFirst).toHaveBeenCalledWith(
       expect.objectContaining({
-        where: { id: 'invite-1', orgId: 'org-1', teamId: 'team-1' },
+        where: { id: 'invite-1', orgId: 'org-1', teamId: 'team-1', identityErasedAt: null },
       }),
     );
     expect(prisma.teamInvite.update).not.toHaveBeenCalled();

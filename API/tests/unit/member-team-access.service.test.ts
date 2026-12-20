@@ -54,7 +54,7 @@ describe('member team access', () => {
       member: { orgRole: 'member' },
     });
     expect(prisma.team.findMany).toHaveBeenCalledWith(expect.objectContaining({
-      where: { orgId: org.id, id: { in: ['team-managed'] } },
+      where: { orgId: org.id, lifecycleStatus: 'ACTIVE', id: { in: ['team-managed'] } },
     }));
   });
 

@@ -90,7 +90,7 @@ export async function buildFirstLoginBlock(
       where: {
         userId: params.userId,
         status: 'ACTIVE',
-        org: { domain },
+        org: { domain, lifecycleStatus: 'ACTIVE' },
       },
       select: {
         orgId: true,
@@ -101,7 +101,16 @@ export async function buildFirstLoginBlock(
       where: {
         userId: params.userId,
         status: 'ACTIVE',
-        team: { org: { domain } },
+        team: {
+          lifecycleStatus: 'ACTIVE',
+          org: {
+            domain,
+            lifecycleStatus: 'ACTIVE',
+            members: {
+              some: { userId: params.userId, status: 'ACTIVE' },
+            },
+          },
+        },
       },
       select: {
         teamId: true,
@@ -112,10 +121,10 @@ export async function buildFirstLoginBlock(
     prisma.teamInvite.findMany({
       where: {
         email: requireIdentityEmail(user.email),
-        org: { domain },
         // Task 3/4 (design §4.7): expired invites and invites awaiting member-invite approval are
         // not yet real pending invites for the invitee — excluded from every pending-invite surface.
         ...pendingInviteStatusWhere({ now }),
+        org: { domain, lifecycleStatus: 'ACTIVE' },
       },
       select: {
         id: true,
@@ -146,7 +155,12 @@ export async function buildFirstLoginBlock(
       deps?.crossProductPrisma ?? (getAdminPrisma() as unknown as FirstLoginPrisma);
     [productOrgRows, productTeamRows] = await Promise.all([
       crossProductPrisma.orgMember.findMany({
-        where: { userId: params.userId, status: 'ACTIVE', AND: [crossProductOrgMemberWhere(domain)] },
+        where: {
+          userId: params.userId,
+          status: 'ACTIVE',
+          org: { lifecycleStatus: 'ACTIVE' },
+          AND: [crossProductOrgMemberWhere(domain)],
+        },
         select: { orgId: true, role: true },
       }),
       crossProductPrisma.teamMember.findMany({
@@ -155,7 +169,9 @@ export async function buildFirstLoginBlock(
           status: 'ACTIVE',
           AND: [crossProductTeamMemberWhere(domain)],
           team: {
+            lifecycleStatus: 'ACTIVE',
             org: {
+              lifecycleStatus: 'ACTIVE',
               members: {
                 some: { userId: params.userId, status: 'ACTIVE' },
               },

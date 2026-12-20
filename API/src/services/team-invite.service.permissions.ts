@@ -8,7 +8,7 @@ import { normalizeInviteGrantRole, resolveInviteTarget, type InvitePrisma } from
 /** Re-read the same invitation policy before preparation and after payment. */
 export async function memberInvitePermission(prisma: InvitePrisma, params: {
   orgId: string; teamId: string; actorUserId: string; config: ClientConfig; teamRole?: string;
-}): Promise<{ approvalStatus: 'NOT_REQUIRED' | 'PENDING'; teamRole: string }> {
+}): Promise<{ approvalStatus: 'NOT_REQUIRED' | 'PENDING'; teamRole: string; manager: boolean }> {
   const { org, team } = await resolveInviteTarget({ prisma, orgId: params.orgId, teamId: params.teamId });
   const actor = await getOrganisationMember(prisma, { orgId: org.id, userId: params.actorUserId }, { activeOnly: true });
   if (!actor) {
@@ -32,5 +32,5 @@ export async function memberInvitePermission(prisma: InvitePrisma, params: {
   // Only a manager may invite a guest, and only through this single, named invitation.
   const teamRole = normalizeInviteGrantRole(params.teamRole ?? roles?.[0], params.config, { allowGuest: manager });
   if (roles && !roles.includes(teamRole)) throw new AppError('FORBIDDEN', 403);
-  return { approvalStatus, teamRole };
+  return { approvalStatus, teamRole, manager };
 }

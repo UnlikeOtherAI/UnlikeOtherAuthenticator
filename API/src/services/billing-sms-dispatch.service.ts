@@ -32,7 +32,8 @@ export async function claimSmsDispatch(input: { request: BillingSmsClaimRequestV
   if (!observed || observed.serviceId !== input.credential.service.id ||
       input.request.product !== input.credential.service.identifier) throw new AppError('NOT_FOUND', 404);
   const status = await readSmsNumber({ product: input.request.product, resource_id: observed.numberId,
-    credential: input.credential }, deps);
+    credential: input.credential, expectedOrganisationId: observed.orgId,
+    subject: { teamId: observed.teamId, userId: observed.userId } }, deps);
   if (!status.acquisition_authorized || status.organisation_id !== observed.orgId) {
     throw new AppError('BAD_REQUEST', 409, 'BILLING_SMS_PAYMENT_NOT_ACTIVE');
   }
