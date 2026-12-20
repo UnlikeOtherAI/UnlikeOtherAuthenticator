@@ -67,7 +67,9 @@ async function deleteTeamInvitesLeafFirst(
   // Transitive closure: any ancestor referenced by a protected invite must also be retained.
   const queue = [...protectedIds];
   while (queue.length > 0) {
-    const row = byId.get(queue.pop()!);
+    const nextId = queue.pop();
+    if (!nextId) continue;
+    const row = byId.get(nextId);
     if (!row) continue;
     for (const parentId of [row.resendOfId, row.billingSeatSourceInviteId]) {
       if (parentId && byId.has(parentId) && !protectedIds.has(parentId)) {
@@ -79,7 +81,8 @@ async function deleteTeamInvitesLeafFirst(
   if (protectedIds.size > 0 && typeof tx.teamInvite.update === 'function') {
     const now = new Date();
     for (const id of protectedIds) {
-      const row = byId.get(id)!;
+      const row = byId.get(id);
+      if (!row) continue;
       const unresolved = !row.acceptedAt && !row.declinedAt && !row.revokedAt;
       await tx.teamInvite.update({
         where: { id },
