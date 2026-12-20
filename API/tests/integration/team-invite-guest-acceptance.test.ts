@@ -2,17 +2,29 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
 import { runInTransaction } from '../../src/db/tenant-context.js';
 import { validateConfigFields } from '../../src/services/config.service.js';
+import {
+  productOrgMemberWhere,
+  productTeamAuthorityWhere,
+  productTeamInviteWhere,
+  productTeamMemberWhere,
+} from '../../src/services/guest-membership.js';
+import { getActiveUserOrgContext } from '../../src/services/org-context.service.js';
 import { acceptTeamInviteWithinTransaction } from '../../src/services/team-invite.service.js';
 import { baseClientConfigPayload } from '../helpers/test-config.js';
 import { createTestDb } from '../helpers/test-db.js';
 
 const hasDatabase = Boolean(process.env.DATABASE_URL);
+/** The product that invites the guest (the test config's domain). */
 const domain = 'client.example.com';
+/** The product that created the organisation: it serves the team, but never invited the guest. */
+const ownerDomain = 'owner-product.example';
 
 /**
  * Accepting a guest invitation against a real database (role-grants.ts GUEST_ROLE). The unit tests
  * mock Prisma, so they could not see that the final membership check hid the guest row it had just
  * written: on 2026-12-20 every guest invitation in production failed with AUTHENTICATION_FAILED.
+ * The organisation belongs to another product than the one that invites, as Nessie's teams in
+ * DeepWater's organisations do: the guest must reach the inviting product, and only it.
  */
 describe.skipIf(!hasDatabase)('accepting a guest invitation', () => {
   let handle: Awaited<ReturnType<typeof createTestDb>>;
@@ -62,7 +74,7 @@ describe.skipIf(!hasDatabase)('accepting a guest invitation', () => {
       select: { id: true },
     });
     const org = await handle.prisma.organisation.create({
-      data: { domain, name: 'Guest Org', slug: 'guest-org', ownerId: owner.id },
+      data: { domain: ownerDomain, name: 'Guest Org', slug: 'guest-org', ownerId: owner.id },
       select: { id: true },
     });
     await handle.prisma.orgMember.create({ data: { orgId: org.id, userId: owner.id, role: 'owner' } });
@@ -85,6 +97,7 @@ describe.skipIf(!hasDatabase)('accepting a guest invitation', () => {
         email: 'guest@outside.example',
         teamRole: 'guest',
         clientReference: 'project-guest-1',
+        issuerDomain: domain,
         invitedByUserId: owner.id,
         lastSentAt: now,
         expiresAt: new Date(now.getTime() + 60_000),
@@ -102,7 +115,7 @@ describe.skipIf(!hasDatabase)('accepting a guest invitation', () => {
       where: { orgId_userId: { orgId, userId } }, select: { role: true, status: true },
     }),
     team: await handle.prisma.teamMember.findFirst({
-      where: { teamId, userId }, select: { teamRole: true, status: true },
+      where: { teamId, userId }, select: { teamRole: true, status: true, guestDomain: true },
     }),
   });
 
@@ -114,7 +127,7 @@ describe.skipIf(!hasDatabase)('accepting a guest invitation', () => {
     });
     expect(await standing(seeded.orgId, seeded.teamId, seeded.guestId)).toEqual({
       org: { role: 'guest', status: 'ACTIVE' },
-      team: { teamRole: 'guest', status: 'ACTIVE' },
+      team: { teamRole: 'guest', status: 'ACTIVE', guestDomain: domain },
     });
     const invite = await handle.prisma.teamInvite.findUniqueOrThrow({
       where: { id: seeded.inviteId }, select: { acceptedUserId: true, clientReference: true },
@@ -137,7 +150,74 @@ describe.skipIf(!hasDatabase)('accepting a guest invitation', () => {
 
     expect(await standing(seeded.orgId, seeded.teamId, seeded.guestId)).toEqual({
       org: { role: 'member', status: 'ACTIVE' },
-      team: { teamRole: 'guest', status: 'ACTIVE' },
+      team: { teamRole: 'guest', status: 'ACTIVE', guestDomain: domain },
     });
+  });
+
+  it('shows the guest to the product that invited them, and to no other', async () => {
+    const seeded = await seed();
+    await accept(seeded.inviteId, seeded.guestId);
+    const userId = seeded.guestId;
+
+    await expect(getActiveUserOrgContext({ userId, domain, allowCrossDomain: true }, { prisma: handle.prisma }))
+      .resolves.toMatchObject({
+        org_id: seeded.orgId, org_role: 'guest', teams: [seeded.teamId], team_roles: { [seeded.teamId]: 'guest' },
+      });
+    // The organisation's own product never admitted this person.
+    await expect(getActiveUserOrgContext({ userId, domain: ownerDomain }, { prisma: handle.prisma }))
+      .resolves.toBeNull();
+
+    for (const [product, visible] of [[domain, 1], [ownerDomain, 0]] as const) {
+      expect(await handle.prisma.teamMember.count({ where: { userId, AND: [productTeamMemberWhere(product)] } }))
+        .toBe(visible);
+      expect(await handle.prisma.orgMember.count({ where: { userId, AND: [productOrgMemberWhere(userId, product)] } }))
+        .toBe(visible);
+      expect(await handle.prisma.team.count({
+        where: { id: seeded.teamId, AND: [productTeamAuthorityWhere(userId, product)] },
+      })).toBe(visible);
+    }
+  });
+
+  it('offers a pending guest invitation only to the product that issued it', async () => {
+    const seeded = await seed();
+    for (const [product, visible] of [[domain, 1], [ownerDomain, 0]] as const) {
+      expect(await handle.prisma.teamInvite.count({
+        where: { id: seeded.inviteId, AND: [productTeamInviteWhere(product)] },
+      })).toBe(visible);
+    }
+  });
+
+  it('drops the guest product when a full invitation upgrades the membership', async () => {
+    const seeded = await seed();
+    await accept(seeded.inviteId, seeded.guestId);
+    const now = new Date();
+    const full = await handle.prisma.teamInvite.create({
+      data: {
+        orgId: seeded.orgId, teamId: seeded.teamId, email: 'guest@outside.example', teamRole: 'member',
+        issuerDomain: ownerDomain, lastSentAt: now, expiresAt: new Date(now.getTime() + 60_000),
+      },
+      select: { id: true },
+    });
+
+    await accept(full.id, seeded.guestId);
+
+    expect(await standing(seeded.orgId, seeded.teamId, seeded.guestId)).toEqual({
+      org: { role: 'member', status: 'ACTIVE' },
+      team: { teamRole: 'member', status: 'ACTIVE', guestDomain: null },
+    });
+  });
+
+  it('refuses a guest invitation or membership that names no product', async () => {
+    const seeded = await seed();
+    const now = new Date();
+    await expect(handle.prisma.teamInvite.create({
+      data: {
+        orgId: seeded.orgId, teamId: seeded.otherTeamId, email: 'other@outside.example', teamRole: 'guest',
+        lastSentAt: now, expiresAt: new Date(now.getTime() + 60_000),
+      },
+    })).rejects.toThrow(/team_invites_guest_issuer_domain/);
+    await expect(handle.prisma.teamMember.create({
+      data: { teamId: seeded.otherTeamId, userId: seeded.guestId, teamRole: 'guest' },
+    })).rejects.toThrow(/team_members_guest_domain/);
   });
 });

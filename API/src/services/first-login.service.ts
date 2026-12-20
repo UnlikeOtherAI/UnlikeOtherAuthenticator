@@ -1,5 +1,5 @@
 import { requireIdentityEmail } from './entity-lifecycle.service.js';
-import { crossProductOrgMemberWhere, crossProductTeamMemberWhere } from './guest-membership.js';
+import { productOrgMemberWhere, productTeamInviteWhere, productTeamMemberWhere } from './guest-membership.js';
 import type { PrismaClient } from '@prisma/client';
 
 import type { ClientConfig } from './config.service.js';
@@ -91,6 +91,7 @@ export async function buildFirstLoginBlock(
         userId: params.userId,
         status: 'ACTIVE',
         org: { domain, lifecycleStatus: 'ACTIVE' },
+        AND: [productOrgMemberWhere(params.userId, domain)],
       },
       select: {
         orgId: true,
@@ -101,6 +102,7 @@ export async function buildFirstLoginBlock(
       where: {
         userId: params.userId,
         status: 'ACTIVE',
+        AND: [productTeamMemberWhere(domain)],
         team: {
           lifecycleStatus: 'ACTIVE',
           org: {
@@ -125,6 +127,7 @@ export async function buildFirstLoginBlock(
         // not yet real pending invites for the invitee — excluded from every pending-invite surface.
         ...pendingInviteStatusWhere({ now }),
         org: { domain, lifecycleStatus: 'ACTIVE' },
+        AND: [productTeamInviteWhere(domain)],
       },
       select: {
         id: true,
@@ -159,7 +162,7 @@ export async function buildFirstLoginBlock(
           userId: params.userId,
           status: 'ACTIVE',
           org: { lifecycleStatus: 'ACTIVE' },
-          AND: [crossProductOrgMemberWhere(domain)],
+          AND: [productOrgMemberWhere(params.userId, domain)],
         },
         select: { orgId: true, role: true },
       }),
@@ -167,7 +170,7 @@ export async function buildFirstLoginBlock(
         where: {
           userId: params.userId,
           status: 'ACTIVE',
-          AND: [crossProductTeamMemberWhere(domain)],
+          AND: [productTeamMemberWhere(domain)],
           team: {
             lifecycleStatus: 'ACTIVE',
             org: {

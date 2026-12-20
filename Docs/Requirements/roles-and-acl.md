@@ -455,8 +455,8 @@ The roster advertises that authority separately as `transferOwnership`.
 
 `guest` is the second fixed role. A domain names it in both `org_roles` and `team_roles` to use it.
 Only a `members.manage` holder grants it, through one named team invitation. It holds no
-capability, reaches no organisation route, cannot invite, and is invisible to products on other
-domains. A full team membership lifts an org guest to `member`. Full rules: `Docs/brief.md` §24.1d.
+capability, reaches no organisation route, cannot invite, and is visible only to the product that
+invited them. A full team membership lifts an org guest to `member`. Full rules: `Docs/brief.md` §24.1d.
 
 
 ## 2026-10-06 First-party admin debug login

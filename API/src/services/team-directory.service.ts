@@ -1,5 +1,5 @@
 import { requireIdentityEmail } from './entity-lifecycle.service.js';
-import { crossProductTeamMemberWhere } from './guest-membership.js';
+import { productTeamMemberWhere } from './guest-membership.js';
 import { GUEST_ROLE } from './role-grants.js';
 import { organisationManagedTeams } from './organisation-team-authority.service.js';
 import type { PrismaClient } from '@prisma/client';
@@ -132,6 +132,7 @@ export async function buildSidebarTeams(
     where: {
       userId: params.userId,
       status: 'ACTIVE',
+      AND: [productTeamMemberWhere(params.domain)],
       team: { lifecycleStatus: 'ACTIVE', org: { domain: params.domain, lifecycleStatus: 'ACTIVE',
         members: { some: { userId: params.userId, status: 'ACTIVE' } } } },
     },
@@ -157,7 +158,7 @@ export async function buildSidebarTeams(
         where: {
           userId: params.userId,
           status: 'ACTIVE',
-          AND: [crossProductTeamMemberWhere(params.domain)],
+          AND: [productTeamMemberWhere(params.domain)],
           team: { lifecycleStatus: 'ACTIVE', org: { lifecycleStatus: 'ACTIVE',
             members: { some: { userId: params.userId, status: 'ACTIVE' } } } },
         },

@@ -162,6 +162,7 @@ describe('buildSessionChoices', () => {
       where: {
         userId: 'user-1',
         status: 'ACTIVE',
+        AND: [{ OR: [{ teamRole: { not: 'guest' } }, { guestDomain: 'client.example.com' }] }],
         team: { lifecycleStatus:'ACTIVE',org: { domain: 'client.example.com',lifecycleStatus:'ACTIVE',members:{some:{userId:'user-1',status:'ACTIVE'}} } },
       },
       select: {
@@ -254,8 +255,8 @@ describe('buildSessionChoices', () => {
             OR: [{ expiresAt: null }, { expiresAt: { gt: expect.any(Date) } }],
           },
           { OR: [{ org: { domain: 'client.example.com' } }] },
-          // A guest invitation is the owning product's to show.
-          { OR: [{ teamRole: { not: 'guest' } }, { org: { domain: 'client.example.com' } }] },
+          // A guest invitation is the issuing product's to show.
+          { OR: [{ teamRole: { not: 'guest' } }, { issuerDomain: 'client.example.com' }] },
         ],
       },
       select: {
@@ -370,15 +371,8 @@ describe('buildSessionChoices', () => {
             },
           },
         },
-        // Guest memberships stay with the domain that owns the organisation.
-        AND: [
-          {
-            OR: [
-              { teamRole: { not: 'guest' } },
-              { team: { org: { domain: 'api.deepsignal.live' } } },
-            ],
-          },
-        ],
+        // Guest memberships stay with the product that issued them.
+        AND: [{ OR: [{ teamRole: { not: 'guest' } }, { guestDomain: 'api.deepsignal.live' }] }],
       },
       select: {
         teamId: true,

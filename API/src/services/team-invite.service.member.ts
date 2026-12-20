@@ -1,6 +1,7 @@
 import type { ClientConfig } from './config.service.js';
 
 import { getPrisma } from '../db/prisma.js';
+import { normalizeDomain } from '../utils/domain.js';
 import { AppError } from '../utils/errors.js';
 import { selectRedirectUrl } from './authorization-code.service.js';
 import { extractEmailTheme } from './email-theme.service.js';
@@ -184,6 +185,7 @@ export async function createMemberInvite(
       inviteName,
       teamRole,
       clientReference,
+      issuerDomain: normalizeDomain(params.config.domain),
       redirectUrl: redirectUrl ?? null,
       invitedByUserId: params.actorUserId,
       requestedByUserId: approvalStatus === 'PENDING' ? params.actorUserId : null,

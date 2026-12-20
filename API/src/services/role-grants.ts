@@ -65,8 +65,8 @@ export const OWNER_ROLE = 'owner';
  *    bulk or org-level invitation, a role editor or any automatic join;
  *  - the org role is `guest` exactly when the person joined the organisation through a guest
  *    invitation and has not since been given a full team membership, which raises it to `member`;
- *  - a guest membership is visible only to the product domain that owns the organisation. Readers
- *    that cross product domains (`all_active_memberships`) never see it (`guest-membership.ts`).
+ *  - a guest membership is visible only to the product that issued the invitation, which need not
+ *    be the organisation's own product; no other product's reader sees it (`guest-membership.ts`).
  *
  * `TeamMember.isGuest`, reserved by the earlier membership design (§4.8), is not used: a flag on
  * the team row alone would leave the org row saying `member`, and every product that reads only

@@ -3,9 +3,10 @@ import type { JWTPayload } from 'jose';
 
 import { validateConfigFields } from '../../src/services/config.service.js';
 import {
-  crossProductOrgMemberWhere,
-  crossProductTeamAuthorityWhere,
-  crossProductTeamMemberWhere,
+  productOrgMemberWhere,
+  productTeamAuthorityWhere,
+  productTeamInviteWhere,
+  productTeamMemberWhere,
 } from '../../src/services/guest-membership.js';
 import { ensureOrgRole } from '../../src/services/organisation.service.base.js';
 import {
@@ -76,21 +77,28 @@ describe('guest holds nothing and is written by invitation only', () => {
   });
 });
 
-describe('guest memberships stay with the owning domain', () => {
-  it('lets cross-product readers see a guest row only on its own domain', () => {
-    expect(crossProductTeamMemberWhere('nessie.example')).toEqual({
-      OR: [{ teamRole: { not: 'guest' } }, { team: { org: { domain: 'nessie.example' } } }],
+describe('guest memberships stay with the product that issued them', () => {
+  it('shows a guest row only to its issuing product', () => {
+    expect(productTeamMemberWhere('nessie.example')).toEqual({
+      OR: [{ teamRole: { not: 'guest' } }, { guestDomain: 'nessie.example' }],
     });
-    expect(crossProductOrgMemberWhere('nessie.example')).toEqual({
-      OR: [{ role: { not: 'guest' } }, { org: { domain: 'nessie.example' } }],
+    expect(productOrgMemberWhere('user-1', 'nessie.example')).toEqual({
+      OR: [
+        { role: { not: 'guest' } },
+        { org: { teams: { some: { members: { some: {
+          userId: 'user-1', status: 'ACTIVE', teamRole: 'guest', guestDomain: 'nessie.example' } } } } } },
+      ],
+    });
+    expect(productTeamInviteWhere('nessie.example')).toEqual({
+      OR: [{ teamRole: { not: 'guest' } }, { issuerDomain: 'nessie.example' }],
     });
   });
 
-  it('admits a cross-product team scope through a full membership, org authority or the own domain', () => {
-    expect(crossProductTeamAuthorityWhere('user-1', 'nessie.example')).toEqual({
+  it('admits a team scope through a full membership, an issued guest membership or org authority', () => {
+    expect(productTeamAuthorityWhere('user-1', 'nessie.example')).toEqual({
       OR: [
-        { org: { domain: 'nessie.example' } },
-        { members: { some: { userId: 'user-1', status: 'ACTIVE', teamRole: { not: 'guest' } } } },
+        { members: { some: { userId: 'user-1', status: 'ACTIVE', AND: [
+          { OR: [{ teamRole: { not: 'guest' } }, { guestDomain: 'nessie.example' }] }] } } },
         { org: { OR: [{ ownerId: 'user-1' }, { members: { some: { userId: 'user-1', status: 'ACTIVE', role: { in: ['owner', 'admin'] } } } }] } },
       ],
     });
