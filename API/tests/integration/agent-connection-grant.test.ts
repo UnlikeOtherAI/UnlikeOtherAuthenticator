@@ -15,6 +15,7 @@ import {
   revokeAgentConnectionGrant,
 } from '../../src/services/agent-connection-grant.service.js';
 import { admitAgentGrantAssertion } from '../../src/services/agent-connection-grant-policy.service.js';
+import { lockAndAssertAuthenticationEpochShared } from '../../src/services/authentication-epoch.service.js';
 import { resolveConfidentialDelegation } from '../../src/services/confidential-delegation.service.js';
 import { verifyConfidentialSubjectToken } from '../../src/services/confidential-token-exchange.service.js';
 
@@ -275,30 +276,25 @@ describe.skipIf(!enabled)('agent connection grants', () => {
   it('serializes concurrent directory grant reads and grant renewals without deadlocking', async () => {
     const requestId = randomUUID();
     const grant = await issue(requestId);
+    const directoryRead = () =>
+      db.$transaction(async (tx) => {
+        await lockAndAssertAuthenticationEpochShared(
+          { userId: subjectId, domain: sourceDomain, credentialEpoch: 0 },
+          { prisma: tx },
+        );
+        return admitAgentGrantAssertion(
+          {
+            handle: grant.grantHandle, sourceDomain, subjectId, orgId, teamId,
+            tokenVersion: 0, twoFaEnabled: false, lock: true,
+          },
+          tx,
+          new Date(nowSeconds * 1000),
+        );
+      });
     const results = await Promise.all([
-      db.$transaction(async (tx) => {
-        await tx.$queryRaw(Prisma.sql`SELECT id FROM users WHERE id = ${subjectId} FOR SHARE`);
-        return admitAgentGrantAssertion(
-          {
-            handle: grant.grantHandle, sourceDomain, subjectId, orgId, teamId,
-            tokenVersion: 0, twoFaEnabled: false, lock: true,
-          },
-          tx,
-          new Date(nowSeconds * 1000),
-        );
-      }),
+      directoryRead(),
       renew(grant.grantHandle, requestId, nowSeconds * 1000, { touch: true }),
-      db.$transaction(async (tx) => {
-        await tx.$queryRaw(Prisma.sql`SELECT id FROM users WHERE id = ${subjectId} FOR SHARE`);
-        return admitAgentGrantAssertion(
-          {
-            handle: grant.grantHandle, sourceDomain, subjectId, orgId, teamId,
-            tokenVersion: 0, twoFaEnabled: false, lock: true,
-          },
-          tx,
-          new Date(nowSeconds * 1000),
-        );
-      }),
+      directoryRead(),
     ]);
     expect(results[0].id).toBe(grant.grantHandle);
     expect(results[1].org?.teams).toContain(teamId);

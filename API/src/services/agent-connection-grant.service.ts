@@ -15,6 +15,7 @@ import { assertNotBannedAtLogin } from './ban-policy.service.js';
 import { assertEmailDomainAllowedForLogin } from './login-domain-policy.service.js';
 import { evaluateSignaturePolicy } from './signature-policy.service.js';
 import { isAuthenticationEpochMismatchError, lockAndAssertAuthenticationEpoch } from './authentication-epoch.service.js';
+import { lockRefreshSessionUserDomain } from './refresh-session-lock.service.js';
 import {
   CONFIDENTIAL_ASSERTION_CLOCK_TOLERANCE_SECONDS,
   consumeConfidentialAssertion,
@@ -260,9 +261,9 @@ export async function authorizeAgentTeamAvatarUpload(
   tx: Prisma.TransactionClient,
 ): Promise<void> {
   await lockProductTeamPolicyShared(tx);
-  // Acquire users before agent_connection_grants everywhere to match /org/me, tenant-effect
-  // authority, confidential exchange, and erasure (prevents AB-BA deadlocks).
-  await tx.$queryRaw(Prisma.sql`SELECT id FROM users WHERE id = ${params.subjectId} FOR UPDATE`);
+  // Acquire the user+domain epoch advisory lock before agent_connection_grants everywhere
+  // to match /org/me, tenant-effect authority, and confidential exchange (prevents AB-BA deadlocks).
+  await lockRefreshSessionUserDomain({ userId: params.subjectId, domain: params.sourceDomain }, { prisma: tx });
   // Revocation and renewal of this grant take FOR UPDATE on the same row.
   await tx.$queryRaw(Prisma.sql`SELECT id FROM agent_connection_grants WHERE id = ${params.grantHandle} FOR SHARE`);
   const row = await tx.agentConnectionGrant.findUnique({ where: { id: params.grantHandle } });
@@ -326,14 +327,14 @@ export async function renewAgentConnectionGrant(
   const now = deps.now ?? new Date();
   return serializable(db, async (tx) => {
     await lockProductTeamPolicyShared(tx);
-    // Lock users before agent_connection_grants to match every other grant reader/writer
-    // (/org/me, tenant-effect authority, confidential exchange, erasure) and prevent deadlocks.
+    // Lock the user+domain epoch advisory key before agent_connection_grants to match
+    // /org/me, tenant-effect authority, and confidential exchange and prevent deadlocks.
     const peek = await tx.agentConnectionGrant.findUnique({
       where: { id: params.grantHandle },
       select: { subjectId: true },
     });
     if (!peek) unavailable();
-    await tx.$queryRaw(Prisma.sql`SELECT id FROM users WHERE id = ${peek.subjectId} FOR UPDATE`);
+    await lockRefreshSessionUserDomain({ userId: peek.subjectId, domain: params.sourceDomain }, { prisma: tx });
     const row = await lockGrant(tx, params.grantHandle, params);
     if (row.subjectId !== peek.subjectId) unavailable();
     const max = await maxExpiresAt(tx, row.orgId, row.createdAt);

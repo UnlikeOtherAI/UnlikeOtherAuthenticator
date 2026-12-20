@@ -435,23 +435,22 @@ describe('security audit regressions (2026-12-20)', () => {
     );
   });
 
-  it('assigns isDefault independently of archived teams consuming quota', async () => {
+  it('assigns isDefault when archived teams cleared default, but preserves a disabled default team', async () => {
     const create = vi.fn().mockResolvedValue({
       id: 'team-2', orgId: 'org-1', groupId: null, name: 'Recovery', slug: 'recovery',
       description: null, isDefault: true, joinPolicy: 'INVITE_ONLY', iconUrl: null,
       createdAt: new Date(), updatedAt: new Date(),
     });
+    const count = vi.fn()
+      .mockResolvedValueOnce(1) // 1 archived team counted toward quota
+      .mockResolvedValueOnce(0) // 0 non-deleted teams with isDefault: true
+      .mockResolvedValueOnce(1) // 1 disabled default team counted toward quota
+      .mockResolvedValueOnce(1); // 1 non-deleted (disabled) team with isDefault: true
     const tx = {
       $queryRaw: vi.fn().mockResolvedValue([]),
       organisation: { findFirst: vi.fn().mockResolvedValue({ id: 'org-1', domain: 'client.example.com', ownerId: 'owner-1' }) },
       orgMember: { findFirst: vi.fn().mockResolvedValue({ id: 'om-1', orgId: 'org-1', userId: 'owner-1', role: 'owner' }) },
-      team: {
-        count: vi.fn()
-          .mockResolvedValueOnce(1) // 1 archived team counted toward quota
-          .mockResolvedValueOnce(0), // 0 ACTIVE default teams
-        findFirst: vi.fn().mockResolvedValue(null),
-        create,
-      },
+      team: { count, findFirst: vi.fn().mockResolvedValue(null), create },
       teamMember: { upsert: vi.fn() },
     };
     const prisma = {
@@ -463,8 +462,21 @@ describe('security audit regressions (2026-12-20)', () => {
       { orgId: 'org-1', domain: 'client.example.com', actorUserId: 'owner-1', name: 'Recovery', config: makeConfig() },
       { env: BASE_ENV, prisma: prisma as never },
     );
-    expect(create).toHaveBeenCalledWith(
+    expect(create).toHaveBeenNthCalledWith(
+      1,
       expect.objectContaining({ data: expect.objectContaining({ isDefault: true }) }),
+    );
+    expect(count).toHaveBeenNthCalledWith(2, {
+      where: { orgId: 'org-1', lifecycleStatus: { not: 'DELETED' }, isDefault: true },
+    });
+
+    await createTeam(
+      { orgId: 'org-1', domain: 'client.example.com', actorUserId: 'owner-1', name: 'Secondary', config: makeConfig() },
+      { env: BASE_ENV, prisma: prisma as never },
+    );
+    expect(create).toHaveBeenNthCalledWith(
+      2,
+      expect.objectContaining({ data: expect.objectContaining({ isDefault: false }) }),
     );
   });
 
