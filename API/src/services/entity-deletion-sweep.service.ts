@@ -86,9 +86,11 @@ async function deleteTeamInvitesLeafFirst(
       const unresolved = !row.acceptedAt && !row.declinedAt && !row.revokedAt;
       // Preserve payment-bound `email` (trigger `billing_anniversary_admission`, SQLSTATE 23514)
       // and keep `acceptedUserId` paired when `acceptedAt` is set (`team_invites_acceptance_pair_check`).
+      // Stamp `identityErasedAt` so operational invitation endpoints hide the retained tombstone.
       await tx.teamInvite.update({
         where: { id },
         data: {
+          identityErasedAt: now,
           inviteName: null,
           redirectUrl: null,
           invitedByUserId: null,

@@ -1,6 +1,5 @@
 import { exportJWK, generateKeyPair } from 'jose';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { resetEnvCache } from '../../src/config/env.js';
 
 const getOAuthClientMock = vi.fn();
 const renderAuthEntrypointHtmlMock = vi.fn();
@@ -47,7 +46,6 @@ describe('GET /oauth/authorize query sanitization', () => {
     process.env.MCP_OAUTH_PUBLIC_PROFILE_ENABLED = 'true';
     process.env.MCP_OAUTH_DOMAIN = 'oauth.test.example';
     process.env.MCP_OAUTH_ACCESS_TOKEN_PRIVATE_JWK = JSON.stringify(privateJwk);
-    resetEnvCache();
   });
 
   afterAll(() => {
@@ -56,7 +54,6 @@ describe('GET /oauth/authorize query sanitization', () => {
       if (value === undefined) Reflect.deleteProperty(process.env, name);
       else process.env[name] = value;
     }
-    resetEnvCache();
   });
 
   beforeEach(() => {

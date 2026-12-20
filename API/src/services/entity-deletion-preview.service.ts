@@ -59,14 +59,46 @@ export async function retainedEvidence(tx: PrismaClient, scope: LifecycleScope, 
     scope === 'TEAM' ? { teamId: id } : { orgId: id } });
   if (machines) evidence.push({ model: 'MachineEnrollment', count: machines, scope, targetId: id,
     reason: 'Restricted immutable device consent and revocation history; connection authority ends with lifecycle removal.' });
-  const paidInviteChanges = typeof tx.billingAutomaticSeatChange?.count === 'function'
-    ? await tx.billingAutomaticSeatChange.count({
-        where: scope === 'USER' ? { invitation: { acceptedUserId: id } }
-          : scope === 'TEAM' ? { invitation: { teamId: id } }
-          : { invitation: { orgId: id } },
+  const retainedInvites = typeof tx.teamInvite?.count === 'function'
+    ? await tx.teamInvite.count({
+        where: scope === 'USER'
+          ? {
+              AND: [
+                {
+                  OR: [
+                    { billingSeatChanges: { some: {} } },
+                    { resentAs: { billingSeatChanges: { some: {} } } },
+                    { billingSeatReplacements: { some: { billingSeatChanges: { some: {} } } } },
+                  ],
+                },
+                {
+                  OR: [
+                    { acceptedUserId: id },
+                    ...(identity?.email ? [{ email: { equals: identity.email, mode: 'insensitive' as const } }] : []),
+                  ],
+                },
+              ],
+            }
+          : scope === 'TEAM'
+            ? {
+                teamId: id,
+                OR: [
+                  { billingSeatChanges: { some: {} } },
+                  { resentAs: { teamId: { not: id } } },
+                  { billingSeatReplacements: { some: { teamId: { not: id } } } },
+                ],
+              }
+            : {
+                orgId: id,
+                OR: [
+                  { billingSeatChanges: { some: {} } },
+                  { resentAs: { orgId: { not: id } } },
+                  { billingSeatReplacements: { some: { orgId: { not: id } } } },
+                ],
+              },
       })
     : 0;
-  if (paidInviteChanges) evidence.push({ model: 'BillingAutomaticSeatChange', count: paidInviteChanges, scope, targetId: id,
+  if (retainedInvites) evidence.push({ model: 'BillingAutomaticSeatChange', count: retainedInvites, scope, targetId: id,
     reason: 'Restricted commercial history; active collection must be settled separately.' });
   for (const { model, count } of counts) {
     if (count) evidence.push({ model, count, scope, targetId: id, reason: model.startsWith('Billing')

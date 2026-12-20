@@ -64,6 +64,7 @@ export async function resendTeamInvite(
       id: params.inviteId,
       orgId: org.id,
       teamId: team.id,
+      identityErasedAt: null,
     },
     select: TEAM_INVITE_SELECT,
   });

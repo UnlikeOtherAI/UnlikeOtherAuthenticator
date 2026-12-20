@@ -93,7 +93,7 @@ export async function revokeTeamInvite(
   });
 
   const invite = await prisma.teamInvite.findFirst({
-    where: { id: params.inviteId, orgId: org.id, teamId: team.id },
+    where: { id: params.inviteId, orgId: org.id, teamId: team.id, identityErasedAt: null },
     select: TEAM_INVITE_SELECT,
   });
   if (!invite) {

@@ -268,6 +268,7 @@ export async function listTeamInvites(
     where: {
       orgId: org.id,
       teamId: team.id,
+      identityErasedAt: null,
     },
     orderBy: { createdAt: 'desc' },
     select: TEAM_INVITE_SELECT,
@@ -313,6 +314,7 @@ export async function getTeamInvite(
       id: params.inviteId,
       orgId: org.id,
       teamId: team.id,
+      identityErasedAt: null,
     },
     select: TEAM_INVITE_SELECT,
   });
