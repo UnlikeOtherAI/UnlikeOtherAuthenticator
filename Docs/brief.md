@@ -1249,8 +1249,9 @@ only, without `member` in `org_roles`, in `role_grants` or in `member_invitable_
   pending invitations (`guest-membership.ts`). The issuing product need not own the organisation; a
   resend keeps the original issuer. A product that never asked for guests never sees one. (Until
   2026-12-20 the anchor was the organisation's own domain, so a guest invited by a product serving
-  another product's organisation could accept but never sign in; migration
-  `20261220230000_guest_issuing_product` moved it and kept existing guests where they were.)
+  another product's organisation could accept but never sign in. Migration
+  `20261220230000_guest_issuing_product` adds the columns without a backfill, so a guest row from
+  before it is visible to no product until the person is invited again.)
 - **Recognising the standing.** Invitations take an optional `clientReference` (unique per team
   among actionable invitations; a repeat create with it is a no-op; carried onto a resend). `GET
   /org/me` reports `guestInvitation: { inviteId, clientReference }` on a guest's `team_directory`
