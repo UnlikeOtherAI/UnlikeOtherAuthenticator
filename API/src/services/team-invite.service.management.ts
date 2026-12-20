@@ -180,6 +180,7 @@ export async function createTeamInvites(
         invitedByUserId,
         invitedByName,
         invitedByEmail,
+        ...(hadExistingUnresolvedInvite && existingInvite ? { resendOfId: existingInvite.id } : {}),
         lastSentAt: now,
         expiresAt: computeInviteExpiresAt(now),
       },

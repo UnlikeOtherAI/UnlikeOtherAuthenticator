@@ -21,10 +21,16 @@ export function DebugFab() {
     try { await navigator.clipboard.writeText(json); setCopied(true); }
     catch { setError('Unable to copy. Select and copy the code below.'); }
   }
+  function close() {
+    setIsOpen(false);
+    setGrant(null);
+    setCopied(false);
+    setError('');
+  }
   return <>
     <DebugLoginButton onClick={() => setIsOpen(true)} />
-    <Modal isOpen={isOpen} onClose={() => setIsOpen(false)} title="Debug login" isPending={pending} widthClassName="max-w-xl"
-      footer={<><Button variant="secondary" onClick={() => setIsOpen(false)} disabled={pending}>Close</Button>
+    <Modal isOpen={isOpen} onClose={close} title="Debug login" isPending={pending} widthClassName="max-w-xl"
+      footer={<><Button variant="secondary" onClick={close} disabled={pending}>Close</Button>
         <Button variant="secondary" onClick={() => void issue()} disabled={pending}>{grant ? 'Renew' : 'Create code'}</Button>
         <Button variant="primary" onClick={() => void copy()} disabled={!grant || pending}>{copied ? 'Copied' : 'Copy'}</Button></>}>
       <div className="space-y-3">

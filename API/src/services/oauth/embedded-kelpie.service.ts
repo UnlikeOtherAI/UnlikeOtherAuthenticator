@@ -13,6 +13,7 @@ import { assertNotBannedAtLogin } from '../ban-policy.service.js';
 import { assertEmailDomainAllowedForLogin } from '../login-domain-policy.service.js';
 import { lockSignaturePolicyForDecision } from '../signature-policy-lock.service.js';
 import { evaluateSignaturePolicy } from '../signature-policy.service.js';
+import { isActiveUser } from '../entity-lifecycle.service.js';
 import { getAccessTokenPublicJwks, signEmbeddedKelpieToken } from './access-token.service.js';
 import { KELPIE_APP_ID, kelpieConnectResource, KELPIE_TICKET_TTL_SECONDS } from './kelpie-connect-policy.js';
 
@@ -43,17 +44,17 @@ export async function authorizeEmbeddedKelpieAccount(account: EmbeddedKelpieAuth
   const proof = await validateSessionAssurance({ ...binding, id: account.assurance_id, requirement: 'global_account_control' }, tx);
   if (account.exp > Math.floor(proof.expiresAt.getTime() / 1000)) reject();
   const [user, role, policy] = await Promise.all([
-    tx.user.findUnique({ where: { id: account.sub, lifecycleStatus: 'ACTIVE' }, select: { twoFaEnabled: true } }),
+    tx.user.findUnique({ where: { id: account.sub }, select: { lifecycleStatus: true, accountExpiresAt: true, twoFaEnabled: true } }),
     tx.domainRole.findUnique({ where: { domain_userId: { domain: account.domain, userId: account.sub } }, select: { role: true } }),
     resolveTwoFaPolicy({ config: { domain: account.domain, '2fa_enabled': true }, userId: account.sub, orgId: account.org_id }, { prisma: tx }),
   ]);
-  if (!user || !role || !isTwoFaAuthenticationSufficient({ policy, twoFaEnabled: user.twoFaEnabled,
+  if (!user || !isActiveUser(user) || !role || !isTwoFaAuthenticationSufficient({ policy, twoFaEnabled: user.twoFaEnabled,
     twoFaCompleted: proof.mfaSource === 'uoa_totp' })) reject();
-  const login = { userId: account.sub, domain: account.domain };
+  const login = { userId: account.sub, domain: account.domain, orgId: account.org_id, teamId: account.team_id };
   await assertNotBannedAtLogin(login, { prisma: tx });
   await assertEmailDomainAllowedForLogin(login, { prisma: tx });
   await lockSignaturePolicyForDecision(tx, account.domain);
-  if (!(await evaluateSignaturePolicy(login, { prisma: tx })).complete) reject();
+  if (!(await evaluateSignaturePolicy({ userId: account.sub, domain: account.domain }, { prisma: tx })).complete) reject();
   return proof;
 }
 

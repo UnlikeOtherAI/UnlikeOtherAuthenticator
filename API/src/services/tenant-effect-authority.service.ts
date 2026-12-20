@@ -5,6 +5,7 @@ import { getAdminAuthDomain } from '../config/env.js';
 import type { TenantContext } from '../db/tenant-context.js';
 import { normalizeDomain } from '../utils/domain.js';
 import { AppError } from '../utils/errors.js';
+import { admitAgentGrantAssertion } from './agent-connection-grant-policy.service.js';
 import { verifyDomainAuthToken } from './domain-secret.service.js';
 import { assertEntityAccess, isActiveUser } from './entity-lifecycle.service.js';
 import { lockProductTeamPolicyShared } from './product-team-policy-lock.service.js';
@@ -15,7 +16,7 @@ import {
 } from './refresh-session-lock.service.js';
 
 type EffectRequest = Pick<FastifyRequest, 'accessTokenClaims' | 'adminAccessTokenClaims' |
-  'orgBackendCaller' | 'domainAuthClientDomainId' | 'domainAuthClientId' | 'params' | 'body'>;
+  'orgBackendCaller' | 'domainAuthClientDomainId' | 'domainAuthClientId' | 'params' | 'body' | 'config'>;
 
 function field(value: unknown, key: string): string | undefined {
   if (!value || typeof value !== 'object') return undefined;
@@ -78,6 +79,17 @@ export async function assertTenantEffectAuthority(
           select: { id: true },
         });
         if (!member) deny();
+      }
+      if (claims.agentGrant?.id && selectedOrg && claims.active?.teamId) {
+        await admitAgentGrantAssertion({
+          handle: claims.agentGrant.id,
+          sourceDomain: normalizeDomain(context.domain),
+          subjectId: claims.userId,
+          orgId: selectedOrg,
+          teamId: claims.active.teamId,
+          tokenVersion: claims.tokenVersion,
+          twoFaEnabled: request.config?.['2fa_enabled'] === true,
+        }, adminDb);
       }
     }
   }

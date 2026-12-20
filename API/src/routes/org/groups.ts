@@ -123,10 +123,11 @@ export function registerGroupRoutes(app: FastifyInstance): void {
       const orgId = getOrgIdFromParams(request.params);
       const groupId = getGroupIdFromParams(request.params);
 
-      setTenantContextFromRequest(request, { orgId });
+      const actorUserId = request.accessTokenClaims?.userId;
+      setTenantContextFromRequest(request, { orgId, userId: actorUserId });
       const group = await request.withTenantTx((tx) =>
         getGroup(
-          { orgId, groupId, domain, config },
+          { orgId, groupId, domain, actorUserId, config },
           { prisma: asPrismaClient(tx) },
         ),
       );

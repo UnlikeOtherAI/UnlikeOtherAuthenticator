@@ -12,6 +12,7 @@ import { validatePublicScopes } from './scopes.service.js';
 import { lockAndAssertAuthenticationEpoch } from '../authentication-epoch.service.js';
 import { lockProductTeamPolicyShared } from '../product-team-policy-lock.service.js';
 import { resolveTwoFaPolicy, isTwoFaAuthenticationSufficient } from '../twofactor-policy.service.js';
+import { isActiveUser } from '../entity-lifecycle.service.js';
 
 export async function verifyPublicAccountToken(authorization: string | undefined, scope: string) {
   try {
@@ -50,9 +51,9 @@ export async function authorizePublicAccount(
   await authorizeCredentialSurface(surface, { userId: account.userId, clientDomain: account.domain, nativeApp: client.nativeApp?.identifier,
     credentialEpoch: account.credentialEpoch, assuranceId: account.assuranceId,
     authenticationEvidenceId: account.authenticationEvidenceId, allowConsumedEvidence: true, artifact: account.artifact }, prisma);
-  const user = await prisma.user.findUnique({ where: { lifecycleStatus: 'ACTIVE', id: account.userId }, select: { twoFaEnabled: true } });
+  const user = await prisma.user.findUnique({ where: { id: account.userId }, select: { lifecycleStatus: true, accountExpiresAt: true, twoFaEnabled: true } });
   const policy = await resolveTwoFaPolicy({ config: account.config, userId: account.userId }, { prisma });
-  if (!user || !isTwoFaAuthenticationSufficient({ policy, twoFaEnabled: user.twoFaEnabled, twoFaCompleted: account.twoFaCompleted })) {
+  if (!user || !isActiveUser(user) || !isTwoFaAuthenticationSufficient({ policy, twoFaEnabled: user.twoFaEnabled, twoFaCompleted: account.twoFaCompleted })) {
     throw new AppError('UNAUTHORIZED', 401, 'AUTHENTICATION_FAILED');
   }
 }

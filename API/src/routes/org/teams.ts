@@ -52,11 +52,20 @@ export function registerTeamRoutes(app: FastifyInstance): void {
     const teamId = getTeamIdFromParams(request.params);
     const userId = getMemberUserIdFromParams(request.params);
     setTenantContextFromRequest(request, { orgId, userId: tenantUserId(request) });
-    const people = await request.withTenantTx((tx) => listTeamMembers({
-      orgId, teamId, domain, subjectIds: [userId], status: 'all', limit: 100, ...orgCaller(request),
-      config: requireVerifiedConfig(request),
-    }, { prisma: asPrismaClient(tx) }));
-    if (!people.data.some((person) => person.subject === userId)) throw new AppError('NOT_FOUND', 404);
+    const allowed = await request.withTenantTx(async (tx) => {
+      const tenant = asPrismaClient(tx);
+      const people = await listTeamMembers({
+        orgId, teamId, domain, subjectIds: [userId], status: 'all', limit: 100, ...orgCaller(request),
+        config: requireVerifiedConfig(request),
+      }, { prisma: tenant });
+      if (!people.data.some((person) => person.subject === userId)) return false;
+      const visibleUser = await tenant.user.findFirst({
+        where: { id: userId, lifecycleStatus: 'ACTIVE' },
+        select: { id: true },
+      });
+      return Boolean(visibleUser);
+    });
+    if (!allowed) throw new AppError('NOT_FOUND', 404);
     return sendAvatar(request, reply, await resolveAvatar({ userId }));
   });
 
@@ -201,6 +210,7 @@ export function registerTeamRoutes(app: FastifyInstance): void {
             direction,
             status,
             subjectIds,
+            agentGrantReadOnly: Boolean(request.accessTokenClaims?.agentGrant),
           },
           { prisma: asPrismaClient(tx) },
         ),

@@ -92,6 +92,11 @@ export const loginRateLimiter = composeRateLimiters(
   globalRateLimiter('auth:login', 60_000),
 );
 
+export const oauthLoginRateLimiter = composeRateLimiters(
+  sharedAttemptLimit('oauth:login', 10, 5 * MINUTE_MS),
+  globalRateLimiter('oauth:login', 60_000),
+);
+
 export const registerRateLimiter = composeRateLimiters(
   ipRateLimiter('auth:register', 10, MINUTE_MS),
   globalRateLimiter('auth:register', 30_000),
@@ -225,7 +230,7 @@ export const twoFactorEnrollRateLimiter = composeRateLimiters(
 );
 
 export const twoFactorDisableRateLimiter = composeRateLimiters(
-  ipRateLimiter('auth:twofa-disable', 5, 15 * MINUTE_MS),
+  sharedAttemptLimit('auth:twofa-disable', 5, 15 * MINUTE_MS),
   globalRateLimiter('auth:twofa-disable', 12_000),
 );
 

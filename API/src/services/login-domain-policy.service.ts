@@ -35,7 +35,7 @@ function lowerList(values: readonly string[]): string[] {
  * login has no tenant context yet (mirrors domain-hash auth and config-verifier).
  */
 export async function assertEmailDomainAllowedForLogin(
-  params: { userId: string; domain: string },
+  params: { userId: string; domain: string; orgId?: string | null; teamId?: string | null },
   deps?: PolicyDeps,
 ): Promise<void> {
   // No database means there are no stored restrictions to enforce. An injected prisma (tests)
@@ -54,11 +54,21 @@ export async function assertEmailDomainAllowedForLogin(
         select: { role: true },
       },
       orgMembers: {
-        where: { org: { domain: loginDomain } },
+        where: {
+          OR: [
+            { org: { domain: loginDomain } },
+            ...(params.orgId ? [{ orgId: params.orgId, status: 'ACTIVE' as const }] : []),
+          ],
+        },
         select: { org: { select: { allowedEmailDomains: true, allowedEmails: true } } },
       },
       teamMembers: {
-        where: { team: { org: { domain: loginDomain } } },
+        where: {
+          OR: [
+            { team: { org: { domain: loginDomain } } },
+            ...(params.teamId ? [{ teamId: params.teamId, status: 'ACTIVE' as const }] : []),
+          ],
+        },
         select: { team: { select: { allowedEmailDomains: true, allowedEmails: true } } },
       },
     },

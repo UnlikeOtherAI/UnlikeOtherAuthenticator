@@ -27,14 +27,15 @@ export async function admitTelephoneCall(input: {
     const where = { appKeyId_callId: { appKeyId: input.credential.id, callId: assertion.call_id } };
     const lookup = await tx.telephoneLookup.findUnique({ where });
     if (!lookup || lookup.requestHash !== binding) throw telephoneDenied();
-    if (!await telephoneOwnerActive(tx, assertion)) return refused('owner_inactive');
+    const issuerDomain = new URL(input.credential.actorIssuer).hostname;
+    if (!await telephoneOwnerActive(tx, assertion, issuerDomain)) return refused('owner_inactive');
     const owner = assertion.owner_subject === undefined ? {} : { ownerActive: true as const };
-    const candidate = await resolveTelephoneMatch(tx, assertion, number);
+    const candidate = await resolveTelephoneMatch(tx, assertion, number, issuerDomain);
     if (candidate.state !== 'verified') return { ...refused(candidate.state), ...owner };
     await lockAndAssertGlobalAuthenticationEpoch({ userId: candidate.subject, credentialEpoch: candidate.tokenVersion }, { prisma: tx });
     await telephoneLock(tx, telephoneDigest(number));
     await telephoneLock(tx, `admission:${input.credential.id}:${assertion.call_id}`);
-    const current = await resolveTelephoneMatch(tx, assertion, number);
+    const current = await resolveTelephoneMatch(tx, assertion, number, issuerDomain);
     if (current.state !== 'verified') return { ...refused(current.state), ...owner };
     if (current.subject !== candidate.subject || current.tokenVersion !== candidate.tokenVersion) return { ...refused('invalid'), ...owner };
     const fresh = await tx.telephoneLookup.findUniqueOrThrow({ where });

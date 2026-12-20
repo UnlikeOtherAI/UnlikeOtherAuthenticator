@@ -56,6 +56,7 @@ export function BillingAppKeyDialog({
   async function submit(values: BillingAppKeyFormValues) {
     try {
       const created = await create.mutateAsync(values);
+      create.reset?.();
       onCreated(created);
     } catch {
       /* Keep values and show the mutation error for retry. */

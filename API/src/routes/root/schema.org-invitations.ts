@@ -71,7 +71,7 @@ export const orgInvitationEndpoints: EndpointSchema[] = [
       'email?': 'string — member-initiated variant (required instead of invites)',
       'name?': 'string — member-initiated variant',
       'teamRole?':
-        'string — member-initiated variant. Validated against org_features.team_roles (default owner|admin|member); owner is never invitable and is rejected with the generic 400. At most one actionable invite (not accepted/declined/revoked, approval not denied) exists per team + lowercased email — inviting an address that already holds one replaces it and reports resent_existing',
+        'string — member-initiated variant. Validated against org_features.team_roles (default owner|admin|member); owner is never invitable and is rejected with the generic 400. At most one actionable invite (not accepted/declined/revoked, approval not denied) exists per team + lowercased email — backend and manager invites replace an existing actionable invite (backend reports resent_existing); non-manager member invites only replace their own pending-approval invite for the same role and otherwise return the generic ok without altering an existing actionable invite',
     },
     response: {
       results:

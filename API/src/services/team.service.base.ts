@@ -1,7 +1,9 @@
+import type { Prisma } from '@prisma/client';
 import type { ClientConfig } from './config.service.js';
 import { getEnv } from '../config/env.js';
 import { getPrisma } from '../db/prisma.js';
 import { AppError } from '../utils/errors.js';
+import { activeTeamAuthorityWhere } from './organisation-team-authority.service.js';
 import {
   resolveRoleGrants,
   resolveTeamRoleVocabulary,
@@ -380,6 +382,25 @@ export async function resolveAndAuthorizeTeamOrg(
   }
 
   return org;
+}
+
+export function visibleTeamWhere(actorUserId: string | undefined): Prisma.TeamWhereInput {
+  if (!actorUserId) return {};
+  return {
+    OR: [
+      { NOT: { joinPolicy: 'HIDDEN' } },
+      { members: { some: { userId: actorUserId, status: 'ACTIVE' } } },
+      {
+        AND: [activeTeamAuthorityWhere(actorUserId)],
+        org: {
+          OR: [
+            { ownerId: actorUserId },
+            { members: { some: { userId: actorUserId, status: 'ACTIVE', role: { in: ['owner', 'admin'] } } } },
+          ],
+        },
+      },
+    ],
+  };
 }
 
 export {

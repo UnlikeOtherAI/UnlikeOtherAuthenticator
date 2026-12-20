@@ -48,13 +48,17 @@ function binding(resource: BillingSmsNumberResource, product: string, credential
 }
 
 export async function readSmsNumber(input: { product: string; resource_id: string;
-  credential: VerifiedBillingAppKey }, deps: SmsNumberDependencies): Promise<BillingSmsNumberV1> {
+  credential: VerifiedBillingAppKey; expectedOrganisationId?: string;
+  subject?: { teamId?: string | null; userId?: string } }, deps: SmsNumberDependencies): Promise<BillingSmsNumberV1> {
   const prisma = deps.prisma ?? getAdminPrisma();
   const resource = await runBillingSerializableTransaction(prisma, async (tx) => {
     await lockSmsCredential(tx, input.credential);
     const row = await tx.billingSmsNumberResource.findUnique({ where: { id: input.resource_id } });
     if (!row) throw new AppError('NOT_FOUND', 404, 'BILLING_SMS_RESOURCE_NOT_FOUND');
     binding(row, input.product, input.credential);
+    if (input.expectedOrganisationId && row.orgId !== input.expectedOrganisationId) {
+      throw new AppError('NOT_FOUND', 404, 'BILLING_SMS_RESOURCE_NOT_FOUND');
+    }
     return row;
   }, 'BILLING_SMS_RESOURCE_RETRY_EXHAUSTED');
   const quote = await prisma.billingSmsQuote.findUniqueOrThrow({ where: { id: resource.quoteId } });
@@ -81,8 +85,10 @@ export async function readSmsNumber(input: { product: string; resource_id: strin
         current.currentPeriodEnd.getTime() > (deps.now?.() ?? new Date()).getTime());
       if (authorized && refreshed.remote) {
         await prisma.$transaction(tx => assertNessieSeatUsage(tx, { product: input.product,
-          serviceId: resource.serviceId, organisationId: resource.orgId, teamId: null }));
-        await assertNessieCardOnFile({ product: input.product, organisationId: resource.orgId, teamId: null },
+          serviceId: resource.serviceId, organisationId: resource.orgId,
+          teamId: input.subject?.teamId ?? null, userId: input.subject?.userId }));
+        await assertNessieCardOnFile({ product: input.product, organisationId: resource.orgId,
+          teamId: input.subject?.teamId ?? null },
           prisma, { collection: { account, stripe, stripeCollectionEnabled: true } });
         const latestId = stripeExternalId(refreshed.remote.latest_invoice);
         if (!latestId) authorized = false;
@@ -135,7 +141,13 @@ export async function beginSmsNumber(input: { request: BillingSmsNumberBeginRequ
   const viewer = await resolveBillingFundingViewer(subject, { prisma });
   assertCanManageRecurringAddonScope(viewer, 'ORGANISATION');
   const existing = await prisma.billingSmsNumberResource.findUnique({ where: { id: input.request.resource_id } });
-  if (!existing) {
+  if (existing) {
+    binding(existing, input.request.product, input.credential);
+    if (existing.orgId !== input.request.organisation_id || existing.quoteId !== input.request.quote_id ||
+        existing.phoneNumber !== input.request.phone_number) {
+      throw new AppError('BAD_REQUEST', 409, 'BILLING_SMS_RESOURCE_BINDING_CONFLICT');
+    }
+  } else {
     const quote = await prisma.billingSmsQuote.findFirst({ where: { id: input.request.quote_id,
       serviceId: input.credential.service.id, orgId: input.request.organisation_id, direction: 'monthly',
       expiresAt: { gt: deps.now?.() ?? new Date() } }, select: { country: true, numberType: true } });
@@ -200,12 +212,14 @@ export async function beginSmsNumber(input: { request: BillingSmsNumberBeginRequ
       offerId: offer.id, state: 'payment_required' } });
   }, 'BILLING_SMS_RESOURCE_RETRY_EXHAUSTED');
   const status = await readSmsNumber({ product: input.request.product, resource_id: resource.id,
-    credential: input.credential }, deps);
+    credential: input.credential, expectedOrganisationId: input.request.organisation_id,
+    subject: { teamId: input.request.team_id, userId: input.request.user_id } }, deps);
   if (status.state !== 'payment_required' || status.checkout_url) return status;
   if (!resource.offerId) throw new AppError('SERVICE_UNAVAILABLE', 503, 'BILLING_SMS_OFFER_UNAVAILABLE');
   await createRecurringAddonCheckout({ request: { ...subject, offerId: resource.offerId },
     actorToken: input.actorToken, credential: input.credential, endpoint: '/billing/v1/sms/numbers/begin' },
   { prisma, stripe, stripeLivemode: livemode });
   return readSmsNumber({ product: input.request.product, resource_id: resource.id,
-    credential: input.credential }, deps);
+    credential: input.credential, expectedOrganisationId: input.request.organisation_id,
+    subject: { teamId: input.request.team_id, userId: input.request.user_id } }, deps);
 }

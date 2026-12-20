@@ -64,12 +64,21 @@ export function registerOAuthAuthorizeRoute(app: FastifyInstance): void {
 
       validatePublicScopes(q.scope, client.scopes);
       const config = buildMcpClientConfig(client.redirectUris, client.nativeApp);
+      const sanitizedSearch = new URLSearchParams();
+      if (q.response_type) sanitizedSearch.set('response_type', q.response_type);
+      sanitizedSearch.set('client_id', q.client_id);
+      sanitizedSearch.set('redirect_uri', q.redirect_uri);
+      sanitizedSearch.set('code_challenge', q.code_challenge);
+      sanitizedSearch.set('code_challenge_method', q.code_challenge_method);
+      if (q.state !== undefined) sanitizedSearch.set('state', q.state);
+      if (q.scope !== undefined) sanitizedSearch.set('scope', q.scope);
+      if (q.resource !== undefined) sanitizedSearch.set('resource', q.resource);
       const html = await renderAuthEntrypointHtml({
         config,
         // Sentinel in place of a client config_url; the UI's MCP mode keys off the
         // client_id present in the initial search and posts to /oauth/login.
         configUrl: 'urn:uoa:mcp',
-        requestUrl: request.raw.url ?? '',
+        requestUrl: `/oauth/authorize?${sanitizedSearch.toString()}`,
         cspNonce: reply.cspNonce?.script,
       });
       sendAuthHtml(reply, html);

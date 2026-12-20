@@ -226,6 +226,7 @@ function IntegrationDecisionControls({
   const [revealCredentials, setRevealCredentials] = useState<IntegrationClaimCredentials | null>(null);
 
   const acceptMutation = useMutation({
+    gcTime: 0,
     mutationFn: (input: {
       label?: string;
       clientSecret?: string;
@@ -238,6 +239,7 @@ function IntegrationDecisionControls({
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ['admin'] }),
   });
   const resendMutation = useMutation({
+    gcTime: 0,
     mutationFn: (deliveryMode: IntegrationClaimDeliveryMode) =>
       adminService.resendIntegrationClaim(detail.id, deliveryMode),
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ['admin'] }),
@@ -274,6 +276,7 @@ function IntegrationDecisionControls({
       'The secret will be shown once in this admin. Copy it now; closing the dialog without saving it requires a rotate.',
       async () => {
         const result = await resendMutation.mutateAsync('reveal');
+        resendMutation.reset();
         if (result.credentials) setRevealCredentials(result.credentials);
       },
     );
@@ -312,6 +315,7 @@ function IntegrationDecisionControls({
         onClose={() => setShowAccept(false)}
         onSubmit={async (input) => {
           const result = await acceptMutation.mutateAsync(input);
+          acceptMutation.reset();
           setShowAccept(false);
           if (input.deliveryMode === 'reveal' && result.credentials) {
             setRevealCredentials(result.credentials);

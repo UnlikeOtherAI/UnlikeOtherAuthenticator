@@ -40,6 +40,10 @@ vi.mock('../../src/services/config.service.js', async () => {
   return {
     ...actual,
     verifyConfigJwtSignature: (...args: unknown[]) => verifyConfigJwtSignatureMock(...args),
+    verifyConfigJwtSignatureWithKeyDomain: async (...args: unknown[]) => ({
+      payload: await verifyConfigJwtSignatureMock(...args),
+      keyDomain: null,
+    }),
     validateConfigFields: (...args: unknown[]) => validateConfigFieldsMock(...args),
     assertConfigDomainMatchesConfigUrl: (...args: unknown[]) =>
       assertConfigDomainMatchesConfigUrlMock(...args),

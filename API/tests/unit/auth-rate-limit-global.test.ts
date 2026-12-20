@@ -105,6 +105,7 @@ async function globalKeys(): Promise<Record<string, LimiterCase>> {
   const keys = await import('../../src/routes/auth/rate-limit-keys.js');
   const cases: Record<string, LimiterCase> = {
     loginRateLimiter: { globalKey: 'auth:login:global' },
+    oauthLoginRateLimiter: { globalKey: 'oauth:login:global' },
     registerRateLimiter: { globalKey: 'auth:register:global' },
     authStartRateLimiter: { globalKey: 'auth:start:global' },
     verifyCodeRateLimiter: { globalKey: 'auth:verify-code:global' },

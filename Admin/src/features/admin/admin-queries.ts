@@ -124,6 +124,7 @@ export function useUsersQuery(deletionRequested = false) {
 export function useCreateUserMutation() {
   const queryClient = useQueryClient();
   return useMutation({
+    gcTime: 0,
     mutationFn: adminService.createUser,
     onSuccess: () => { void queryClient.invalidateQueries({ queryKey: ['admin'] }); },
   });

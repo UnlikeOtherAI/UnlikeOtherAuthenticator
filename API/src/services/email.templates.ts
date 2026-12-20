@@ -247,8 +247,8 @@ export function buildTeamInviteTemplate(params: {
   const invitee = cleanInviteDisplayName(params.inviteeName);
   const greeting = invitee ? `Hi ${invitee},` : null;
   const subject = invitation.replace(/\.$/, '');
-  const product = theme.logoAlt?.trim() || null;
-  const team = cleanInviteDisplayName(params.teamName) ?? params.teamName.trim();
+  const product = cleanInviteDisplayName(theme.logoAlt);
+  const team = cleanInviteDisplayName(params.teamName) ?? 'team';
   // Mail filters weigh who a message says it is from: the display name names the product and the
   // team, and the footer ties the product to the unlikeotherai.com sending domain.
   const fromName = product ? `${product} - join team ${team}` : `Join team ${team}`;
@@ -282,7 +282,7 @@ export function buildTeamInviteTemplate(params: {
   const html = buildEmailHtml({
     theme,
     subject,
-    heading: `Join ${params.teamName}`,
+    heading: `Join ${team}`,
     body: greeting ? `${greeting} ${invitation}` : invitation,
     bodyHtml,
     buttonLabel: 'Accept invitation',
@@ -306,24 +306,27 @@ export function buildAccessRequestNotificationTemplate(params: {
   theme?: Partial<EmailTheme>;
 }): EmailTemplate {
   const theme = resolveTheme(params.theme);
-  const requester = params.requesterName?.trim()
-    ? `${params.requesterName.trim()} <${params.requesterEmail}>`
+  const cleanedName = cleanInviteDisplayName(params.requesterName);
+  const teamName = cleanInviteDisplayName(params.teamName) ?? 'team';
+  const organisationName = cleanInviteDisplayName(params.organisationName) ?? 'organisation';
+  const requester = cleanedName
+    ? `${cleanedName} <${params.requesterEmail}>`
     : params.requesterEmail;
-  const subject = `${requester} requested access to ${params.teamName}`;
+  const subject = `${requester} requested access to ${teamName}`;
   const text = [
     'Access request received',
     '',
-    `${requester} requested access to ${params.teamName} on ${params.organisationName}.`,
+    `${requester} requested access to ${teamName} on ${organisationName}.`,
     'Review the request here:',
     params.reviewUrl,
   ].join('\n');
-  const bodyText = `${requester} requested access to ${params.teamName} on ${params.organisationName}.`;
+  const bodyText = `${requester} requested access to ${teamName} on ${organisationName}.`;
   const html = buildEmailHtml({
     theme,
     subject,
     heading: 'Access request received',
     body: bodyText,
-    bodyHtml: `${escapeHtml(requester)} requested access to ${escapeHtml(params.teamName)} on ${escapeHtml(params.organisationName)}.`,
+    bodyHtml: `${escapeHtml(requester)} requested access to ${escapeHtml(teamName)} on ${escapeHtml(organisationName)}.`,
     buttonLabel: 'Review request',
     buttonUrl: params.reviewUrl,
     minutes: 0,

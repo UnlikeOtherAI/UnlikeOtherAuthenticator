@@ -5,8 +5,6 @@ import { runInTransaction } from '../db/tenant-context.js';
 import { AppError } from '../utils/errors.js';
 import { resolveTeamCreatorTeamRole } from './role-grants.js';
 import { lockOrganisationMemberships } from './organisation-membership-lock.service.js';
-import { activeTeamAuthorityWhere } from './organisation-team-authority.service.js';
-
 import {
   assertDatabaseEnabled,
   deriveUniqueTeamSlug,
@@ -22,6 +20,7 @@ import {
   toListLimit,
   toTeamMemberRecord,
   toTeamRecord,
+  visibleTeamWhere,
   type CursorList,
   type OrgActorProvenance,
   type OrgServiceDeps,
@@ -75,21 +74,7 @@ export async function listTeams(
   const rows = await prisma.team.findMany({
     where: {
       orgId: org.id, lifecycleStatus: 'ACTIVE',
-      // HIDDEN teams are excluded from any org-MEMBER-visible listing unless the caller is already
-      // an ACTIVE member of that specific team (design §4.6) — invite-only discovery is preserved.
-      // That is a discovery rule between members of one team. In backend mode the caller is
-      // the domain itself, which already owns every row here, so there is nothing to hide from it
-      // and no `actorUserId` to key the exception on.
-      ...(actorUserId
-        ? {
-            OR: [
-              { NOT: { joinPolicy: 'HIDDEN' } },
-              { members: { some: { userId: actorUserId, status: 'ACTIVE' } } },
-              { AND:[activeTeamAuthorityWhere(actorUserId)],org:{OR:[{ownerId:actorUserId},
-                {members:{some:{userId:actorUserId,status:'ACTIVE',role:{in:['owner','admin']}}}}]} },
-            ],
-          }
-        : {}),
+      ...visibleTeamWhere(actorUserId),
     },
     // Total order: `createdAt` alone is not unique (TIMESTAMP(3) ties are
     // routine for bulk creation, restores and backfills), and Prisma resolves a
@@ -170,17 +155,23 @@ export async function createTeam(
     if (teamCount >= maxTeams) {
       throw new AppError('BAD_REQUEST', 400);
     }
+    // Archive clears isDefault; DISABLED preserves it so reactivation never creates duplicate defaults.
+    const hasDefault =
+      (await tx.team.count({ where: { orgId: org.id, lifecycleStatus: { not: 'DELETED' }, isDefault: true } })) > 0;
 
+    const reservedLabels = params.config.hostnames?.reserved_labels;
     const slug = params.slug
       ? await ensureAvailableTeamSlug({
           orgId: org.id,
           prisma: tx,
           slug: params.slug,
+          reservedLabels,
         })
       : await deriveUniqueTeamSlug({
           orgId: org.id,
           prisma: tx,
           name,
+          reservedLabels,
         });
 
     try {
@@ -189,7 +180,7 @@ export async function createTeam(
           orgId: org.id,
           name,
           slug,
-          isDefault:teamCount===0,
+          isDefault: !hasDefault,
           ...(description === undefined ? {} : { description }),
           ...(joinPolicy === undefined ? {} : { joinPolicy }),
         },
@@ -267,6 +258,7 @@ export async function getTeam(
     where: {
       id: params.teamId,
       orgId: org.id, lifecycleStatus: 'ACTIVE',
+      ...visibleTeamWhere(actorUserId),
     },
     select: {
       ...TEAM_SELECT,
@@ -374,7 +366,7 @@ export async function updateTeam(
   });
 
   const existing = await prisma.team.findFirst({
-    where: { id: params.teamId, orgId: org.id },
+    where: { id: params.teamId, orgId: org.id, lifecycleStatus: 'ACTIVE' },
     select: { id: true, slug: true },
   });
   if (!existing) {
@@ -387,6 +379,7 @@ export async function updateTeam(
       prisma,
       slug: params.slug,
       existingSlugToIgnore: existing.slug,
+      reservedLabels: params.config.hostnames?.reserved_labels,
     });
   }
 

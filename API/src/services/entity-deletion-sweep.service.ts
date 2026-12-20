@@ -36,12 +36,22 @@ export async function eraseOperationalIdentity(tx: PrismaClient, userId: string,
     }
     await tx.historicalIdentityReference.createMany({ data: [...domains].map(domain => ({ userId, domain })), skipDuplicates: true });
   } else await tx.historicalIdentityReference.deleteMany({ where: { userId } });
+  const now = new Date();
   await tx.authorizationCode.deleteMany({ where: { userId } });
   await tx.machineBrowserSession.deleteMany({ where: { subject: userId } });
   await tx.verificationToken.deleteMany({ where: { OR: [{ userId }, ...(user.userKey ? [{ userKey: user.userKey }] : [])] } });
   await tx.refreshToken.deleteMany({ where: { userId } });
   await tx.nativeOAuthFlow.deleteMany({ where: { userId } });
   await tx.debugLoginGrant.deleteMany({ where: { userId } });
+  if (mode === 'ERASE_REFERENCE') {
+    await tx.agentConnectionGrant.deleteMany({ where: { subjectId: userId } });
+  } else {
+    await tx.agentConnectionGrant.updateMany({ where: { subjectId: userId, revokedAt: null }, data: { revokedAt: now } });
+  }
+  await tx.salesResearchJobGrant.updateMany({ where: { subjectId: userId, revokedAt: null }, data: { revokedAt: now } });
+  await tx.billingJobComputeRenewal.updateMany({ where: { subjectId: userId, revokedAt: null }, data: { revokedAt: now } });
+  await tx.billingSmsDispatchGrant.updateMany({ where: { userId, revokedAt: null }, data: { revokedAt: now } });
+  await tx.billingVoiceGrant.updateMany({ where: { userId, revokedAt: null }, data: { revokedAt: now } });
   await tx.authIdentity.deleteMany({ where: { userId } });
   await tx.telephoneSmsAdmission.deleteMany({ where: { subjectId: userId } });
   await tx.telephoneLookup.deleteMany({ where: { admittedSubjectId: userId } });

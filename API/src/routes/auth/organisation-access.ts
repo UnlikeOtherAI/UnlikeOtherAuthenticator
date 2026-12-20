@@ -21,6 +21,7 @@ import { createEnterpriseDomain, verifyEnterpriseDomain, revokeEnterpriseDomain,
 import { enterpriseReadiness } from '../../services/org-sso-policy.service.js';
 import { revokeEnterpriseScope, lockEnterpriseOutbox } from '../../services/org-sso-revocation.service.js';
 import { startEnterpriseTest } from '../../services/org-sso-flow.service.js';
+import { randomEnterpriseValue } from '../../services/org-sso-oidc.service.js';
 import { renderAuthEntrypointHtml, sendAuthHtml } from '../../services/auth-ui.service.js';
 import { readAdminConfigJwt } from '../../services/admin-auth-config.service.js';
 import { validateConfigFields } from '../../services/config.service.js';
@@ -83,9 +84,10 @@ export function registerOrganisationAccessRoutes(app: FastifyInstance): void {
   app.post(`${base}/sso/connections/:id/test`, { preHandler: [requireSameOriginBrowserRequest, limiter] }, async (request, reply) => {
     const { id } = Params.parse(request.params);
     const { revision } = z.object({ revision: z.number().int().positive() }).strict().parse(request.body);
-    const browser = request.cookies[MANAGEMENT_COOKIE] ?? '';
-    const started = await mutation(request, (session, tx) => startEnterpriseTest(session, id, revision, browser, tx));
-    reply.setCookie(`uoa_sso_${started.flow_id}`, browser, { path: '/sso', httpOnly: true,
+    // Use a dedicated per-flow browser nonce so the SameSite=Strict management cookie is never copied to SameSite=None.
+    const flowBrowser = randomEnterpriseValue();
+    const started = await mutation(request, (session, tx) => startEnterpriseTest(session, id, revision, flowBrowser, tx));
+    reply.setCookie(`uoa_sso_${started.flow_id}`, flowBrowser, { path: '/sso', httpOnly: true,
       secure: true, sameSite: 'none', expires: new Date(started.expires_at) });
     return reply.header('Cache-Control', 'no-store').send(started);
   });

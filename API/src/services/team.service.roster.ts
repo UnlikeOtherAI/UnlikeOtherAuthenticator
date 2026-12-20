@@ -22,6 +22,7 @@ import {
   resolveAndAuthorizeTeamOrg,
   resolveOrgActor,
   toListLimit,
+  visibleTeamWhere,
   type OrgActorProvenance,
   type OrgServiceDeps,
   type OrgServicePrisma,
@@ -160,7 +161,7 @@ async function resolveTeamRosterAccess(
     actorUserId: params.actorUserId,
   });
   const team = await prisma.team.findFirst({
-    where: { id: params.teamId, orgId: org.id },
+    where: { id: params.teamId, orgId: org.id, lifecycleStatus: 'ACTIVE', ...visibleTeamWhere(params.actorUserId) },
     select: { id: true },
   });
   if (!team) throw new AppError('NOT_FOUND', 404);
@@ -170,7 +171,7 @@ async function resolveTeamRosterAccess(
 
 async function teamRosterPermissions(
   prisma: OrgServicePrisma,
-  params: { orgId: string; teamId: string; actorUserId: string | undefined; config: ClientConfig },
+  params: { orgId: string; teamId: string; actorUserId: string | undefined; config: ClientConfig; agentGrantReadOnly?: boolean },
 ): Promise<TeamRosterPermissions> {
   const teamRoleOptions = resolveTeamRoleVocabulary(params.config).filter((role) => role !== 'owner');
   // Backend mode is intentionally true here: the domain pairing is the actor and
@@ -187,6 +188,16 @@ async function teamRosterPermissions(
   }
 
   const canManage = await hasTeamCapability(prisma, 'members.manage', params);
+  if (params.agentGrantReadOnly) {
+    return {
+      addMember: false,
+      changeMemberRole: false,
+      removeMember: false,
+      viewMemberEmail: canManage,
+      searchMemberCandidates: false,
+      teamRoleOptions: [],
+    };
+  }
   return {
     addMember: canManage,
     changeMemberRole: canManage,
@@ -211,6 +222,7 @@ export async function listTeamMembers(
     direction?: RosterDirection;
     status?: MembershipStatus | 'all';
     subjectIds?: string[];
+    agentGrantReadOnly?: boolean;
   },
   deps?: OrgServiceDeps,
 ): Promise<TeamRosterPage> {
@@ -230,6 +242,7 @@ export async function listTeamMembers(
     teamId: team.id,
     actorUserId,
     config: params.config,
+    agentGrantReadOnly: params.agentGrantReadOnly,
   });
 
   const limit = toListLimit(params.limit);
@@ -349,6 +362,7 @@ export async function findTeamMemberCandidates(
     orgId: org.id,
     status: 'ACTIVE' as const,
     user: {
+      lifecycleStatus: 'ACTIVE' as const,
       AND: [
         {
           OR: [

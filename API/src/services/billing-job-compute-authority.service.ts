@@ -4,6 +4,8 @@ import { resolveConfidentialDelegationForSource } from './confidential-delegatio
 import { getActiveClientOrgContext } from './org-context.service.js';
 import { lockProductTeamPolicyShared } from './product-team-policy-lock.service.js';
 import { deny, type Grant } from './billing-job-compute-identity.js';
+import { isActiveUser } from './entity-lifecycle.service.js';
+import { assertProductParticipation } from './product-participation.service.js';
 
 export const RECIPIENT_ORIGIN = 'https://api.deepwater.live';
 export const RECIPIENT_PRODUCT = 'deepwater';
@@ -20,6 +22,14 @@ export async function assertCurrentGrantAuthority(
   await lockAndAssertAuthenticationEpochShared({ userId: row.subjectId,
     domain: row.identityDomain, credentialEpoch: row.tokenVersion }, { prisma: tx });
   await lockProductTeamPolicyShared(tx);
+  const domainsToVerify = new Set([
+    row.identityDomain,
+    row.originSourceDomain,
+    new URL(RECIPIENT_ORIGIN).hostname,
+  ]);
+  for (const participantDomain of domainsToVerify) {
+    await assertProductParticipation(tx, row.subjectId, participantDomain);
+  }
   const activeOriginKey = await tx.$queryRaw<Array<{ id: string }>>(Prisma.sql`
     SELECT id FROM billing_ledger_runtime_keys
     WHERE id = ${row.originRuntimeKeyId} AND revoked_at IS NULL FOR SHARE`);
@@ -37,7 +47,7 @@ export async function assertCurrentGrantAuthority(
   await tx.$queryRaw(Prisma.sql`SELECT id FROM team_members
     WHERE team_id = ${row.teamId} AND user_id = ${row.subjectId} FOR SHARE`);
   const [user, role, orgMember, team, currentKey] = await Promise.all([
-    tx.user.findUnique({ where: { id: row.subjectId }, select: { email: true, lifecycleStatus: true } }),
+    tx.user.findUnique({ where: { id: row.subjectId }, select: { email: true, lifecycleStatus: true, accountExpiresAt: true } }),
     tx.domainRole.findUnique({ where: { domain_userId: { domain: row.identityDomain,
       userId: row.subjectId } }, select: { role: true } }),
     tx.orgMember.findUnique({ where: { orgId_userId: { orgId: row.orgId,
@@ -50,7 +60,7 @@ export async function assertCurrentGrantAuthority(
       select: { revokedAt: true, ledgerAudience: true, sourceDomain: true,
         service: { select: { identifier: true, active: true } } } }),
   ]);
-  if (!user || user.lifecycleStatus !== 'ACTIVE' || !user.email || !role
+  if (!user || !isActiveUser(user) || !user.email || !role
     || orgMember?.status !== MembershipStatus.ACTIVE || !team
     || !currentKey || currentKey.revokedAt || !currentKey.service.active
     || currentKey.service.identifier !== row.originProduct

@@ -111,10 +111,10 @@ export async function buildFirstLoginBlock(
     prisma.teamInvite.findMany({
       where: {
         email: requireIdentityEmail(user.email),
-        org: { domain },
         // Task 3/4 (design §4.7): expired invites and invites awaiting member-invite approval are
         // not yet real pending invites for the invitee — excluded from every pending-invite surface.
         ...pendingInviteStatusWhere({ now }),
+        org: { domain, lifecycleStatus: 'ACTIVE' },
       },
       select: {
         id: true,

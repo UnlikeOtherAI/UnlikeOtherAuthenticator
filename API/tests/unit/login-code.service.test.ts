@@ -115,7 +115,12 @@ describe('login-code.service', () => {
       );
 
       expect(prisma.verificationToken.updateMany).toHaveBeenCalledWith({
-        where: { userKey: 'jane@example.com', type: 'LOGIN_CODE', usedAt: null },
+        where: {
+          userKey: 'jane@example.com',
+          type: 'LOGIN_CODE',
+          configUrl: 'https://client.example.com/auth-config',
+          usedAt: null,
+        },
         data: { usedAt: new Date('2026-03-01T00:00:00.000Z') },
       });
       expect(prisma.verificationToken.create).toHaveBeenCalledWith({

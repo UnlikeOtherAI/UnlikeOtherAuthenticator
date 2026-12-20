@@ -1,3 +1,4 @@
+import { createHmac } from 'node:crypto';
 import { getEnv } from '../config/env.js';
 import type { EmailTheme } from './email.templates.js';
 import {
@@ -83,10 +84,14 @@ async function dispatchEmail(message: EmailMessage, options?: { swallowFailures?
   } catch (err) {
     // Brief 11 / 13: never leak specifics. Email sending failures should not reveal anything to users.
     // Avoid logging bearer links/tokens; include only minimal metadata.
+    const loggedTo =
+      env.NODE_ENV === 'production'
+        ? `hmac-sha256:${createHmac('sha256', env.SHARED_SECRET).update(message.to, 'utf8').digest('hex').slice(0, 12)}...`
+        : message.to;
     getAppLogger().error(
       {
         provider: provider.name,
-        to: message.to,
+        to: loggedTo,
         subject: message.subject,
         ...toSafeErrorContext(err),
       },
@@ -334,13 +339,10 @@ export async function sendRawEmail(params: {
   replyTo?: string | null;
 }): Promise<void> {
   const env = getEnv();
-  const from = params.fromName?.trim()
-    ? `"${params.fromName.trim().replace(/"/g, '\\"')}" <${params.from}>`
-    : params.from;
-
   await dispatchEmail({
     to: params.to,
-    from,
+    from: params.from,
+    fromName: params.fromName?.trim() || undefined,
     replyTo: params.replyTo ?? env.EMAIL_REPLY_TO,
     subject: params.subject,
     text: params.text,

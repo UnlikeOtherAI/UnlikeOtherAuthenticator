@@ -11,11 +11,25 @@ import { useTranslation } from '../i18n/use-translation.js';
  * (which hands off to the OS app without unloading this tab) and tell the user they can close
  * the window, with a manual button as a fallback for browsers that suppress the auto-launch.
  */
+const BLOCKED_HANDOFF_SCHEMES = new Set(['javascript:', 'data:', 'vbscript:', 'blob:', 'file:']);
+
+function parseSafeHandoffTarget(raw: string | null): URL | null {
+  if (!raw) return null;
+  try {
+    const parsed = new URL(raw);
+    if (BLOCKED_HANDOFF_SCHEMES.has(parsed.protocol.toLowerCase())) return null;
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
 export function SignedInPage(): React.JSX.Element {
   const { classNames } = useTheme();
   const { t } = useTranslation();
-  const target = usePopup().handoffTarget;
-  const cancelled = target ? new URL(target).searchParams.has('error') : false;
+  const parsedTarget = parseSafeHandoffTarget(usePopup().handoffTarget);
+  const target = parsedTarget?.toString() ?? null;
+  const cancelled = parsedTarget ? parsedTarget.searchParams.has('error') : false;
 
   useEffect(() => {
     if (target && typeof window !== 'undefined') {

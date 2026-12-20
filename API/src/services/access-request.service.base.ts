@@ -127,7 +127,7 @@ export async function resolveConfiguredAccessTarget(params: {
   );
 
   const team = await params.prisma.team.findFirst({
-    where: { id: params.teamId, orgId: org.id },
+    where: { id: params.teamId, orgId: org.id, lifecycleStatus: 'ACTIVE' },
     select: { id: true },
   });
   if (!team) throw new AppError('NOT_FOUND', 404);
@@ -172,6 +172,7 @@ export async function resolveAccessTarget(params: {
     where: {
       id: teamId,
       orgId: org.id,
+      lifecycleStatus: 'ACTIVE',
     },
     select: {
       id: true,
