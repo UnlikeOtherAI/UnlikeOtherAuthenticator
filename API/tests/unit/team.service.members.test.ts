@@ -198,7 +198,7 @@ describe('Team service: members', () => {
 
     expect(result).toEqual({ removed: true });
     expect(prisma.teamMember.count).toHaveBeenCalledWith({
-      where: { userId: 'u-target', team: { orgId: 'org-1' }, status: 'ACTIVE' },
+      where: { userId: 'u-target', team: { orgId: 'org-1', lifecycleStatus: 'ACTIVE' }, status: 'ACTIVE' },
     });
     expect(prisma.teamMember.delete).not.toHaveBeenCalled();
     expect(prisma.teamMember.update).toHaveBeenCalledWith({

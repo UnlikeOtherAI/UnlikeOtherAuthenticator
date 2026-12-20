@@ -315,28 +315,35 @@ export async function declineTeamInviteForUser(params: {
   userId: string;
   config: ClientConfig;
   now: Date;
+  skipOrgReach?: boolean;
 }): Promise<void> {
-  const policy = await resolveProductTeamPolicy(
-    { domain: params.config.domain },
-    { prisma: params.prisma as unknown as ProductTeamPolicyPrisma },
-  );
-  const invite = await params.prisma.teamInvite.findFirst({
-    where: {
-      AND: [
-        { id: params.teamInviteId },
-        inviteOrgReach({ userId: params.userId, domain: params.config.domain, policy }),
-      ],
-    },
-    select: {
-      id: true,
-      email: true,
-      acceptedAt: true,
-      declinedAt: true,
-      revokedAt: true,
-      expiresAt: true,
-      approvalStatus: true,
-    },
-  });
+  const inviteSelect = {
+    id: true,
+    email: true,
+    acceptedAt: true,
+    declinedAt: true,
+    revokedAt: true,
+    expiresAt: true,
+    approvalStatus: true,
+  } as const;
+  const invite = params.skipOrgReach
+    ? await params.prisma.teamInvite.findUnique({ where: { id: params.teamInviteId }, select: inviteSelect })
+    : await params.prisma.teamInvite.findFirst({
+        where: {
+          AND: [
+            { id: params.teamInviteId },
+            inviteOrgReach({
+              userId: params.userId,
+              domain: params.config.domain,
+              policy: await resolveProductTeamPolicy(
+                { domain: params.config.domain },
+                { prisma: params.prisma as unknown as ProductTeamPolicyPrisma },
+              ),
+            }),
+          ],
+        },
+        select: inviteSelect,
+      });
 
   if (!invite || invite.revokedAt || invite.acceptedAt || invite.approvalStatus === 'PENDING') {
     throw new AppError('BAD_REQUEST', 400);

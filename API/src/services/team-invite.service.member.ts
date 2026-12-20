@@ -400,9 +400,6 @@ export async function denyInvite(
 
   const org = await resolveOrganisation(prisma, { orgId: params.orgId });
   const invite = await findOrgInviteOrThrow({ prisma, orgId: org.id, inviteId: params.inviteId });
-  if (invite.team.lifecycleStatus !== 'ACTIVE' || invite.org.lifecycleStatus !== 'ACTIVE') {
-    throw new AppError('BAD_REQUEST', 400);
-  }
 
   // Shared policy: only an unresolved invite still awaiting approval. A revoked, declined or
   // accepted invite already carries its terminal state and denying it after the fact would

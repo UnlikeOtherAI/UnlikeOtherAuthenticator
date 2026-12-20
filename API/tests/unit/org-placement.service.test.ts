@@ -47,7 +47,7 @@ describe('org-placement.service', () => {
     expect(result).toEqual({ status: 'placed', orgId: 'org-1', teamId: 'team-1' });
     expect(prisma.organisation.findUnique).toHaveBeenCalledTimes(1);
     expect(prisma.team.findFirst).toHaveBeenCalledWith({
-      where: { id: 'team-1', orgId: 'org-1' },
+      where: { id: 'team-1', orgId: 'org-1', lifecycleStatus: 'ACTIVE' },
       select: { id: true },
     });
     expect(txOrgMemberCreate).toHaveBeenCalledWith({
@@ -99,7 +99,7 @@ describe('org-placement.service', () => {
 
     expect(result).toEqual({ status: 'placed', orgId: 'org-1', teamId: 'default-team' });
     expect(prisma.team.findFirst).toHaveBeenCalledWith({
-      where: { orgId: 'org-1', isDefault: true },
+      where: { orgId: 'org-1', isDefault: true, lifecycleStatus: 'ACTIVE' },
       select: { id: true },
     });
     expect(txTeamMemberCreate).toHaveBeenCalledWith({

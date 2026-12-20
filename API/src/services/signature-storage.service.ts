@@ -34,7 +34,7 @@ export function validateSignatureStorageKey(key: string): string {
 
 export function validateDraftSignatureStorageKey(key: string): string {
   const normalized = validateSignatureStorageKey(key);
-  if (!normalized.startsWith('sources/')) {
+  if (!normalized.startsWith('sources/') && !normalized.startsWith('drafts/')) {
     throw new AppError('BAD_REQUEST', 400, 'INVALID_SIGNATURE_STORAGE_KEY');
   }
   return normalized;

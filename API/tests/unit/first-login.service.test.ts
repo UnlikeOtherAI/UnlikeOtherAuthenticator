@@ -166,9 +166,10 @@ describe('first-login.service', () => {
         acceptedAt: null,
         declinedAt: null,
         revokedAt: null,
+        team: { lifecycleStatus: 'ACTIVE' },
         approvalStatus: { in: ['NOT_REQUIRED', 'APPROVED'] },
         OR: [{ expiresAt: null }, { expiresAt: { gt: expect.any(Date) } }],
-        org: { domain: 'client.example.com' },
+        org: { domain: 'client.example.com', lifecycleStatus: 'ACTIVE' },
       },
       select: {
         id: true,

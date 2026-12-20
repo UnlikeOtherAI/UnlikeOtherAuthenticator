@@ -219,7 +219,9 @@ describe('team-invite-link.service — redemption', () => {
 
       expect(result).toEqual({ teamId: 'team-1', orgId: 'org-1' });
       expect(prisma.team.findFirst).toHaveBeenCalledWith(
-        expect.objectContaining({ where: { id: 'team-1', orgId: 'org-1' } }),
+        expect.objectContaining({
+          where: { id: 'team-1', orgId: 'org-1', lifecycleStatus: 'ACTIVE', org: { lifecycleStatus: 'ACTIVE' } },
+        }),
       );
       // Existing membership is scoped to this invite link's organisation, never the product the
       // user redeemed from or another organisation on the same origin domain.

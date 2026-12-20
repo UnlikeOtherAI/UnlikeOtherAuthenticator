@@ -32,6 +32,7 @@ describe('team invite acceptance', () => {
       id: 'user-1',
       email: 'invited@example.com',
       name: null,
+      lifecycleStatus: 'ACTIVE',
     });
     tx.user.updateMany.mockResolvedValue({ count: 1 });
     tx.orgMember.findFirst
@@ -114,6 +115,7 @@ describe('team invite acceptance', () => {
       id: 'user-1',
       email: 'invited@example.com',
       name: 'Nessie Test A',
+      lifecycleStatus: 'ACTIVE',
     });
     tx.user.updateMany.mockResolvedValue({ count: 0 });
     tx.orgMember.findFirst.mockResolvedValueOnce(null).mockResolvedValue({ id: 'org-member-1' });
@@ -157,6 +159,7 @@ describe('team invite acceptance', () => {
       id: 'user-1',
       email: 'invited@example.com',
       name: 'Invited User',
+      lifecycleStatus: 'ACTIVE',
     });
     // Another membership on this domain is deliberately irrelevant: the lookup is scoped to the
     // target organisation, where this user has no row yet.
@@ -199,7 +202,7 @@ describe('team invite acceptance', () => {
       declinedAt: null, revokedAt: null, expiresAt: null, approvalStatus: 'NOT_REQUIRED',
       org: { id: 'org-1', domain: 'client.example.com' },
     });
-    tx.user.findUnique.mockResolvedValue({ id: 'user-1', email: 'invited@example.com', name: 'Invited' });
+    tx.user.findUnique.mockResolvedValue({ id: 'user-1', email: 'invited@example.com', name: 'Invited', lifecycleStatus: 'ACTIVE' });
     tx.orgMember.findFirst.mockResolvedValue({ id: 'org-member-1', orgId: 'org-1' });
     tx.teamMember.findFirst.mockResolvedValue({ id: 'team-member-1', teamRole: 'admin' });
     tx.teamInvite.update.mockResolvedValue({ id: 'invite-1' });

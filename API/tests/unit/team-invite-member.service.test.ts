@@ -508,8 +508,8 @@ describe('invite approval workflow (Phase 4 Task 4)', () => {
       requestedByUserId: 'member-1',
       createdAt: new Date(),
       updatedAt: new Date(),
-      team: { id: 'team-1', name: 'Core Team' },
-      org: { name: 'Acme', domain: 'client.example.com' },
+      team: { id: 'team-1', name: 'Core Team', lifecycleStatus: 'ACTIVE' },
+      org: { name: 'Acme', domain: 'client.example.com', lifecycleStatus: 'ACTIVE' },
     };
     (prisma as unknown as { teamInvite: { findFirst: ReturnType<typeof vi.fn> } }).teamInvite.findFirst =
       vi.fn().mockResolvedValue(inviteRow);
