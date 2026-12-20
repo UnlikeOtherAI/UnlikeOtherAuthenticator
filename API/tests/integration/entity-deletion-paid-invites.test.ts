@@ -237,6 +237,7 @@ describe('entity deletion with paid, funded-replacement, and cross-team invitati
       const preview = await previewEntityDeletion(tx as typeof db.prisma, 'ORGANISATION', org.id, 'ERASE_REFERENCE');
       // Sibling-team unfunded invites within the same org deletion must NOT overstate retained evidence.
       expect(preview.retainedEvidence).toEqual([]);
+      await tx.organisation.update({ where: { id: org.id }, data: { lifecycleStatus: 'DELETING' } });
       await sweepDeletion(tx as typeof db.prisma, preview, false);
     });
 
@@ -316,6 +317,7 @@ describe('entity deletion with paid, funded-replacement, and cross-team invitati
       // Both Team A (root) and Team B (replacement) must appear in retained evidence.
       expect(preview.retainedEvidence.some((e) => e.scope === 'TEAM' && e.targetId === teamA.id)).toBe(true);
       expect(preview.retainedEvidence.some((e) => e.scope === 'TEAM' && e.targetId === teamB.id)).toBe(true);
+      await tx.organisation.update({ where: { id: org.id }, data: { lifecycleStatus: 'DELETING' } });
       await sweepDeletion(tx as typeof db.prisma, preview, false);
     });
 
