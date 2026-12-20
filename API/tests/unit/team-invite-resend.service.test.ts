@@ -39,6 +39,7 @@ function makeInvitePrisma() {
     team: { findFirst: vi.fn() },
     teamInvite: {
       findFirst: vi.fn(),
+      findUniqueOrThrow: vi.fn().mockResolvedValue({ issuerDomain: 'issuer.example' }),
       create: vi.fn(),
       updateMany: vi.fn(),
     },
@@ -246,6 +247,8 @@ describe('resendTeamInvite', () => {
       expect.objectContaining({
         data: expect.objectContaining({
           expiresAt: new Date('2026-02-02T00:00:00.000Z'),
+          // The replacement keeps the product that issued the original.
+          issuerDomain: 'issuer.example',
         }),
       }),
     );

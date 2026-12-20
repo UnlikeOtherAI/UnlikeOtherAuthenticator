@@ -27,7 +27,8 @@ const guestConfig = () => makeConfig({
 function invite(teamRole: string) {
   return {
     id: 'invite-1', orgId: 'org-1', teamId: 'team-1', email: 'guest@outside.example', inviteName: null,
-    teamRole, acceptedUserId: null, acceptedAt: null, declinedAt: null, revokedAt: null, expiresAt: null,
+    // Issued by another product than the organisation's own (guest-membership.ts).
+    teamRole, issuerDomain: 'nessie.example', acceptedUserId: null, acceptedAt: null, declinedAt: null, revokedAt: null, expiresAt: null,
     approvalStatus: 'NOT_REQUIRED', org: { id: 'org-1', domain: 'client.example.com' },
   };
 }
@@ -85,7 +86,8 @@ describe('accepting guest invitations', () => {
       data: { orgId: 'org-1', userId: 'user-1', role: 'guest' }, select: { id: true },
     });
     expect(m.teamMember.create).toHaveBeenCalledWith({
-      data: { teamId: 'team-1', userId: 'user-1', teamRole: 'guest' }, select: { id: true },
+      data: { teamId: 'team-1', userId: 'user-1', teamRole: 'guest', guestDomain: 'nessie.example' },
+      select: { id: true },
     });
   });
 
@@ -102,7 +104,8 @@ describe('accepting guest invitations', () => {
 
     expect(m.orgMember.create).not.toHaveBeenCalled();
     expect(m.teamMember.create).toHaveBeenCalledWith({
-      data: { teamId: 'team-1', userId: 'user-1', teamRole: 'guest' }, select: { id: true },
+      data: { teamId: 'team-1', userId: 'user-1', teamRole: 'guest', guestDomain: 'nessie.example' },
+      select: { id: true },
     });
   });
 
@@ -117,7 +120,7 @@ describe('accepting guest invitations', () => {
 
     expect(m.teamMember.create).not.toHaveBeenCalled();
     expect(m.teamMember.update).toHaveBeenCalledWith({
-      where: { id: 'team-member-1' }, data: { teamRole: 'member' }, select: { id: true },
+      where: { id: 'team-member-1' }, data: { teamRole: 'member', guestDomain: null }, select: { id: true },
     });
     expect(m.orgAuditLog.create).toHaveBeenCalledTimes(1);
   });

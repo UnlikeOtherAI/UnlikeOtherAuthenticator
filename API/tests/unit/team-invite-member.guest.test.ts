@@ -119,7 +119,10 @@ describe('guest invitations', () => {
     await expect(invite(prisma, 'guest', { clientReference: 'ref-1' })).resolves.toEqual({ status: 'ok' });
 
     expect(prisma.teamInvite.create).toHaveBeenCalledWith(expect.objectContaining({
-      data: expect.objectContaining({ teamRole: 'guest', clientReference: 'ref-1', approvalStatus: 'NOT_REQUIRED' }),
+      // The invitation records the product that issued it: the config's domain.
+      data: expect.objectContaining({
+        teamRole: 'guest', clientReference: 'ref-1', approvalStatus: 'NOT_REQUIRED', issuerDomain: 'client.example.com',
+      }),
     }));
   });
 

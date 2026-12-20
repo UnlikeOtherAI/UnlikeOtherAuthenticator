@@ -72,6 +72,7 @@ describe('team invite acceptance', () => {
         teamId: 'team-1',
         userId: 'user-1',
         teamRole: 'admin',
+        guestDomain: null,
       },
       select: { id: true },
     });

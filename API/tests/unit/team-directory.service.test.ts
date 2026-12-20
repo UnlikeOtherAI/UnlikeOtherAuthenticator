@@ -60,6 +60,7 @@ describe('team-directory service: buildSidebarTeams', () => {
         where: {
           userId: 'user-1',
           status: 'ACTIVE',
+          AND: [{ OR: [{ teamRole: { not: 'guest' } }, { guestDomain: 'acme.example.com' }] }],
           team: { lifecycleStatus: 'ACTIVE', org: { domain: 'acme.example.com', lifecycleStatus: 'ACTIVE',
             members: { some: { userId: 'user-1', status: 'ACTIVE' } } } },
         },
