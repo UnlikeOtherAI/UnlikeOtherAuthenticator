@@ -43,7 +43,9 @@ function acceptanceTx() {
     user: { findUnique: ReturnType<typeof vi.fn> };
     teamInvite: { update: ReturnType<typeof vi.fn> };
   };
-  mocked.user.findUnique.mockResolvedValue({ id: 'user-1', email: 'guest@outside.example', name: 'Guest' });
+  mocked.user.findUnique.mockResolvedValue({
+    id: 'user-1', email: 'guest@outside.example', name: 'Guest', lifecycleStatus: 'ACTIVE', accountExpiresAt: null,
+  });
   mocked.teamInvite.update.mockResolvedValue({ id: 'invite-1' });
   return tx;
 }

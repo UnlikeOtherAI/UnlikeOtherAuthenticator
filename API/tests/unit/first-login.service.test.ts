@@ -255,7 +255,13 @@ describe('first-login.service', () => {
       ],
     });
     expect(crossProductPrisma.orgMember.findMany).toHaveBeenCalledWith({
-      where: { userId: 'user-1', status: 'ACTIVE', org: { lifecycleStatus: 'ACTIVE' } },
+      where: {
+        userId: 'user-1',
+        status: 'ACTIVE',
+        org: { lifecycleStatus: 'ACTIVE' },
+        // Guest memberships stay with the domain that owns the organisation.
+        AND: [{ OR: [{ role: { not: 'guest' } }, { org: { domain: 'api.deepsignal.live' } }] }],
+      },
       select: { orgId: true, role: true },
     });
     expect(crossProductPrisma.teamMember.findMany).toHaveBeenCalledWith({
