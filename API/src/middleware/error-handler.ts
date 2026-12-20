@@ -93,7 +93,9 @@ export function registerErrorHandler(app: FastifyInstance): void {
     const error = billingFinancialAuthorityDatabaseRefusal(originalError) ?? billingModeDatabaseRefusal(originalError) ?? originalError;
     // Internal logs can contain specifics; user-facing responses must remain generic.
     if (error instanceof RateLimitError) {
-      reply.header('Retry-After', error.retryAfter);
+      if (!reply.sent && !reply.raw.headersSent) {
+        reply.header('Retry-After', error.retryAfter);
+      }
       request.log.warn({ route: request.routeOptions.url, scope: error.scope, retryAfter: error.retryAfter },
         'request rate limited');
     } else if (request.routeOptions.url === '/2fa/verify') {
@@ -102,6 +104,18 @@ export function registerErrorHandler(app: FastifyInstance): void {
         'two-factor verification failed');
     } else {
       request.log.error({ err: error }, 'request failed');
+    }
+
+    // Never attempt a second `reply.send()` after headers or the response have already been
+    // written (e.g., an error raised after `writeHead` or `res.end`): Fastify 5 logs
+    // `FST_ERR_REP_ALREADY_SENT` or throws `ERR_HTTP_HEADERS_SENT`. If headers were flushed
+    // without ending or hijacking the response, destroy the unfinished stream so the peer
+    // is not left hanging.
+    if (reply.sent || reply.raw.headersSent) {
+      if (!reply.sent && !reply.raw.writableEnded && !reply.raw.destroyed) {
+        reply.raw.destroy();
+      }
+      return;
     }
 
     // Prisma wraps a trigger's custom SQLSTATE in an unknown-request error.
