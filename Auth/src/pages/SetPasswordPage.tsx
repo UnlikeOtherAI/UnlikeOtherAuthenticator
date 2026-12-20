@@ -1,4 +1,5 @@
 import React from 'react';
+import { SignInService } from '../components/ui/SignInService.js';
 
 import { SetPasswordForm } from '../components/form/SetPasswordForm.js';
 import { useTheme } from '../hooks/use-theme.js';
@@ -10,6 +11,7 @@ export function SetPasswordPage(): React.JSX.Element {
 
   return (
     <div>
+      <SignInService />
       <h1 className={`text-balance ${classNames.title}`}>{t('auth.setPassword.title')}</h1>
       <SetPasswordForm />
     </div>

@@ -244,7 +244,7 @@ export async function validatePasswordResetToken(
 export async function resetPasswordWithToken(
   params: { token: string; password: string; config: ClientConfig; configUrl: string },
   deps?: ResetPasswordDeps,
-): Promise<{ userId: string }> {
+): Promise<{ userId: string; userKey: string }> {
   void params.config; // configVerifier already validates the config + domain integrity.
   const env = deps?.env ?? getEnv();
   if (!env.DATABASE_URL) {
@@ -321,7 +321,7 @@ export async function resetPasswordWithToken(
       prisma: tx,
     });
 
-    return { userId: epoch.userId };
+    return { userId: epoch.userId, userKey: tokenRow.userKey };
   });
 
   return result;

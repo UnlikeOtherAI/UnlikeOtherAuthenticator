@@ -22,3 +22,10 @@ export function isAppError(err: unknown): err is AppError {
   return err instanceof AppError;
 }
 
+export type LimitScope = 'ip' | 'identity' | 'challenge' | 'global' | 'other';
+
+export class RateLimitError extends AppError {
+  constructor(readonly retryAfter: number, readonly scope: LimitScope) {
+    super('RATE_LIMITED', 429);
+  }
+}

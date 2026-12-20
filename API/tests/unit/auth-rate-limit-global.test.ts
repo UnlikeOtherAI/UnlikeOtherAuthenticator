@@ -9,7 +9,7 @@ import { testUiTheme } from '../helpers/test-config.js';
 // the request under test must still succeed (and consume its buckets) end to end.
 vi.mock('../../src/services/auth-reset-password.service.js', () => ({
   requestPasswordReset: vi.fn(async () => undefined),
-  resetPasswordWithToken: vi.fn(async () => undefined),
+  resetPasswordWithToken: vi.fn(async () => ({ userId: 'user', userKey: 'reset@example.test' })),
 }));
 
 vi.mock('../../src/middleware/config-verifier.js', () => ({
@@ -62,6 +62,34 @@ async function buildApp(): Promise<FastifyInstance> {
   await app.ready();
   return app;
 }
+
+it('clears only the committed reset identity, even when login is already blocked', async () => {
+  const app = await buildApp();
+  const { checkCredential } = await import('../../src/routes/auth/credential-attempts.js');
+  const { AppError } = await import('../../src/utils/errors.js');
+  const global = 'reset@example.test';
+  const scoped = 'product.example.test|' + global;
+  const attempt = (identity: string, valid: boolean) =>
+    checkCredential({} as FastifyRequest, 'password', identity, async () => {
+      if (!valid) throw new AppError('UNAUTHORIZED', 401);
+      return true;
+    });
+  try {
+    for (const identity of [global, scoped]) {
+      for (let i = 0; i < 5; i++) await expect(attempt(identity, false)).rejects.toMatchObject({ statusCode: 401 });
+      await expect(attempt(identity, true)).rejects.toMatchObject({ statusCode: 429 });
+    }
+    const reset = await app.inject({
+      method: 'POST', url: '/auth/reset-password?config_url=https://client.example.com/config',
+      payload: { token: 'fixture', password: 'fixture' },
+    });
+    expect(reset.json()).toEqual({ ok: true });
+    await expect(attempt(global, true)).resolves.toBe(true);
+    await expect(attempt(scoped, true)).rejects.toMatchObject({ statusCode: 429 });
+  } finally {
+    await app.close();
+  }
+});
 
 // Every exported limiter in rate-limit-keys.ts, with the `<prefix>:global` key
 // it must consume when the global-bucket wiring is present — or null when the

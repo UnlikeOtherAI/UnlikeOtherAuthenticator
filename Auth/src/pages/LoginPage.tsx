@@ -1,6 +1,7 @@
 import { useAccessStatusEnabled } from '../utils/access-status.js';
 import { useMachineTranslation } from '../i18n/machines.js';
 import { AccessStatusForm } from '../components/form/AccessStatusForm.js';
+import { SignInService } from '../components/ui/SignInService.js';
 import React, {useState} from 'react';
 import { NativeAppConsent } from '../components/form/NativeAppConsent.js';
 
@@ -33,6 +34,7 @@ export function LoginPage(): React.JSX.Element {
 
   return (
     <div>
+      <SignInService />
       <h1 className={`text-balance ${classNames.title}`}>{managementOrgId ? accessT('managementTitle') : t('auth.login.title')}</h1>
       {machineRequestId || machineManagement ? <p className="mt-2 text-sm text-[var(--uoa-color-muted)]">{machineT('signIn')}</p> : null}
       {managementOrgId ? <p className="mt-2 text-sm text-[var(--uoa-color-muted)]">
