@@ -1,4 +1,4 @@
-import { type PrismaClient, type IdentityDeletionMode } from '@prisma/client';
+import { type Prisma, type PrismaClient, type IdentityDeletionMode } from '@prisma/client';
 import { AppError } from '../utils/errors.js';
 import type { DeletionPreview } from './entity-deletion-preview.service.js';
 import { assertTeamDeletionScope,orphanEligibility, retainedEvidence } from './entity-deletion-preview.service.js';
@@ -8,6 +8,40 @@ export { scrubIdentityJson } from './identity-audit-sweep.service.js';
 import { scrubOperationalAudits } from './identity-audit-sweep.service.js';
 import { scrubOperatorAttribution } from './identity-operational-sweep.service.js';
 import { eraseEnterprisePerson, retainEnterprisePerson } from './enterprise-identity-retention.service.js';
+
+async function deleteTeamInvitesLeafFirst(
+  tx: PrismaClient,
+  where: Prisma.TeamInviteWhereInput,
+): Promise<void> {
+  // `resend_of_id` and `billing_seat_source_invite_id` are self-referencing ON DELETE RESTRICT FKs
+  // checked eagerly per row in PostgreSQL. Delete leaves before their predecessors.
+  if (typeof tx.teamInvite.findMany !== 'function') {
+    await tx.teamInvite.deleteMany({ where });
+    return;
+  }
+  const rows = await tx.teamInvite.findMany({
+    where,
+    select: { id: true, resendOfId: true, billingSeatSourceInviteId: true },
+  });
+  if (rows.length === 0) return;
+  const remaining = new Map(rows.map((row) => [row.id, row]));
+  while (remaining.size > 0) {
+    const referenced = new Set<string>();
+    for (const row of remaining.values()) {
+      if (row.resendOfId && remaining.has(row.resendOfId)) referenced.add(row.resendOfId);
+      if (row.billingSeatSourceInviteId && remaining.has(row.billingSeatSourceInviteId)) {
+        referenced.add(row.billingSeatSourceInviteId);
+      }
+    }
+    const leaves = [...remaining.keys()].filter((id) => !referenced.has(id));
+    if (leaves.length === 0) {
+      await tx.teamInvite.deleteMany({ where: { id: { in: [...remaining.keys()] } } });
+      return;
+    }
+    await tx.teamInvite.deleteMany({ where: { id: { in: leaves } } });
+    for (const id of leaves) remaining.delete(id);
+  }
+}
 
 export async function eraseOperationalIdentity(tx: PrismaClient, userId: string, mode: IdentityDeletionMode, auditsAlreadyScrubbed = false): Promise<void> {
   await lockRefreshSessionUser(userId, { prisma: tx });
@@ -68,7 +102,7 @@ export async function eraseOperationalIdentity(tx: PrismaClient, userId: string,
   await tx.orgMember.deleteMany({ where: { userId } });
   await tx.domainRole.deleteMany({ where: { userId } });
   await tx.loginLog.deleteMany({ where: { OR: [{ userId }, ...(email ? [{ userId: null, email: { equals: email, mode: 'insensitive' as const }, ...(user.domain ? { domain: user.domain } : {}) }] : [])] } });
-  await tx.teamInvite.deleteMany({ where: { OR: [{ acceptedUserId: userId }, ...(email ? [{ email: { equals: email, mode: 'insensitive' as const }, team: { org: { ...(user.domain ? { domain: user.domain } : {}) } } }] : [])] } });
+  await deleteTeamInvitesLeafFirst(tx, { OR: [{ acceptedUserId: userId }, ...(email ? [{ email: { equals: email, mode: 'insensitive' as const }, team: { org: { ...(user.domain ? { domain: user.domain } : {}) } } }] : [])] });
   await tx.teamInvite.updateMany({ where: { invitedByUserId: userId }, data: { invitedByUserId: null, invitedByName: null, invitedByEmail: null } });
   await tx.teamInvite.updateMany({ where: { requestedByUserId: userId }, data: { requestedByUserId: null } });
   await tx.teamInviteLink.updateMany({ where: { createdByUserId: userId }, data: { createdByUserId: null, revokedAt: new Date() } });
@@ -102,7 +136,7 @@ export async function sweepDeletion(tx: PrismaClient, preview: DeletionPreview, 
   const deleteOrg = preview.effectiveScope === 'ORGANISATION';
   const teamIds = preview.teamIds;
   const teamWhere = { teamId: { in: teamIds } };
-  await tx.teamInvite.deleteMany({ where: teamWhere });
+  await deleteTeamInvitesLeafFirst(tx, teamWhere);
   await tx.teamInviteLink.deleteMany({ where: teamWhere });
   await tx.accessRequest.deleteMany({ where: teamWhere });
   await tx.teamAvatar.deleteMany({ where: teamWhere });

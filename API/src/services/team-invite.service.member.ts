@@ -267,6 +267,7 @@ export async function listPendingApprovalInvites(
     where: {
       ...ACTIONABLE_TEAM_INVITE_WHERE,
       orgId: org.id,
+      team: { lifecycleStatus: 'ACTIVE' },
       approvalStatus: 'PENDING',
       OR: [{ expiresAt: null }, { expiresAt: { gt: now } }],
     },
