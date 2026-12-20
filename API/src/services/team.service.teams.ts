@@ -398,7 +398,7 @@ export async function updateTeam(
       targetType: 'team',
       targetId: updated.id,
       metadata: { name: updated.name, slug: updated.slug },
-    });
+    }, { prisma: deps?.auditPrisma });
 
     return toTeamRecord(updated, org.domain);
   } catch (err) {
