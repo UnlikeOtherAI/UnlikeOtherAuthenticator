@@ -23,6 +23,8 @@ const QuerySchema = z
     state: z.string().max(2048).optional(),
     scope: z.string().max(512).optional(),
     resource: z.string().max(2048).optional(),
+    flow: z.string().max(64).optional(),
+    signing_token: z.string().max(256).optional(),
   })
   .strip();
 
@@ -73,6 +75,10 @@ export function registerOAuthAuthorizeRoute(app: FastifyInstance): void {
       if (q.state !== undefined) sanitizedSearch.set('state', q.state);
       if (q.scope !== undefined) sanitizedSearch.set('scope', q.scope);
       if (q.resource !== undefined) sanitizedSearch.set('resource', q.resource);
+      if (q.flow === 'signatures' && q.signing_token) {
+        sanitizedSearch.set('flow', 'signatures');
+        sanitizedSearch.set('signing_token', q.signing_token);
+      }
       const html = await renderAuthEntrypointHtml({
         config,
         // Sentinel in place of a client config_url; the UI's MCP mode keys off the

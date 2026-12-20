@@ -272,6 +272,7 @@ export async function resetPasswordWithToken(
       select: {
         id: true,
         type: true,
+        email: true,
         userKey: true,
         userId: true,
         tokenVersion: true,
@@ -330,10 +331,21 @@ export async function resetPasswordWithToken(
       prisma: tx,
     });
 
-    return { userId: epoch.userId, userKey: tokenRow.userKey };
+    return { userId: epoch.userId, userKey: tokenRow.userKey, email: tokenRow.email };
   });
 
   // A rolled-back reset must leave the password failure counter intact.
   deps?.onPasswordReset?.(result.userKey);
+  if (result.email) {
+    const identityBuilder = deps?.buildUserIdentity ?? buildUserIdentity;
+    const scoped = identityBuilder({
+      userScope: params.config.user_scope,
+      email: result.email,
+      domain: params.config.domain,
+    });
+    if (scoped.userKey !== result.userKey) {
+      deps?.onPasswordReset?.(scoped.userKey);
+    }
+  }
   return { userId: result.userId };
 }

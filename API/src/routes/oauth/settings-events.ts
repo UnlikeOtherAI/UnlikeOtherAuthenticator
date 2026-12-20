@@ -122,7 +122,10 @@ export function registerSettingsEvents(app: FastifyInstance): void {
           : { type: 'settings.snapshot', protocolVersion: 1, namespace: topic.namespace, key: topic.key, version, value };
         socket.send(JSON.stringify(frame), error => { if (error) socket.close(1011); });
         previous = { value, version };
-      }).catch(() => { if (!closed) socket.close(1008); }).finally(() => {
+      }).catch((error: unknown) => {
+        if (closed) return;
+        socket.close(error instanceof AppError && error.statusCode === 503 ? 1013 : 1008);
+      }).finally(() => {
         pending = false;
         if (dirty && !closed) { dirty = false; check(); }
       });

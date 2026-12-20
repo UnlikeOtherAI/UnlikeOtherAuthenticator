@@ -98,7 +98,7 @@ export async function completePublicSocial(request: FastifyRequest, body: { flow
     await assertEmailDomainAllowedForLogin({ userId: ticket.userId, domain: config.domain }, { prisma: tx });
     const factor = await completePublicSecondFactor({ ...ticket, twoFaEnabled: user.twoFaEnabled, config,
       authenticationEvidenceId: ticket.authenticationEvidenceId ?? undefined, authMethod: ticket.provider,
-      code: body.code, setupToken: body.setup_token }, asPrismaClient(tx));
+      code: body.code, setupToken: body.setup_token, request }, asPrismaClient(tx));
     if (factor.response) return factor.response;
     const consumed = await tx.nativeOAuthFlow.updateMany({ where: { id: ticket.id, usedAt: null,
       expiresAt: { gt: new Date() } }, data: { usedAt: new Date() } });
