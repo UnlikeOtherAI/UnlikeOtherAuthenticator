@@ -85,7 +85,8 @@ export async function resendTeamInvite(
   // The stored role is revalidated against the domain's *current* vocabulary and the owner rail
   // before it is copied onto the replacement row, so a role that is no longer invitable fails with
   // the generic 400 rather than a raw constraint violation.
-  const teamRole = normalizeInviteGrantRole(invite.teamRole, params.config);
+  // A stored guest role was granted by a manager's named invitation; resending keeps it.
+  const teamRole = normalizeInviteGrantRole(invite.teamRole, params.config, { allowGuest: true });
 
   const identity = buildUserIdentity({
     userScope: params.config.user_scope,
@@ -123,6 +124,7 @@ export async function resendTeamInvite(
         email: invite.email,
         inviteName: invite.inviteName,
         teamRole,
+        clientReference: invite.clientReference,
         redirectUrl: invite.redirectUrl,
         invitedByUserId: invite.invitedByUserId,
         invitedByName: invite.invitedByName,

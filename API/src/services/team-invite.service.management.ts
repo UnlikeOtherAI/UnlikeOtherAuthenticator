@@ -8,6 +8,7 @@ import { extractEmailTheme } from './email-theme.service.js';
 import { sendTeamInviteEmail } from './email.service.js';
 import { resolveInviterName } from './invite-inviter-label.service.js';
 import { selectRedirectUrl } from './authorization-code.service.js';
+import { GUEST_ROLE } from './role-grants.js';
 import {
   ACTIONABLE_TEAM_INVITE_WHERE,
   TEAM_INVITE_SELECT,
@@ -117,14 +118,20 @@ export async function createTeamInvites(
       throw new AppError('BAD_REQUEST', 409, 'ONBOARDING_CHANGED');
     }
     if (existingUser) {
+      // A REMOVED row is a tombstone, re-added on acceptance; an ACTIVE guest may be invited to a
+      // full role (bulk invitations never grant `guest` — `normalizeInviteGrantRole` refuses it).
       const existingTeamMembership = await prisma.teamMember.findFirst({
         where: {
           teamId: team.id,
           userId: existingUser.id,
+          status: { not: 'REMOVED' },
         },
-        select: { id: true },
+        select: { status: true, teamRole: true },
       });
-      if (existingTeamMembership) {
+      if (
+        existingTeamMembership &&
+        !(existingTeamMembership.status === 'ACTIVE' && existingTeamMembership.teamRole === GUEST_ROLE)
+      ) {
         results.push({ email, status: 'already_member' });
         continue;
       }

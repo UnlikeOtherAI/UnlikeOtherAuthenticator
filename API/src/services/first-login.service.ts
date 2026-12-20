@@ -1,4 +1,5 @@
 import { requireIdentityEmail } from './entity-lifecycle.service.js';
+import { crossProductOrgMemberWhere, crossProductTeamMemberWhere } from './guest-membership.js';
 import type { PrismaClient } from '@prisma/client';
 
 import type { ClientConfig } from './config.service.js';
@@ -154,13 +155,19 @@ export async function buildFirstLoginBlock(
       deps?.crossProductPrisma ?? (getAdminPrisma() as unknown as FirstLoginPrisma);
     [productOrgRows, productTeamRows] = await Promise.all([
       crossProductPrisma.orgMember.findMany({
-        where: { userId: params.userId, status: 'ACTIVE', org: { lifecycleStatus: 'ACTIVE' } },
+        where: {
+          userId: params.userId,
+          status: 'ACTIVE',
+          org: { lifecycleStatus: 'ACTIVE' },
+          AND: [crossProductOrgMemberWhere(domain)],
+        },
         select: { orgId: true, role: true },
       }),
       crossProductPrisma.teamMember.findMany({
         where: {
           userId: params.userId,
           status: 'ACTIVE',
+          AND: [crossProductTeamMemberWhere(domain)],
           team: {
             lifecycleStatus: 'ACTIVE',
             org: {

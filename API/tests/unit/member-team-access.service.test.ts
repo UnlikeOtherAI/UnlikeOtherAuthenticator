@@ -51,6 +51,7 @@ describe('member team access', () => {
     expect(result).toMatchObject({
       data: [{ id: 'team-managed', name: 'Product', hasAccess: true }],
       permissions: { changeTeamAccess: true },
+      member: { orgRole: 'member' },
     });
     expect(prisma.team.findMany).toHaveBeenCalledWith(expect.objectContaining({
       where: { orgId: org.id, lifecycleStatus: 'ACTIVE', id: { in: ['team-managed'] } },
@@ -74,7 +75,7 @@ describe('member team access', () => {
         config: makeConfig(),
       },
       { prisma },
-    )).resolves.toEqual({ data: [], permissions: { changeTeamAccess: false } });
+    )).resolves.toEqual({ data: [], permissions: { changeTeamAccess: false }, member: { orgRole: 'member' } });
     expect(prisma.team.findMany).not.toHaveBeenCalled();
   });
 });

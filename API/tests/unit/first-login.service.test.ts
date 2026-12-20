@@ -255,7 +255,13 @@ describe('first-login.service', () => {
       ],
     });
     expect(crossProductPrisma.orgMember.findMany).toHaveBeenCalledWith({
-      where: { userId: 'user-1', status: 'ACTIVE', org: { lifecycleStatus: 'ACTIVE' } },
+      where: {
+        userId: 'user-1',
+        status: 'ACTIVE',
+        org: { lifecycleStatus: 'ACTIVE' },
+        // Guest memberships stay with the domain that owns the organisation.
+        AND: [{ OR: [{ role: { not: 'guest' } }, { org: { domain: 'api.deepsignal.live' } }] }],
+      },
       select: { orgId: true, role: true },
     });
     expect(crossProductPrisma.teamMember.findMany).toHaveBeenCalledWith({
@@ -269,6 +275,15 @@ describe('first-login.service', () => {
             members: { some: { userId: 'user-1', status: 'ACTIVE' } },
           },
         },
+        // Guest memberships stay with the domain that owns the organisation.
+        AND: [
+          {
+            OR: [
+              { teamRole: { not: 'guest' } },
+              { team: { org: { domain: 'api.deepsignal.live' } } },
+            ],
+          },
+        ],
       },
       select: {
         teamId: true,

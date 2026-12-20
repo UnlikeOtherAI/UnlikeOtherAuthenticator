@@ -27,6 +27,7 @@ import {
   type OrgAuditTargetType,
 } from './org-audit-log.service.js';
 import {
+  GUEST_ROLE,
   configRoleHoldsCapability,
   resolveOrgRoleVocabulary,
   type UoaCapability,
@@ -211,8 +212,13 @@ export function ensureOrgName(name: string): string {
   return trimmed;
 }
 
+/**
+ * Validate an org role a caller asked to write. `guest` is refused: the org role of a guest is
+ * written only by guest-invitation acceptance, and leaves only when a full team membership raises
+ * it (`guest-membership.ts`) — never by a role editor, an add-member call or an ownership transfer.
+ */
 export function ensureOrgRole(role: string, allowedRoles: string[]): void {
-  if (!allowedRoles.includes(role)) {
+  if (role === GUEST_ROLE || !allowedRoles.includes(role)) {
     throw new AppError('BAD_REQUEST', 400);
   }
 }

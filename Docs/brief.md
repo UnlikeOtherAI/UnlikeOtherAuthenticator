@@ -1219,6 +1219,44 @@ default gives org `admin` all three capabilities, and the owner-only invariants 
 is pinned exhaustively — every role × scope × capability in `API/tests/unit/role-grants.test.ts`, and
 every role × gate in `API/tests/unit/organisation.service.capabilities.test.ts`.
 
+#### 24.1d Guests (2026-12-17)
+
+A **guest** is an external person admitted to chosen teams of one organisation and to nothing else
+in it. It is the second fixed role beside `owner` (`role-grants.ts` `GUEST_ROLE`), and a domain opts
+in by naming `guest` in **both** `org_roles` and `team_roles`. Config load refuses `guest` on one side
+only, without `member` in `org_roles`, in `role_grants` or in `member_invitable_team_roles`.
+
+- **Granted by a manager's named invitation only.** `teamRole: "guest"` is accepted on the single
+  member-initiated `POST .../teams/{teamId}/invitations` from a `members.manage` holder. Bulk
+  invitations, invite links, role editors, add-member calls, access requests and automatic joins
+  are refused it (`normalizeTeamRole` / `ensureOrgRole`).
+- **Org standing.** Accepting gives a new or re-admitted org membership the org role `guest`; an
+  ACTIVE org membership keeps its role. Any full team membership lifts an org guest to `member`,
+  held once in the database by trigger `team_member_lifts_org_guest` rather than restated on the
+  ~15 paths that write team memberships. A full invitation accepted by an ACTIVE guest of that team
+  upgrades the team role. Nothing lowers anyone to guest. Removing a person's last full team
+  membership leaves their org role unchanged; dropping it to `guest` is deliberately not automatic
+  (open follow-up).
+- **Reach.** A guest holds no capability at any scope, whatever the table says. An org guest is
+  refused by every `/org/organisations/{orgId}` route (`org-role-guard.ts`) and every team service
+  (`resolveAndAuthorizeTeamOrg`), and may not invite others. Org owners and admins keep their
+  org-derived role in a team where they also hold a guest row.
+- **Owning domain only.** Guest memberships and guest invitations are invisible to every reader that
+  crosses product domains (`all_active_memberships`): org context, first login, the hosted chooser,
+  the team directory, team-scope checks and pending invitations (`guest-membership.ts`). A product
+  that never asked for guests never sees one.
+- **Recognising the standing.** Invitations take an optional `clientReference` (unique per team
+  among actionable invitations; a repeat create with it is a no-op; carried onto a resend). `GET
+  /org/me` reports `guestInvitation: { inviteId, clientReference }` on a guest's `team_directory`
+  entry: the newest invitation the person accepted into that team.
+- **Supersedes §4.8 of `Docs/plans/2026-07-07-slack-style-login-and-membership.md`.** That design
+  reserved `TeamMember.isGuest`. A flag on the team row alone would leave the org row saying
+  `member`, so every product reading only the org role would treat the guest as a full member; the
+  role carries the standing at both scopes instead, and the column stays unused.
+
+Also fixed on the way: both invitation create paths treated a REMOVED team membership as "already a
+member" and silently created no invitation, contradicting acceptance, which re-admits REMOVED rows.
+
 ---
 
 ### 24.2 Database Schema
