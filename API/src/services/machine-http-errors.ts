@@ -12,6 +12,10 @@ export function registerMachineHttpErrors(app: FastifyInstance): void {
     const status = error instanceof ZodError ? 400 : isAppError(error) ? error.statusCode :
       transportStatus !== undefined && transportStatus >= 400 && transportStatus < 500 ? transportStatus : 503;
     request.log.warn({ status }, 'machine authority request failed');
+    if (reply.sent || reply.raw.headersSent) {
+      if (!reply.sent && !reply.raw.writableEnded && !reply.raw.destroyed) reply.raw.destroy();
+      return;
+    }
     if (status >= 500) {
       reply.status(503).send({ decision: 'unavailable', reason: 'authority_unavailable' });
       return;

@@ -10,8 +10,12 @@ const binding = z.object({ challenge: z.string().regex(/^[A-Za-z0-9_-]{43}$/), c
 
 export function registerKelpiePairRoutes(app: FastifyInstance): void {
   void app.register(async (routes) => {
-    routes.addHook('onRequest', async (_request, reply) => { reply.header('Cache-Control', 'no-store'); });
+    routes.addHook('onRequest', (_request, reply, done) => { reply.header('Cache-Control', 'no-store'); done(); });
     routes.setErrorHandler((error, _request, reply) => {
+      if (reply.sent || reply.raw.headersSent) {
+        if (!reply.sent && !reply.raw.writableEnded && !reply.raw.destroyed) reply.raw.destroy();
+        return;
+      }
       const status = error instanceof AppError ? error.statusCode : error instanceof ZodError ? 400 :
         error instanceof Error && 'statusCode' in error && typeof error.statusCode === 'number' ? error.statusCode : 500;
       reply.status(status).send({ error: PUBLIC_ERROR_MESSAGE });
