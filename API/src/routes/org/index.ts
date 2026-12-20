@@ -13,6 +13,8 @@ import { registerTeamInvitationRoutes } from './team-invitations.js';
 import { registerTeamInviteLinkRoutes } from './team-invite-links.js';
 import { registerInvitationApprovalRoutes } from './invitation-approvals.js';
 import { registerMemberInvitationRoutes } from './member-invitations.js';
+import { registerOrgKycRoutes } from './kyc.js';
+import { registerOrgContractRoutes } from './contracts.js';
 
 export function registerOrgRoutes(app: FastifyInstance): void {
   registerOrgMeRoute(app);
@@ -28,4 +30,6 @@ export function registerOrgRoutes(app: FastifyInstance): void {
   registerInvitationApprovalRoutes(app);
   registerMemberInvitationRoutes(app);
   registerAccessRequestRoutes(app);
+  registerOrgKycRoutes(app);
+  registerOrgContractRoutes(app);
 }

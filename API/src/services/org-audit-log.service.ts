@@ -23,6 +23,7 @@ export type OrgAuditTargetType =
   | 'invite_link'
   | 'team'
   | 'organisation'
+  | 'org_contract'
   | 'access_request';
 
 export type OrgAuditAction =
@@ -59,7 +60,9 @@ export type OrgAuditAction =
   | 'team.updated'
   | 'team.deleted'
   | 'access_request.approved'
-  | 'access_request.rejected';
+  | 'access_request.rejected'
+  | 'org_contract.signed'
+  | 'org_contract.sign_requested';
 
 export type OrgAuditLogPrisma = Pick<PrismaClient, 'orgAuditLog'>;
 
