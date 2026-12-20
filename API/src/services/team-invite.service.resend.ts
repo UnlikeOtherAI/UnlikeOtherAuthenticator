@@ -116,6 +116,11 @@ export async function resendTeamInvite(
     });
 
     if (revoked.count !== 1) throw new AppError('BAD_REQUEST', 409);
+    // The replacement belongs to the product that issued the original, whichever product resends it.
+    const issuer = await prisma.teamInvite.findUniqueOrThrow({
+      where: { id: invite.id },
+      select: { issuerDomain: true },
+    });
     return prisma.teamInvite.create({
       data: {
         resendOfId: invite.id,
@@ -125,6 +130,7 @@ export async function resendTeamInvite(
         inviteName: invite.inviteName,
         teamRole,
         clientReference: invite.clientReference,
+        issuerDomain: issuer.issuerDomain,
         redirectUrl: invite.redirectUrl,
         invitedByUserId: invite.invitedByUserId,
         invitedByName: invite.invitedByName,

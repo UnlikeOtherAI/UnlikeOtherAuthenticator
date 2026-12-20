@@ -1,6 +1,7 @@
 import type { ClientConfig } from './config.service.js';
 
 import { getPrisma } from '../db/prisma.js';
+import { normalizeDomain } from '../utils/domain.js';
 import { AppError } from '../utils/errors.js';
 import { assertDatabaseEnabled } from './organisation.service.base.js';
 import { buildUserIdentity } from './user-scope.service.js';
@@ -183,6 +184,7 @@ export async function createTeamInvites(
         email,
         inviteName,
         teamRole,
+        issuerDomain: normalizeDomain(params.config.domain),
         redirectUrl: redirectUrl ?? null,
         invitedByUserId,
         invitedByName,

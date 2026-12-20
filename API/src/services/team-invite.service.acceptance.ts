@@ -55,6 +55,7 @@ export async function acceptTeamInviteWithinTransaction(params: {
       email: true,
       inviteName: true,
       teamRole: true,
+      issuerDomain: true,
       acceptedUserId: true,
       acceptedAt: true,
       declinedAt: true,
@@ -150,6 +151,9 @@ export async function acceptTeamInviteWithinTransaction(params: {
   // a full team membership lifts an org guest to `member` in the database
   // (migration 20261220190000_team_guest_role), and a guest invitation never lowers anyone.
   const joiningOrgRole = isGuestInvite ? GUEST_ROLE : 'member';
+  // A guest membership belongs to the product that issued the invitation, which need not be the
+  // organisation's own product (guest-membership.ts); every other role carries none.
+  const guestDomain = isGuestInvite ? invite.issuerDomain : null;
   await lockTeamMembershipRows(
     {
       userId: params.userId,
@@ -263,13 +267,14 @@ export async function acceptTeamInviteWithinTransaction(params: {
         teamId: invite.teamId,
         userId: params.userId,
         teamRole,
+        guestDomain,
       },
       select: { id: true },
     });
   } else if (existingTeamMembership.status === 'REMOVED') {
     await params.prisma.teamMember.update({
       where: { id: existingTeamMembership.id },
-      data: { teamRole, status: 'ACTIVE', statusChangedAt: params.now },
+      data: { teamRole, guestDomain, status: 'ACTIVE', statusChangedAt: params.now },
       select: { id: true },
     });
     await writeInviteAuditLog(params.prisma, {
@@ -292,7 +297,7 @@ export async function acceptTeamInviteWithinTransaction(params: {
     // follows in the database. Every other ACTIVE role is kept, below.
     await params.prisma.teamMember.update({
       where: { id: existingTeamMembership.id },
-      data: { teamRole },
+      data: { teamRole, guestDomain },
       select: { id: true },
     });
     await writeInviteAuditLog(params.prisma, {

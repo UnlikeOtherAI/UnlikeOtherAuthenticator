@@ -1,5 +1,5 @@
 import { Prisma, type PrismaClient } from '@prisma/client';
-import { crossProductTeamAuthorityWhere } from './guest-membership.js';
+import { productTeamAuthorityWhere } from './guest-membership.js';
 
 import { getAdminPrisma } from '../db/prisma.js';
 import { AppError } from '../utils/errors.js';
@@ -20,10 +20,10 @@ function rejectTeamScope(): never {
 }
 
 /**
- * `domain` is the asking product. With `allowCrossDomain` it no longer has to own the organisation,
- * but a guest membership still only counts for the product that owns it (`guest-membership.ts`).
+ * `domain` is the asking product. With `allowCrossDomain` it no longer has to own the organisation;
+ * either way a guest membership counts only for the product that issued it (`guest-membership.ts`).
  * Without a domain the question names no product at all: only invitation acceptance asks that, and
- * the invitation it accepts was already bound to the product that issued it.
+ * the invitation it accepts already names the product that issued it.
  */
 async function activeTeamScopeExists(
   params: ({ allowCrossDomain: false; domain: string } | { allowCrossDomain: true; domain?: string }) & {
@@ -41,7 +41,7 @@ async function activeTeamScopeExists(
   return Boolean(await deps.prisma.team.findFirst({where:{id:teamId,orgId,
     org:params.allowCrossDomain?undefined:{domain:params.domain},
     AND:[activeTeamAuthorityWhere(params.userId),
-      ...(params.allowCrossDomain&&params.domain?[crossProductTeamAuthorityWhere(params.userId,params.domain)]:[])]},
+      ...(params.domain?[productTeamAuthorityWhere(params.userId,params.domain)]:[])]},
     select:{id:true}}));
 }
 

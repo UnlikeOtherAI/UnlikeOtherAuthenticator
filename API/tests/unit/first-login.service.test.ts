@@ -161,6 +161,8 @@ describe('first-login.service', () => {
         userId: 'user-1',
         status: 'ACTIVE',
         org: { domain: 'client.example.com', lifecycleStatus: 'ACTIVE' },
+        AND: [{ OR: [{ role: { not: 'guest' } }, { org: { teams: { some: { members: { some: {
+          userId: 'user-1', status: 'ACTIVE', teamRole: 'guest', guestDomain: 'client.example.com' } } } } } }] }],
       },
       select: { orgId: true, role: true },
     });
@@ -168,6 +170,7 @@ describe('first-login.service', () => {
       where: {
         userId: 'user-1',
         status: 'ACTIVE',
+        AND: [{ OR: [{ teamRole: { not: 'guest' } }, { guestDomain: 'client.example.com' }] }],
         team: {
           lifecycleStatus: 'ACTIVE',
           org: {
@@ -193,6 +196,7 @@ describe('first-login.service', () => {
         approvalStatus: { in: ['NOT_REQUIRED', 'APPROVED'] },
         OR: [{ expiresAt: null }, { expiresAt: { gt: expect.any(Date) } }],
         org: { domain: 'client.example.com', lifecycleStatus: 'ACTIVE' },
+        AND: [{ OR: [{ teamRole: { not: 'guest' } }, { issuerDomain: 'client.example.com' }] }],
       },
       select: {
         id: true,
@@ -259,8 +263,9 @@ describe('first-login.service', () => {
         userId: 'user-1',
         status: 'ACTIVE',
         org: { lifecycleStatus: 'ACTIVE' },
-        // Guest memberships stay with the domain that owns the organisation.
-        AND: [{ OR: [{ role: { not: 'guest' } }, { org: { domain: 'api.deepsignal.live' } }] }],
+        // Guest memberships stay with the product that issued them.
+        AND: [{ OR: [{ role: { not: 'guest' } }, { org: { teams: { some: { members: { some: {
+          userId: 'user-1', status: 'ACTIVE', teamRole: 'guest', guestDomain: 'api.deepsignal.live' } } } } } }] }],
       },
       select: { orgId: true, role: true },
     });
@@ -275,15 +280,8 @@ describe('first-login.service', () => {
             members: { some: { userId: 'user-1', status: 'ACTIVE' } },
           },
         },
-        // Guest memberships stay with the domain that owns the organisation.
-        AND: [
-          {
-            OR: [
-              { teamRole: { not: 'guest' } },
-              { team: { org: { domain: 'api.deepsignal.live' } } },
-            ],
-          },
-        ],
+        // Guest memberships stay with the product that issued them.
+        AND: [{ OR: [{ teamRole: { not: 'guest' } }, { guestDomain: 'api.deepsignal.live' }] }],
       },
       select: {
         teamId: true,

@@ -3,32 +3,56 @@ import type { Prisma } from '@prisma/client';
 import { GUEST_ROLE } from './role-grants.js';
 
 /**
- * Guest memberships are visible only to the product domain that owns the organisation.
+ * Guest memberships and guest invitations are visible only to the product that issued the invitation.
  *
- * A product mapped to `all_active_memberships` (product-team-policy.service.ts) reads every ACTIVE
- * membership a person holds, whichever product's organisation it is in. A guest was admitted to
- * chosen teams of ONE product's organisation, by that product, for work in that product: another
- * product has no grant to show those teams, and no product-side guest semantics to honour. These
- * fragments keep every cross-product reader to full memberships, while a reader running for the
- * owning domain (`domain`) still sees the guest rows.
+ * A guest was admitted to chosen teams by ONE product, for work in that product: the invitation
+ * records it (`team_invites.issuer_domain`) and acceptance copies it onto the membership
+ * (`team_members.guest_domain`). That product need not own the organisation — one mapped to
+ * `all_active_memberships` (product-team-policy.service.ts) serves teams of organisations other
+ * products created. Every other product, the organisation's own included, has no grant to show
+ * those teams and no product-side guest semantics to honour, so every reader of a person's
+ * memberships, same-domain or cross-product, passes these fragments. Full memberships are unaffected.
+ *
+ * `domain` is the asking product's normalised client domain.
  */
-export function crossProductOrgMemberWhere(domain: string): Prisma.OrgMemberWhereInput {
-  return { OR: [{ role: { not: GUEST_ROLE } }, { org: { domain } }] };
-}
-
-export function crossProductTeamMemberWhere(domain: string): Prisma.TeamMemberWhereInput {
-  return { OR: [{ teamRole: { not: GUEST_ROLE } }, { team: { org: { domain } } }] };
+export function productTeamMemberWhere(domain: string): Prisma.TeamMemberWhereInput {
+  return { OR: [{ teamRole: { not: GUEST_ROLE } }, { guestDomain: domain }] };
 }
 
 /**
- * `activeTeamAuthorityWhere` for a reader that may cross product domains: the caller must hold a
- * full membership of the team, or be an org manager, unless the team belongs to `domain`.
+ * The org role is `guest` only while every team membership the person holds in that organisation is
+ * a guest one, so an org guest counts for the products that issued at least one of them.
  */
-export function crossProductTeamAuthorityWhere(userId: string, domain: string): Prisma.TeamWhereInput {
+export function productOrgMemberWhere(userId: string, domain: string): Prisma.OrgMemberWhereInput {
   return {
     OR: [
-      { org: { domain } },
-      { members: { some: { userId, status: 'ACTIVE', teamRole: { not: GUEST_ROLE } } } },
+      { role: { not: GUEST_ROLE } },
+      {
+        org: {
+          teams: {
+            some: {
+              members: { some: { userId, status: 'ACTIVE', teamRole: GUEST_ROLE, guestDomain: domain } },
+            },
+          },
+        },
+      },
+    ],
+  };
+}
+
+/** A pending guest invitation is offered by the product that issued it, and by no other. */
+export function productTeamInviteWhere(domain: string): Prisma.TeamInviteWhereInput {
+  return { OR: [{ teamRole: { not: GUEST_ROLE } }, { issuerDomain: domain }] };
+}
+
+/**
+ * `activeTeamAuthorityWhere` as one product sees it: the caller holds a full membership of the
+ * team, a guest membership this product issued, or org authority over it.
+ */
+export function productTeamAuthorityWhere(userId: string, domain: string): Prisma.TeamWhereInput {
+  return {
+    OR: [
+      { members: { some: { userId, status: 'ACTIVE', AND: [productTeamMemberWhere(domain)] } } },
       {
         org: {
           OR: [

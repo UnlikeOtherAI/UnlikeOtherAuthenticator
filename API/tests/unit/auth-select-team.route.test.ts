@@ -337,10 +337,10 @@ describe('POST /auth/select-team', () => {
       where: { id:'team-nessie',orgId:'org-nessie',org:undefined,
         AND:[expect.objectContaining({lifecycleStatus:'ACTIVE',org:expect.objectContaining({
           members:{some:expect.objectContaining({userId:'user-1',status:'ACTIVE'})}})}),
-          // Another domain's product never selects a team the person is only a guest of.
+          // A product never selects a team the person is only another product's guest of.
           { OR: [
-            { org: { domain: 'api.deepsignal.live' } },
-            { members: { some: { userId: 'user-1', status: 'ACTIVE', teamRole: { not: 'guest' } } } },
+            { members: { some: { userId: 'user-1', status: 'ACTIVE', AND: [
+              { OR: [{ teamRole: { not: 'guest' } }, { guestDomain: 'api.deepsignal.live' }] }] } } },
             { org: { OR: [{ ownerId: 'user-1' },
               { members: { some: { userId: 'user-1', status: 'ACTIVE', role: { in: ['owner', 'admin'] } } } }] } },
           ] }]},select:{id:true}});

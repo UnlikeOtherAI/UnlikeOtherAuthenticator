@@ -1241,10 +1241,16 @@ only, without `member` in `org_roles`, in `role_grants` or in `member_invitable_
   refused by every `/org/organisations/{orgId}` route (`org-role-guard.ts`) and every team service
   (`resolveAndAuthorizeTeamOrg`), and may not invite others. Org owners and admins keep their
   org-derived role in a team where they also hold a guest row.
-- **Owning domain only.** Guest memberships and guest invitations are invisible to every reader that
-  crosses product domains (`all_active_memberships`): org context, first login, the hosted chooser,
-  the team directory, team-scope checks and pending invitations (`guest-membership.ts`). A product
-  that never asked for guests never sees one.
+- **Issuing product only.** Every invitation records the product that created it
+  (`team_invites.issuer_domain`), and acceptance copies it onto a guest membership
+  (`team_members.guest_domain`). Guest memberships and guest invitations are visible only to that
+  product, same-domain or `all_active_memberships`, and to no other, the organisation's own product
+  included: org context, first login, the hosted chooser, the team directory, team-scope checks and
+  pending invitations (`guest-membership.ts`). The issuing product need not own the organisation; a
+  resend keeps the original issuer. A product that never asked for guests never sees one. (Until
+  2026-12-20 the anchor was the organisation's own domain, so a guest invited by a product serving
+  another product's organisation could accept but never sign in; migration
+  `20261220230000_guest_issuing_product` moved it and kept existing guests where they were.)
 - **Recognising the standing.** Invitations take an optional `clientReference` (unique per team
   among actionable invitations; a repeat create with it is a no-op; carried onto a resend). `GET
   /org/me` reports `guestInvitation: { inviteId, clientReference }` on a guest's `team_directory`

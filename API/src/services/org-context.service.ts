@@ -8,7 +8,7 @@ import { activeAuthorityUserWhere,activeTeamAuthorityWhere } from './organisatio
 import { assertOrgAccessPolicy } from './org-sso-policy.service.js';
 import type { ClientConfig } from './config.service.js';
 import { assertDatabaseEnabled, normalizeDomain } from './organisation.service.base.js';
-import { crossProductOrgMemberWhere, crossProductTeamMemberWhere } from './guest-membership.js';
+import { productOrgMemberWhere, productTeamMemberWhere } from './guest-membership.js';
 import { GUEST_ROLE } from './role-grants.js';
 import {
   resolveProductTeamPolicy,
@@ -87,7 +87,7 @@ export async function getActiveUserOrgContext(
       status: 'ACTIVE',
       user: activeAuthorityUserWhere(),
       org: { lifecycleStatus: 'ACTIVE', ...(params.allowCrossDomain ? {} : { domain }) },
-      ...(params.allowCrossDomain ? { AND: [crossProductOrgMemberWhere(domain)] } : {}),
+      AND: [productOrgMemberWhere(userId, domain)],
     },
     select: {
       orgId: true,
@@ -116,7 +116,7 @@ export async function getActiveUserOrgContext(
         ...(unpaid.length ? { id: { notIn: unpaid.flatMap(row => row.team_id ? [row.team_id] : []) } } : {}),
         org: { lifecycleStatus: 'ACTIVE' },
       },
-      ...(params.allowCrossDomain ? { AND: [crossProductTeamMemberWhere(domain)] } : {}),
+      AND: [productTeamMemberWhere(domain)],
     },
     orderBy: { teamId: 'asc' },
     select: {
