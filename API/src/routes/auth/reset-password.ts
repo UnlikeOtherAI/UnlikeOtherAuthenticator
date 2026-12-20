@@ -7,7 +7,6 @@ import {
   resetPasswordWithToken,
 } from '../../services/auth-reset-password.service.js';
 import { readPasswordResetContinuation } from '../../services/password-reset-continuation.service.js';
-import { buildUserIdentity } from '../../services/user-scope.service.js';
 import { AppError } from '../../utils/errors.js';
 import { clearCredentialFailures, recoveryMailboxLimit } from './credential-attempts.js';
 import { resetRequestRateLimiter, tokenConsumeRateLimiter } from './rate-limit-keys.js';
@@ -73,25 +72,19 @@ export function registerAuthResetPasswordRoutes(app: FastifyInstance): void {
         throw new AppError('BAD_REQUEST', 400, 'MISSING_CONFIG');
       }
 
-      const { userKey, email } = await resetPasswordWithToken(
+      await resetPasswordWithToken(
         {
           token,
           password,
           config: request.config,
           configUrl: request.configUrl,
         },
-        { prisma: request.adminDb },
+        {
+          prisma: request.adminDb,
+          onPasswordReset: (userKey) => clearCredentialFailures('password', userKey),
+        },
       );
 
-      clearCredentialFailures('password', userKey);
-      if (email) {
-        const scoped = buildUserIdentity({
-          email,
-          domain: request.config.domain,
-          userScope: request.config.user_scope,
-        });
-        if (scoped.userKey !== userKey) clearCredentialFailures('password', scoped.userKey);
-      }
       reply.status(200).send({ ok: true });
     },
   );
