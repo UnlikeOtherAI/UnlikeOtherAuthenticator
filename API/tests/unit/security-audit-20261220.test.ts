@@ -255,7 +255,7 @@ describe('security audit regressions (2026-12-20)', () => {
           } as unknown as PrismaClient,
         },
       ),
-    ).rejects.toMatchObject({ statusCode: 400, message: 'INVALID_TOKEN_EXCHANGE_DELEGATION' });
+    ).rejects.toMatchObject({ statusCode: 403, message: 'TOKEN_EXCHANGE_DELEGATION_NOT_ALLOWED' });
   });
 
   it('prevents non-manager members from revoking or replacing an admin actionable invite', async () => {
@@ -284,7 +284,11 @@ describe('security audit regressions (2026-12-20)', () => {
           id: 'inv-admin',
           approvalStatus: 'NOT_REQUIRED',
           invitedByUserId: 'admin-1',
-          requestedByUserId: null,
+          teamRole: 'admin',
+          acceptedAt: null,
+          declinedAt: null,
+          revokedAt: null,
+          expiresAt: null,
         }),
         updateMany,
         create,
@@ -297,7 +301,7 @@ describe('security audit regressions (2026-12-20)', () => {
         teamId: 'team-1',
         domain: 'client.example.com',
         actorUserId: 'member-1',
-        email: 'target@example.com',
+        invite: { email: 'target@example.com' },
         config: makeConfig(),
         configUrl: 'https://client.example.com/auth-config',
       },
