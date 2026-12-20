@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
+import type { PrismaClient } from '@prisma/client';
 import type Stripe from 'stripe';
 
 import {
@@ -8,6 +9,7 @@ import {
   mapStripeErrorToRefusal,
   refreshStripeKycSession,
   validateKycReturnUrl,
+  type StripeIdentityClient,
 } from './kyc-verification.service.js';
 import {
   askOrgContractSigner,
@@ -28,6 +30,17 @@ function createFakeDb() {
     ['org1:u1', { orgId: 'org1', userId: 'u1', status: 'ACTIVE', role: 'owner' }],
     ['org1:u2', { orgId: 'org1', userId: 'u2', status: 'ACTIVE', role: 'member' }],
   ]);
+  type KycRow = {
+    userId: string;
+    status: string;
+    refusalReason: string | null;
+    verifiedName: string | null;
+    verifiedAt: Date | null;
+    stripeVerificationSessionId: string | null;
+    stripeLivemode: boolean;
+    lastErrorCode: string | null;
+  };
+  type ContractWhere = { orgId: string; contractKey: string; contractVersion?: string };
   const kyc = new Map<string, {
     userId: string;
     status: string;
@@ -91,13 +104,13 @@ function createFakeDb() {
       },
       findMany: async ({ where }: { where: { userId: { in: string[] } } }) =>
         where.userId.in.map((id) => kyc.get(id)).filter(Boolean),
-      upsert: async ({ where, create, update }: any) => {
+      upsert: async ({ where, create, update }: { where: { userId: string }; create: KycRow; update: Partial<KycRow> }) => {
         const existing = kyc.get(where.userId);
         const next = existing ? { ...existing, ...update } : { ...create };
         kyc.set(where.userId, next);
         return next;
       },
-      update: async ({ where, data }: any) => {
+      update: async ({ where, data }: { where: { userId: string }; data: Partial<KycRow> }) => {
         const existing = kyc.get(where.userId);
         if (!existing) throw new Error('missing');
         const next = { ...existing, ...data };
@@ -106,7 +119,7 @@ function createFakeDb() {
       },
     },
     organisationContractSignature: {
-      findFirst: async ({ where }: any) => {
+      findFirst: async ({ where }: { where: ContractWhere }) => {
         const match = signatures.find(
           (s) =>
             s.orgId === where.orgId &&
@@ -118,7 +131,7 @@ function createFakeDb() {
         const signer = users.get(match.signedByUserId);
         return { ...match, signedBy: { name: signer?.name ?? null, email: signer?.email ?? null } };
       },
-      create: async ({ data }: any) => {
+      create: async ({ data }: { data: Omit<(typeof signatures)[number], 'id' | 'signedAt' | 'revokedAt'> }) => {
         const row = {
           id: `sig_${signatures.length + 1}`,
           signedAt: new Date(),
@@ -130,7 +143,7 @@ function createFakeDb() {
       },
     },
     organisationContractSignRequest: {
-      findFirst: async ({ where }: any) => {
+      findFirst: async ({ where }: { where: ContractWhere }) => {
         const match = [...signRequests]
           .reverse()
           .find(
@@ -143,7 +156,7 @@ function createFakeDb() {
         const target = users.get(match.requestedToUserId);
         return { ...match, requestedTo: { name: target?.name ?? null, email: target?.email ?? null } };
       },
-      create: async ({ data }: any) => {
+      create: async ({ data }: { data: Omit<(typeof signRequests)[number], 'id' | 'requestedAt' | 'resolvedAt'> }) => {
         const row = {
           id: `req_${signRequests.length + 1}`,
           requestedAt: new Date(),
@@ -153,7 +166,7 @@ function createFakeDb() {
         signRequests.push(row);
         return row;
       },
-      updateMany: async ({ where, data }: any) => {
+      updateMany: async ({ where, data }: { where: ContractWhere; data: { resolvedAt: Date } }) => {
         for (const r of signRequests) {
           if (r.orgId === where.orgId && r.contractKey === where.contractKey && r.resolvedAt === null) {
             r.resolvedAt = data.resolvedAt;
@@ -163,14 +176,14 @@ function createFakeDb() {
       },
     },
     orgAuditLog: {
-      create: async ({ data }: any) => {
+      create: async ({ data }: { data: unknown }) => {
         auditLogs.push(data);
         return data;
       },
     },
   };
 
-  return { prisma: prisma as any, kyc, signatures, signRequests, auditLogs };
+  return { prisma: prisma as unknown as PrismaClient, kyc, signatures, signRequests, auditLogs };
 }
 
 describe('KYC verification and organisation contracts', () => {
@@ -232,7 +245,7 @@ describe('KYC verification and organisation contracts', () => {
     // Start Stripe KYC session.
     const started = await createStripeKycSession(
       { userId: 'u1', domain: 'api.nessie.works', returnUrl: 'https://app.nessie.works/dev/deeptest?kyc=return' },
-      { prisma: db.prisma, stripe: stripe as any },
+      { prisma: db.prisma, stripe: stripe as unknown as StripeIdentityClient },
     );
     expect(started.status).toBe('checking');
     expect(started.url).toContain('verify.stripe.com');
@@ -263,7 +276,7 @@ describe('KYC verification and organisation contracts', () => {
     expect(applied).toBe(true);
 
     // Refresh confirms verified state without downgrading.
-    const refreshed = await refreshStripeKycSession({ userId: 'u1' }, { prisma: db.prisma, stripe: stripe as any });
+    const refreshed = await refreshStripeKycSession({ userId: 'u1' }, { prisma: db.prisma, stripe: stripe as unknown as StripeIdentityClient });
     expect(refreshed.state).toBe('verified');
     expect(refreshed.verified_name).toBe('Alice Director');
 
