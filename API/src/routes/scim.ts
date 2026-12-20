@@ -11,12 +11,17 @@ export function registerScimRoutes(app: FastifyInstance): void {
   if (!app.hasContentTypeParser('application/scim+json')) app.addContentTypeParser('application/scim+json',
     { parseAs: 'string', bodyLimit: 500000 }, app.getDefaultJsonParser('error', 'error'));
   const errors = new WeakMap<object, string>();
-  app.addHook('onError', async (request, _reply, error) => {
-    if (!request.url.startsWith('/scim/v2/c/')) return;
-    const types: Record<string, string> = { SCIM_INVALID_FILTER: 'invalidFilter', SCIM_INVALID_PATH: 'invalidPath',
-      SCIM_UNIQUENESS: 'uniqueness', SCIM_RECONCILIATION_REQUIRED: 'mutability', SCIM_INVALID_SYNTAX: 'invalidSyntax',
-      SCIM_INVALID_MEMBER: 'invalidValue', SCIM_USER_NAME_REQUIRED: 'invalidValue', SCIM_GROUP_NAME_REQUIRED: 'invalidValue' };
-    if (types[error.message]) errors.set(request, types[error.message]);
+  // Keep both root hooks synchronous callbacks (never `async`): an `async` root `onSend`
+  // or `onError` defers Fastify 5's `onSendEnd` across microtasks on every request, racing
+  // with `wrapThenable` for `async` handlers that call `reply.send(...)` without `return reply`.
+  app.addHook('onError', (request, _reply, error, done) => {
+    if (request.url.startsWith('/scim/v2/c/')) {
+      const types: Record<string, string> = { SCIM_INVALID_FILTER: 'invalidFilter', SCIM_INVALID_PATH: 'invalidPath',
+        SCIM_UNIQUENESS: 'uniqueness', SCIM_RECONCILIATION_REQUIRED: 'mutability', SCIM_INVALID_SYNTAX: 'invalidSyntax',
+        SCIM_INVALID_MEMBER: 'invalidValue', SCIM_USER_NAME_REQUIRED: 'invalidValue', SCIM_GROUP_NAME_REQUIRED: 'invalidValue' };
+      if (Object.hasOwn(types, error.message)) errors.set(request, types[error.message]);
+    }
+    done();
   });
   const base = '/scim/v2/c/:connectionId';
   const rate = createRateLimiter({ keyBuilder: (request) => `scim:${request.ip}`, limit: 120, windowMs: 60000 });
@@ -25,13 +30,19 @@ export function registerScimRoutes(app: FastifyInstance): void {
     await authenticateScim(connectionId, typeof request.headers.authorization === 'string' ? request.headers.authorization : undefined);
   };
   const preHandler = [rate, authorize];
-  app.addHook('onSend', async (request, reply, payload) => {
-    if (!request.url.startsWith('/scim/v2/c/')) return payload;
+  app.addHook('onSend', (request, reply, payload, done) => {
+    if (!request.url.startsWith('/scim/v2/c/')) {
+      done(null, payload);
+      return;
+    }
     reply.header('Cache-Control', 'no-store').type('application/scim+json');
-    if (reply.statusCode >= 400) return JSON.stringify({ schemas: [SCIM_ERROR], status: String(reply.statusCode),
-      ...(errors.has(request) ? { scimType: errors.get(request) } : {}),
-      detail: 'The provisioning request could not be completed.' });
-    return payload;
+    if (reply.statusCode >= 400) {
+      done(null, JSON.stringify({ schemas: [SCIM_ERROR], status: String(reply.statusCode),
+        ...(errors.has(request) ? { scimType: errors.get(request) } : {}),
+        detail: 'The provisioning request could not be completed.' }));
+      return;
+    }
+    done(null, payload);
   });
   app.get(`${base}/ServiceProviderConfig`, { preHandler }, async () => ({
     schemas: ['urn:ietf:params:scim:schemas:core:2.0:ServiceProviderConfig'], patch: { supported: true },

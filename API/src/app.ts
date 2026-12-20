@@ -6,7 +6,7 @@ import helmet from '@fastify/helmet';
 import multipart from '@fastify/multipart';
 import websocket from '@fastify/websocket';
 import rawBody from 'fastify-raw-body';
-import fastify, { type FastifyInstance } from 'fastify';
+import fastify, { type FastifyInstance, type FastifyServerOptions } from 'fastify';
 
 import {
   getEnv,
@@ -41,7 +41,12 @@ import { pruneEnterpriseRevocations } from './services/org-sso-revocation.servic
 import { startProductDeletionNotices } from './services/product-erasure-notification.service.js';
 import { startEnterpriseMaintenance } from './services/enterprise-maintenance.service.js';
 
-export async function createApp(): Promise<FastifyInstance> {
+export type CreateAppOptions = {
+  /** Optional Fastify logger override (for capturing logs in tests). */
+  logger?: FastifyServerOptions['logger'];
+};
+
+export async function createApp(options?: CreateAppOptions): Promise<FastifyInstance> {
   const env = getEnv();
   if (isTariffSnapshotJwksEnabled(env)) {
     await preloadTariffSnapshotSigningKey();
@@ -65,9 +70,11 @@ export async function createApp(): Promise<FastifyInstance> {
     // logging to prevent sensitive query params (like config_url) from being persisted.
     disableRequestLogging: true,
     logger:
-      env.NODE_ENV === 'test'
-        ? false
-        : {
+      options?.logger !== undefined
+        ? options.logger
+        : env.NODE_ENV === 'test'
+          ? false
+          : {
             level: env.LOG_LEVEL,
             redact: {
               paths: [
@@ -217,8 +224,9 @@ export async function createApp(): Promise<FastifyInstance> {
   // (The `cspNonce` reply decorator itself is registered by @fastify/helmet below.)
   // Helmet's onRequest hooks run AFTER this one (it is registered below), so the nonce
   // already exists when helmet applies the CSP headers.
-  app.addHook('onRequest', async (_request, reply) => {
+  app.addHook('onRequest', (_request, reply, done) => {
     reply.cspNonce = { script: randomBytes(16).toString('hex'), style: '' };
+    done();
   });
 
   await app.register(helmet, {
@@ -258,7 +266,7 @@ export async function createApp(): Promise<FastifyInstance> {
   // nonce now that the value exists. Only script-src is touched — style-src keeps
   // 'unsafe-inline' and gets NO nonce, since a nonce in the same directive would make
   // browsers ignore 'unsafe-inline' and block the server-rendered inline styles.
-  app.addHook('onRequest', async (_request, reply) => {
+  app.addHook('onRequest', (_request, reply, done) => {
     const csp = reply.getHeader('content-security-policy');
     const nonce = reply.cspNonce?.script;
     if (typeof csp === 'string' && nonce) {
@@ -267,6 +275,7 @@ export async function createApp(): Promise<FastifyInstance> {
         csp.replace("script-src 'self'", `script-src 'self' 'nonce-${nonce}'`),
       );
     }
+    done();
   });
 
   if (env.DATABASE_URL) {

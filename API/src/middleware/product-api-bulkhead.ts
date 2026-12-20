@@ -173,7 +173,13 @@ export function registerProductApiBulkhead(
   // What the caller cannot see from outside: how long this request waited for its slot and how
   // long the instance spent on it in all. Durations only, so a product can tell a slow answer
   // from a busy instance (Docs/deploy.md, product-API bulkhead).
-  app.addHook('onSend', async (request, reply, payload) => {
+  //
+  // Must stay a synchronous callback hook (never `async`): under Fastify 5, an `async` `onSend`
+  // defers `onSendEnd` across microtasks, letting an `async` route handler that called
+  // `reply.send(...)` without `return reply` resolve to `undefined` while `reply.sent` and
+  // `headersSent` are still `false` — causing `wrapThenable` to invoke `reply.send(undefined)`
+  // and trigger `ERR_HTTP_HEADERS_SENT` + `FST_ERR_REP_ALREADY_SENT`.
+  app.addHook('onSend', (request, reply, payload, done) => {
     const waited = slotWaits.get(request);
     if (waited !== undefined) {
       reply.header(
@@ -181,11 +187,17 @@ export function registerProductApiBulkhead(
         `queue;dur=${waited.toFixed(1)}, total;dur=${reply.elapsedTime.toFixed(1)}`,
       );
     }
-    return payload;
+    done(null, payload);
   });
 
-  app.addHook('onResponse', async (request) => releaseSlot(request));
-  app.addHook('onRequestAbort', async (request) => releaseSlot(request));
+  app.addHook('onResponse', (request, _reply, done) => {
+    releaseSlot(request);
+    done();
+  });
+  app.addHook('onRequestAbort', (request, done) => {
+    releaseSlot(request);
+    done();
+  });
 
   return bulkhead;
 }
