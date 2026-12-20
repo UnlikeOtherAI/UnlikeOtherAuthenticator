@@ -21,7 +21,7 @@ function fixture() {
   };
   const proxy = devCaddyProxy(dev, () => dns)!;
   const app = fastify({ trustProxy: proxy.trustProxy });
-  app.addHook('onRequest', async () => proxy.ensureCurrent(app.log));
+  app.addHook('onRequest', proxy.onRequest);
   app.get('/ip', async request => request.ip);
   const send = (remoteAddress: string, client: string, url = '/ip') => app.inject({
     method: 'GET', url, remoteAddress, headers: { 'x-forwarded-for': client },
@@ -69,6 +69,27 @@ describe('dev Caddy peer', () => {
       expect((await send('192.0.2.2', '203.0.113.3')).body).toBe('192.0.2.2');
       expect(dns.resolve4).toHaveBeenCalledWith('caddy');
       expect(dns.reverse).toHaveBeenCalledWith(peer);
+    } finally {
+      await app.close();
+    }
+  });
+
+  it('attributes a slow sign-in consistently while the peer changes', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    const { app, proxy, dns, send } = fixture();
+    app.get('/slow', async request => {
+      const atAdmission = request.ip;
+      vi.setSystemTime(Date.now() + 6000);
+      dns.resolve4.mockResolvedValueOnce(['172.18.0.25']);
+      await proxy.ensureCurrent(app.log);
+      return { atAdmission, atCompletion: request.ip };
+    });
+    try {
+      expect((await send(peer, '203.0.113.8', '/slow')).json()).toEqual({
+        atAdmission: '203.0.113.8', atCompletion: '203.0.113.8',
+      });
+      expect((await send(peer, '203.0.113.8')).body).toBe(peer);
+      expect((await send('172.18.0.25', '203.0.113.8')).body).toBe('203.0.113.8');
     } finally {
       await app.close();
     }

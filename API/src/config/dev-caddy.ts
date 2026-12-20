@@ -1,6 +1,6 @@
 import { Resolver } from 'node:dns/promises';
 import { isIPv4 } from 'node:net';
-import type { FastifyBaseLogger } from 'fastify';
+import type { FastifyBaseLogger, FastifyRequest } from 'fastify';
 
 import type { Env } from './env.js';
 
@@ -45,12 +45,19 @@ export function devCaddyProxy(env: Deployment, resolver = dockerResolver) {
     current = next;
     expiresAt = Date.now() + 5000;
   }
+  async function ensureCurrent(log: FastifyBaseLogger) {
+    if (Date.now() >= expiresAt) {
+      pending ??= refresh(log).finally(() => { pending = undefined; });
+      await pending;
+    }
+  }
   return {
-    async ensureCurrent(log: FastifyBaseLogger) {
-      if (Date.now() >= expiresAt) {
-        pending ??= refresh(log).finally(() => { pending = undefined; });
-        await pending;
-      }
+    ensureCurrent,
+    async onRequest(request: FastifyRequest) {
+      await ensureCurrent(request.log);
+      // Fastify reads ip through a getter. Keep its decision for this request
+      // even if a slow login finishes after the next DNS refresh.
+      Object.defineProperty(request, 'ip', { value: request.ip });
     },
     trustProxy(address: string, hop: number) {
       return hop === 0 && !!current && Date.now() < expiresAt &&

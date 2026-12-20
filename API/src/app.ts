@@ -170,7 +170,7 @@ export async function createApp(): Promise<FastifyInstance> {
   setAppLogger(app.log);
   if (devProxy) {
     // Refresh before the first consumer of request.ip, including throttles.
-    app.addHook('onRequest', async () => devProxy.ensureCurrent(app.log));
+    app.addHook('onRequest', devProxy.onRequest);
   }
 
   await app.register(rawBody, {
