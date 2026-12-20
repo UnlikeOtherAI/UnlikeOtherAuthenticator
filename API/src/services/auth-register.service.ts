@@ -139,6 +139,14 @@ export function isNewUserEmailRegistrationAllowed(params: {
   if (params.config.allow_registration === false) {
     return false;
   }
+  // Align issuance with verify-email consumption: password_required registration
+  // mints VERIFY_EMAIL_SET_PASSWORD, which requires email_password to be enabled.
+  if (
+    params.config.registration_mode !== 'passwordless' &&
+    !params.config.enabled_auth_methods.includes('email_password')
+  ) {
+    return false;
+  }
 
   if (params.requestAccess && params.config.access_requests?.enabled && !params.adminDomain) {
     return true;

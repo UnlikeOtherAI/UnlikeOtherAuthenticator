@@ -43,15 +43,16 @@ describe.skipIf(!hasDatabase)('team-session grant issues another team’s sessio
   });
 
   async function fixture(options: { method?: 'independent' | 'sso'; withProof?: boolean;
-    proofLifetimeMs?: number } = {}) {
+    proofLifetimeMs?: number; configUrlSuffix?: string; loginOrganizationId?: string } = {}) {
     const method = options.method ?? 'independent';
     const db = handle.prisma;
     const domain = `team-session-${randomUUID()}.example.com`;
-    const configUrl = `https://${domain}/config`;
+    const configUrl = `https://${domain}/config${options.configUrlSuffix ?? ''}`;
     const config = validateConfigFields(baseClientConfigPayload({ domain,
       redirect_urls: [`https://${domain}/callback`], '2fa_enabled': true,
       org_features: { enabled: true, user_needs_team: false },
-      login_flow: { email_code_enabled: false, team_selection: 'off' } }));
+      login_flow: { email_code_enabled: false, team_selection: 'off',
+        ...(options.loginOrganizationId ? { organization_id: options.loginOrganizationId } : {}) } }));
     const clientId = await seedDomainSecret(db, domain);
     const client = await db.clientDomain.findUniqueOrThrow({ where: { domain } });
     await db.enterpriseProductReadiness.create({ data: { clientDomain: domain, minimumAssuranceVersion: 1 } });
@@ -176,5 +177,12 @@ describe.skipIf(!hasDatabase)('team-session grant issues another team’s sessio
     await handle.prisma.refreshToken.update({ where: { id: ended.refresh.refreshTokenId }, data: { revokedAt: new Date() } });
     await expect(ended.open(ended.other)).rejects.toMatchObject({ statusCode: 401, message: 'INVALID_REFRESH_TOKEN' });
     await expect(ended.open(ended.other, 'not-a-refresh-token')).rejects.toMatchObject({ statusCode: 401 });
+  });
+
+  it('allows cross-org team-session with non-Nessie config theme and login_flow.organization_id', async () => {
+    const seeded = await fixture({ configUrlSuffix: '?theme=custombrand', loginOrganizationId: 'org-origin-hint' });
+    const opened = await seeded.open(seeded.other);
+    expect((decodeJwt(opened.accessToken) as { active?: unknown }).active).toMatchObject(seeded.other);
+    await sourceUntouched(seeded);
   });
 });

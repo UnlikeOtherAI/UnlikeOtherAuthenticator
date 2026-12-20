@@ -155,6 +155,8 @@ export async function createTeam(
     if (teamCount >= maxTeams) {
       throw new AppError('BAD_REQUEST', 400);
     }
+    const hasActiveDefault =
+      (await tx.team.count({ where: { orgId: org.id, lifecycleStatus: 'ACTIVE', isDefault: true } })) > 0;
 
     const reservedLabels = params.config.hostnames?.reserved_labels;
     const slug = params.slug
@@ -177,7 +179,7 @@ export async function createTeam(
           orgId: org.id,
           name,
           slug,
-          isDefault:teamCount===0,
+          isDefault: !hasActiveDefault,
           ...(description === undefined ? {} : { description }),
           ...(joinPolicy === undefined ? {} : { joinPolicy }),
         },

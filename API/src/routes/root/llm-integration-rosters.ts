@@ -98,7 +98,10 @@ provenance and does not silently narrow the target. A present but invalid,
 blank or ambiguous credential fails closed. Omitting both credentials selects
 backend mode only with \`backend_org_management=true\` and only for an
 organisation created on the verified product domain. Resending still refuses
-revoked, accepted, declined, denied or unapproved invitations.
+revoked, accepted, declined, denied or unapproved invitations. For member-initiated
+\`POST .../teams/:teamId/invitations\`, managers replace an existing actionable invite for the same
+email; non-manager members may only replace their own pending-approval invite for the same role and
+otherwise receive the generic \`{ "status": "ok" }\` without modifying the existing invite.
 
 Organisation roster permissions also include \`transferOwnership\`: true only for the ACTIVE
 canonical owner (or an explicitly authorized backend). Owner and Admin have the same default

@@ -260,6 +260,9 @@ export async function authorizeAgentTeamAvatarUpload(
   tx: Prisma.TransactionClient,
 ): Promise<void> {
   await lockProductTeamPolicyShared(tx);
+  // Acquire users before agent_connection_grants everywhere to match /org/me, tenant-effect
+  // authority, confidential exchange, and erasure (prevents AB-BA deadlocks).
+  await tx.$queryRaw(Prisma.sql`SELECT id FROM users WHERE id = ${params.subjectId} FOR UPDATE`);
   // Revocation and renewal of this grant take FOR UPDATE on the same row.
   await tx.$queryRaw(Prisma.sql`SELECT id FROM agent_connection_grants WHERE id = ${params.grantHandle} FOR SHARE`);
   const row = await tx.agentConnectionGrant.findUnique({ where: { id: params.grantHandle } });
@@ -323,7 +326,16 @@ export async function renewAgentConnectionGrant(
   const now = deps.now ?? new Date();
   return serializable(db, async (tx) => {
     await lockProductTeamPolicyShared(tx);
+    // Lock users before agent_connection_grants to match every other grant reader/writer
+    // (/org/me, tenant-effect authority, confidential exchange, erasure) and prevent deadlocks.
+    const peek = await tx.agentConnectionGrant.findUnique({
+      where: { id: params.grantHandle },
+      select: { subjectId: true },
+    });
+    if (!peek) unavailable();
+    await tx.$queryRaw(Prisma.sql`SELECT id FROM users WHERE id = ${peek.subjectId} FOR UPDATE`);
     const row = await lockGrant(tx, params.grantHandle, params);
+    if (row.subjectId !== peek.subjectId) unavailable();
     const max = await maxExpiresAt(tx, row.orgId, row.createdAt);
     if (row.revokedAt || effectiveExpiry(row.idleExpiresAt, max) <= now) unavailable();
     const target = params.target ?? { org_id: row.orgId, team_id: row.teamId };

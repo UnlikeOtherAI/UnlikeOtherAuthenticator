@@ -11,11 +11,13 @@ import { readSmsNumber } from '../../src/services/billing-sms-number.service.js'
 import type { VerifiedBillingAppKey } from '../../src/services/billing-app-key.service.js';
 import { exchangeConfidentialChainedAccessToken } from '../../src/services/confidential-chained-token-exchange.service.js';
 import { formatFromHeader } from '../../src/services/email.providers.js';
+import { runAnniversarySeatCycle } from '../../src/services/billing-anniversary-seat-scheduler.service.js';
 import { verifyLoginCode } from '../../src/services/login-code.service.js';
 import { assertOrgAccessPolicy } from '../../src/services/org-sso-policy.service.js';
 import { validateDraftSignatureStorageKey } from '../../src/services/signature-storage.service.js';
 import { cleanInviteDisplayName } from '../../src/services/team-invite-copy.js';
 import { createMemberInvite } from '../../src/services/team-invite.service.member.js';
+import { createTeam } from '../../src/services/team.service.teams.js';
 import { testUiTheme } from '../helpers/test-config.js';
 
 const BASE_ENV = {
@@ -382,5 +384,105 @@ describe('security audit regressions (2026-12-20)', () => {
     const encoded = header.slice('=?UTF-8?B?'.length, header.indexOf('?='));
     const decoded = Buffer.from(encoded, 'base64').toString('utf8');
     expect(decoded).toBe('Alice Bcc: evil@attacker.test Admin');
+  });
+
+  it('aligns email-code-only registration issuance with verify-email consumption', async () => {
+    const create = vi.fn().mockResolvedValue({ id: 'vt-1' });
+    const prisma = {
+      user: { findUnique: vi.fn().mockResolvedValue(null) },
+      verificationToken: { create },
+    } as unknown as PrismaClient;
+    const sendVerify = vi.fn().mockResolvedValue(undefined);
+    const deps = {
+      env: BASE_ENV,
+      prisma,
+      consumeAccountFlowTimingBudget: vi.fn().mockResolvedValue(undefined),
+      isPrincipalBannedForRegistration: vi.fn().mockResolvedValue(false),
+      sendVerifyEmailSetPasswordEmail: sendVerify,
+      sendVerifyEmailEmail: sendVerify,
+    };
+
+    const blocked = await requestRegistrationInstructions(
+      {
+        email: 'new@company.test',
+        config: makeConfig({
+          enabled_auth_methods: ['google'],
+          registration_mode: 'password_required',
+          login_flow: { email_code_enabled: true, team_selection: 'auto' },
+        }),
+        configUrl: 'https://client.example.com/auth-config',
+      },
+      deps,
+    );
+    expect(blocked).toEqual({ status: 'sent', delivery: 'blocked' });
+    expect(create).not.toHaveBeenCalled();
+
+    const allowed = await requestRegistrationInstructions(
+      {
+        email: 'new@company.test',
+        config: makeConfig({
+          enabled_auth_methods: ['google'],
+          registration_mode: 'passwordless',
+          login_flow: { email_code_enabled: true, team_selection: 'auto' },
+        }),
+        configUrl: 'https://client.example.com/auth-config',
+      },
+      deps,
+    );
+    expect(allowed).toEqual({ status: 'sent', delivery: 'verification_sent' });
+    expect(create).toHaveBeenCalledWith(
+      expect.objectContaining({ data: expect.objectContaining({ type: 'VERIFY_EMAIL' }) }),
+    );
+  });
+
+  it('assigns isDefault independently of archived teams consuming quota', async () => {
+    const create = vi.fn().mockResolvedValue({
+      id: 'team-2', orgId: 'org-1', groupId: null, name: 'Recovery', slug: 'recovery',
+      description: null, isDefault: true, joinPolicy: 'INVITE_ONLY', iconUrl: null,
+      createdAt: new Date(), updatedAt: new Date(),
+    });
+    const tx = {
+      $queryRaw: vi.fn().mockResolvedValue([]),
+      organisation: { findFirst: vi.fn().mockResolvedValue({ id: 'org-1', domain: 'client.example.com', ownerId: 'owner-1' }) },
+      orgMember: { findFirst: vi.fn().mockResolvedValue({ id: 'om-1', orgId: 'org-1', userId: 'owner-1', role: 'owner' }) },
+      team: {
+        count: vi.fn()
+          .mockResolvedValueOnce(1) // 1 archived team counted toward quota
+          .mockResolvedValueOnce(0), // 0 ACTIVE default teams
+        findFirst: vi.fn().mockResolvedValue(null),
+        create,
+      },
+      teamMember: { upsert: vi.fn() },
+    };
+    const prisma = {
+      ...tx,
+      $transaction: vi.fn(async (fn: (client: typeof tx) => Promise<unknown>) => fn(tx)),
+    } as unknown as PrismaClient;
+
+    await createTeam(
+      { orgId: 'org-1', domain: 'client.example.com', actorUserId: 'owner-1', name: 'Recovery', config: makeConfig() },
+      { env: BASE_ENV, prisma: prisma as never },
+    );
+    expect(create).toHaveBeenCalledWith(
+      expect.objectContaining({ data: expect.objectContaining({ isDefault: true }) }),
+    );
+  });
+
+  it('logs sanitized per-account errors in anniversary seat scheduler without halting other accounts', async () => {
+    const log = { error: vi.fn() };
+    const prisma = {
+      $queryRaw: vi.fn()
+        .mockResolvedValueOnce([])
+        .mockResolvedValueOnce([{ account_id: 'acct-bad' }]),
+      billingStripeAccount: {
+        findMany: vi.fn().mockResolvedValue([{ id: 'acct-bad', stripeAccountId: 'acct_123', livemode: true }]),
+      },
+    } as unknown as PrismaClient;
+
+    await expect(runAnniversarySeatCycle({ prisma, log })).resolves.toBe(0);
+    expect(log.error).toHaveBeenCalledWith(
+      { accountId: 'acct-bad' },
+      'Automatic seat collection failed for Stripe account',
+    );
   });
 });

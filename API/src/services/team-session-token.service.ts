@@ -4,11 +4,9 @@ import { getEnv, requireEnv } from '../config/env.js';
 import { getPrisma } from '../db/prisma.js';
 import { AppError } from '../utils/errors.js';
 import type { ClientConfig } from './config.service.js';
-import { debugLoginConfigIdentity } from './debug-login.service.js';
 import { sealEnterpriseSecret } from './enterprise-secret.service.js';
-import { assertLoginOrganization } from './login-organization.service.js';
 import { lockTokenIssuanceProductPolicy } from './product-team-policy-lock.service.js';
-import { hashRefreshToken, matchesRefreshClientId } from './refresh-token-replay.service.js';
+import { hashRefreshToken, matchesRefreshTokenContext } from './refresh-token-replay.service.js';
 import {
   createRefreshTokenFamilyDecisionLock,
   createRefreshTokenRotationPolicyGuard,
@@ -66,7 +64,6 @@ export async function exchangeTeamSessionForTokens(
   const target = { orgId: params.organizationId, teamId: params.teamId };
 
   return runRefreshTokenExchangeTransaction(adminPrisma, async (tx: PrismaClient) => {
-    assertLoginOrganization(params.config, target.orgId);
     await lockTokenIssuanceProductPolicy(
       { clientDomainId: params.authenticatedClientDomainId, domain: params.config.domain },
       { prisma: tx },
@@ -74,8 +71,10 @@ export async function exchangeTeamSessionForTokens(
     const now = deps?.now?.() ?? new Date();
     const tokenHash = hashRefreshToken(params.refreshToken, sharedSecret);
     const initial = await tx.refreshToken.findUnique({ where: { tokenHash } });
-    if (!initial || initial.domain !== params.config.domain || !matchesRefreshClientId(initial.clientId, params.clientId)
-      || debugLoginConfigIdentity(initial.configUrl) !== debugLoginConfigIdentity(params.configUrl)
+    if (!initial
+      || !matchesRefreshTokenContext(initial, {
+        domain: params.config.domain, clientId: params.clientId, configUrl: params.configUrl,
+      })
       || initial.revokedAt || initial.securityRevokedAt || initial.replacedByTokenId
       || initial.expiresAt <= now) {
       throw invalidRefreshToken();

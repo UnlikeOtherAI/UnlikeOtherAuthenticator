@@ -243,24 +243,6 @@ async function exchangeConfidentialSubjectTokenInsidePolicyLock(
   }
 
   const prisma = deps.prisma ?? getAdminPrisma();
-  // Re-lock and re-verify agent_connection_grants inside the policy transaction so a
-  // concurrent revocation cannot race admission.
-  if (assertion.verifiedAgentGrant && assertion.active) {
-    await admitAgentGrantAssertion(
-      {
-        handle: assertion.verifiedAgentGrant.id,
-        sourceDomain,
-        subjectId: assertion.sub,
-        orgId: assertion.active.orgId,
-        teamId: assertion.active.teamId,
-        tokenVersion: assertion.tv,
-        twoFaEnabled: params.config['2fa_enabled'] === true,
-        lock: true,
-      },
-      prisma,
-      new Date((deps.now?.() ?? Math.floor(Date.now() / 1000)) * 1000),
-    );
-  }
   const sourceAssurance = assertion.verifiedAssuranceId ? await validateSessionAssurance({
     id: assertion.verifiedAssuranceId, userId: assertion.sub, credentialEpoch: assertion.tv,
     clientDomain: sourceDomain, orgId: assertion.active?.orgId, teamId: assertion.active?.teamId,
@@ -299,6 +281,25 @@ async function exchangeConfidentialSubjectTokenInsidePolicyLock(
       throw new AppError('FORBIDDEN', 403, 'TOKEN_EXCHANGE_SUBJECT_FORBIDDEN');
     }
     throw error;
+  }
+
+  // Re-lock and re-verify agent_connection_grants AFTER locking users so every path
+  // acquires users -> agent_connection_grants in a single deadlock-free order.
+  if (assertion.verifiedAgentGrant && assertion.active) {
+    await admitAgentGrantAssertion(
+      {
+        handle: assertion.verifiedAgentGrant.id,
+        sourceDomain,
+        subjectId: assertion.sub,
+        orgId: assertion.active.orgId,
+        teamId: assertion.active.teamId,
+        tokenVersion: assertion.tv,
+        twoFaEnabled: params.config['2fa_enabled'] === true,
+        lock: true,
+      },
+      prisma,
+      new Date((deps.now?.() ?? Math.floor(Date.now() / 1000)) * 1000),
+    );
   }
 
   const [user, domainRole, org] = await Promise.all([

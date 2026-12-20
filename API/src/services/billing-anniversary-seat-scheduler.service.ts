@@ -82,6 +82,7 @@ async function processAnniversarySeatAccount(params: {
 
 export async function runAnniversarySeatCycle(deps?: {
   prisma?: PrismaClient; stripe?: Provider; livemode?: boolean; now?: () => Date; inviteId?: string;
+  log?: { error: (details: object, message: string) => void };
 }) {
   const prisma = deps?.prisma ?? getAdminPrisma();
   const now = deps?.now?.() ?? new Date();
@@ -126,10 +127,13 @@ export async function runAnniversarySeatCycle(deps?: {
     try {
       const runtime = requireStripeBillingEnabled(captured);
       const verified = await resolveStripeAccountContext(runtime.client, runtime.livemode, prisma);
-      if (verified.id !== captured.id) continue;
+      if (verified.id !== captured.id) {
+        deps?.log?.error({ accountId: captured.id }, 'Automatic seat collection Stripe account mismatch');
+        continue;
+      }
       totalProcessed += await processAnniversarySeatAccount({ prisma, client: runtime.client, account: verified, now });
     } catch {
-      // One unavailable Stripe account binding must not starve other live/sandbox accounts.
+      deps?.log?.error({ accountId: captured.id }, 'Automatic seat collection failed for Stripe account');
     }
   }
   return totalProcessed;
@@ -142,7 +146,7 @@ export function startAnniversarySeatScheduler(params: {
   const run = async () => {
     if (running) return;
     running = true;
-    try { await (params.runCycle ?? runAnniversarySeatCycle)(); }
+    try { await (params.runCycle ?? runAnniversarySeatCycle)({ log: params.log }); }
     catch { params.log.error({}, 'Automatic seat collection cycle failed'); }
     finally { running = false; }
   };

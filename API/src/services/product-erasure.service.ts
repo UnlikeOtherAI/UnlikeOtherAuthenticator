@@ -105,13 +105,18 @@ export async function commitProductErasure(db: Db, subject: string, policy: Prod
       where: { userId: subject, appKeyId: { in: matchingAppKeyIds }, revokedAt: null },
       data: { revokedAt: now },
     });
-  }
-  if (policy.id === 'nessie' || matchingServices.has('nessie')) {
-    await db.telephoneSmsAdmission.deleteMany({ where: { subjectId: subject } });
-    await db.telephoneLookup.deleteMany({ where: { admittedSubjectId: subject } });
-    await db.userTelephone.deleteMany({ where: { userId: subject } });
-    await db.telephoneCallChallenge.deleteMany({ where: { userId: subject } });
-    await db.telephoneChallenge.deleteMany({ where: { userId: subject } });
+    await db.telephoneSmsAdmission.deleteMany({
+      where: { subjectId: subject, appKeyId: { in: matchingAppKeyIds } },
+    });
+    await db.telephoneLookup.deleteMany({
+      where: { admittedSubjectId: subject, appKeyId: { in: matchingAppKeyIds } },
+    });
+    await db.telephoneCallChallenge.deleteMany({
+      where: { userId: subject, appKeyId: { in: matchingAppKeyIds } },
+    });
+    await db.telephoneChallenge.deleteMany({
+      where: { userId: subject, appKeyId: { in: matchingAppKeyIds } },
+    });
   }
   if (policy.id === 'deeptest' || policy.id === 'nessie' || matchingServices.has('deeptest') || matchingServices.has('nessie')) {
     await db.user.update({ where: { id: subject }, data: { deeptestNessieInferenceAllowed: false } });
