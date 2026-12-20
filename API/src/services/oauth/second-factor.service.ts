@@ -24,8 +24,9 @@ export async function completePublicSecondFactor(input: {
   const policy = await resolveTwoFaPolicy({ config: input.config, userId: input.userId }, { prisma });
   if (policy === 'OFF') return { completed: false };
   if (input.twoFaEnabled) {
-    if (!input.code) return { response: { ok: true, twofa_required: true } };
-    const verify = () => verifyTwoFactorForLogin({ userId: input.userId, code: input.code! }, { prisma });
+    const code = input.code;
+    if (!code) return { response: { ok: true, twofa_required: true } };
+    const verify = () => verifyTwoFactorForLogin({ userId: input.userId, code }, { prisma });
     if (input.request) await checkCredential(input.request, 'verify', input.userId, verify);
     else await verify();
     return { completed: true };
@@ -34,7 +35,8 @@ export async function completePublicSecondFactor(input: {
   const configUrl = 'urn:uoa:public-setup:' + createHash('sha256')
     .update(JSON.stringify(Object.entries(input.context).sort(([a], [b]) => a.localeCompare(b))))
     .digest('hex');
-  if (!input.setupToken || !input.code) {
+  const enrollCode = input.code;
+  if (!input.setupToken || !enrollCode) {
     const setup = await startTwoFactorSetup({ ...input, configUrl, finalize: {
       authMethod: input.authMethod ?? 'email_password', authenticationEvidenceId: input.authenticationEvidenceId, rememberMe: false, requestAccess: false,
       redirectUrl: String(input.context.redirect_uri ?? ''), codeChallenge: String(input.context.code_challenge ?? ''),
@@ -50,7 +52,7 @@ export async function completePublicSecondFactor(input: {
     throw new AppError('UNAUTHORIZED', 401, 'AUTHENTICATION_FAILED');
   }
   const totpSecret = decryptTwoFaSecret({ encryptedSecret: setup.encryptedSecret, sharedSecret });
-  const enroll = () => enrollTwoFactorForUser({ userId: input.userId, totpSecret, code: input.code! }, { prisma });
+  const enroll = () => enrollTwoFactorForUser({ userId: input.userId, totpSecret, code: enrollCode }, { prisma });
   if (input.request) await checkCredential(input.request, 'enroll', input.userId, enroll);
   else await enroll();
   return { completed: true };
