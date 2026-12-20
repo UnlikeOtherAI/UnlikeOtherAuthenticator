@@ -72,17 +72,19 @@ export function registerAuthResetPasswordRoutes(app: FastifyInstance): void {
         throw new AppError('BAD_REQUEST', 400, 'MISSING_CONFIG');
       }
 
-      const { userKey } = await resetPasswordWithToken(
+      await resetPasswordWithToken(
         {
           token,
           password,
           config: request.config,
           configUrl: request.configUrl,
         },
-        { prisma: request.adminDb },
+        {
+          prisma: request.adminDb,
+          onPasswordReset: (userKey) => clearCredentialFailures('password', userKey),
+        },
       );
 
-      clearCredentialFailures('password', userKey);
       reply.status(200).send({ ok: true });
     },
   );
