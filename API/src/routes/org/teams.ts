@@ -220,6 +220,7 @@ export function registerTeamRoutes(app: FastifyInstance): void {
       const config = requireVerifiedConfig(request);
 
       const actorUserId = tenantUserId(request);
+      let eligibleTelephoneUserIds: string[] = [];
       setTenantContextFromRequest(request, { orgId, userId: actorUserId });
       const roster = await request.withTenantTx(
         (tx) =>
@@ -238,17 +239,19 @@ export function registerTeamRoutes(app: FastifyInstance): void {
               agentGrantReadOnly: Boolean(request.accessTokenClaims?.agentGrant),
               includeTelephones: false,
             },
-            { prisma: asPrismaClient(tx) },
+            {
+              prisma: asPrismaClient(tx),
+              onEligibleTelephoneUserIds: (ids) => {
+                eligibleTelephoneUserIds = ids;
+              },
+            },
           ),
         { userEpochLock: 'shared' },
       );
 
-      const activeUserIds = actorUserId
-        ? roster.data.filter((member) => member.status === 'ACTIVE').map((member) => member.userId)
-        : [];
-      if (actorUserId && activeUserIds.length > 0) {
+      if (actorUserId && eligibleTelephoneUserIds.length > 0) {
         const telephones = await runSingleRosterTelephoneRead(() =>
-          teamTelephoneNumbers({ orgId, teamId, actorUserId, userIds: activeUserIds }),
+          teamTelephoneNumbers({ orgId, teamId, actorUserId, userIds: eligibleTelephoneUserIds }),
         );
         if (telephones.size > 0) {
           for (const member of roster.data) {

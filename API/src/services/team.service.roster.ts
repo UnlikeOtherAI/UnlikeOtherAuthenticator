@@ -275,7 +275,11 @@ export async function listTeamMembers(
     /** Skip the BYPASSRLS `user_telephones` lookup when the caller does not render phone numbers. */
     includeTelephones?: boolean;
   },
-  deps?: OrgServiceDeps & { telephonePrisma?: Pick<PrismaClient, 'userTelephone'> },
+  deps?: OrgServiceDeps & {
+    telephonePrisma?: Pick<PrismaClient, 'userTelephone'>;
+    /** Reports the tenant-visible active user IDs eligible for post-transaction telephone enrichment. */
+    onEligibleTelephoneUserIds?: (userIds: string[]) => void;
+  },
 ): Promise<TeamRosterPage> {
   const env = deps?.env ?? getEnv();
   assertDatabaseEnabled(env);
@@ -349,14 +353,12 @@ export async function listTeamMembers(
     secret: env.SHARED_SECRET,
   });
 
-  const activeVisibleUserIds =
-    params.includeTelephones === false
-      ? []
-      : displayRows
-          .filter((row) => row.status === 'ACTIVE' && usersById.has(row.userId))
-          .map((row) => row.userId);
+  const activeVisibleUserIds = displayRows
+    .filter((row) => row.status === 'ACTIVE' && usersById.has(row.userId))
+    .map((row) => row.userId);
+  deps?.onEligibleTelephoneUserIds?.(activeVisibleUserIds);
   const telephones =
-    activeVisibleUserIds.length > 0 && actorUserId
+    params.includeTelephones !== false && activeVisibleUserIds.length > 0 && actorUserId
       ? await teamTelephoneNumbers(
           { orgId: org.id, teamId: team.id, actorUserId, userIds: activeVisibleUserIds },
           deps?.telephonePrisma ? { prisma: deps.telephonePrisma } : undefined,

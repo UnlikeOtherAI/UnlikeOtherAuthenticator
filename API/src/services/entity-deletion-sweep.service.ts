@@ -84,17 +84,18 @@ async function deleteTeamInvitesLeafFirst(
       const row = byId.get(id);
       if (!row) continue;
       const unresolved = !row.acceptedAt && !row.declinedAt && !row.revokedAt;
+      // Preserve payment-bound `email` (trigger `billing_anniversary_admission`, SQLSTATE 23514)
+      // and keep `acceptedUserId` paired when `acceptedAt` is set (`team_invites_acceptance_pair_check`).
       await tx.teamInvite.update({
         where: { id },
         data: {
-          email: `deleted-invite-${id}@redacted.invalid`,
           inviteName: null,
           redirectUrl: null,
           invitedByUserId: null,
           invitedByName: null,
           invitedByEmail: null,
           requestedByUserId: null,
-          acceptedUserId: null,
+          ...(row.acceptedAt ? {} : { acceptedUserId: null }),
           ...(unresolved ? { revokedAt: now, revokedReason: 'REVOKED' as const } : {}),
         },
       });

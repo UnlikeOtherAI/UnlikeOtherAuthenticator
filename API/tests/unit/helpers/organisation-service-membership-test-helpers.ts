@@ -69,6 +69,9 @@ export function makePrismaMock(): PrismaClient {
       findMany: vi.fn().mockResolvedValue([]),
       updateMany: vi.fn().mockResolvedValue({ count: 0 }),
     },
+    orgAuditLog: {
+      create: vi.fn().mockResolvedValue({}),
+    },
     $queryRaw: vi.fn().mockResolvedValue([{ id: 'org-1' }]),
     $transaction: vi.fn(),
   } as unknown as PrismaClient;

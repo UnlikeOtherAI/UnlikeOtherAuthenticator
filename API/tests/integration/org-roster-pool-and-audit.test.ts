@@ -9,10 +9,13 @@ import { disconnectPrisma, getPrisma } from '../../src/db/prisma.js';
 import { asPrismaClient, runWithTenantContext } from '../../src/db/tenant-context.js';
 import { HTTP_CONNECTION_TIMEOUT_MS } from '../../src/db/transaction-timeouts.js';
 import { ORG_SUBJECT_ASSERTION_AUDIENCE } from '../../src/middleware/org-role-guard.js';
+import { previewEntityDeletion } from '../../src/services/entity-deletion-preview.service.js';
+import { sweepDeletion } from '../../src/services/entity-deletion-sweep.service.js';
 import { resetAccessTokenKeyCache } from '../../src/services/oauth/access-token.service.js';
 import { auditOrg } from '../../src/services/organisation.service.base.js';
 import { issueSessionAssurance } from '../../src/services/session-assurance.service.js';
 import { seedDomainSecret } from '../helpers/domain-secret.js';
+import { captureTestOrganisationFinancialBinding } from '../helpers/organisation-financial-binding.js';
 import { createRlsTestDb } from '../helpers/test-db.js';
 import {
   baseClientConfigPayload,
@@ -319,5 +322,95 @@ describe('bounded pools: concurrent roster reads + transactional uoa_app org aud
 
     const persisted = await db.prisma.team.findFirst({ where: { orgId, slug } });
     expect(persisted).toBeNull();
+  });
+
+  it('sweeps a team with real paid billing_automatic_seat_changes invitations without violating Postgres constraints', async () => {
+    const now = new Date();
+    const delTeam = await db.prisma.team.create({
+      data: { orgId, name: 'Paid Sweep Team', slug: `paid-sweep-${randomUUID().slice(0, 8)}` },
+    });
+    const service = await db.prisma.billingService.create({
+      data: { identifier: `sweep-svc-${randomUUID().slice(0, 8)}`, name: 'Sweep Seat Svc' },
+    });
+    const tariff = await db.prisma.billingTariff.create({
+      data: {
+        serviceId: service.id, key: `sweep-${randomUUID().slice(0, 8)}`, version: 1, name: 'Sweep Tariff',
+        mode: 'CUSTOM', collectionMode: 'MANUAL', markupBps: 0, currency: 'USD',
+        monthlyChargeBasis: 'PER_SEAT', seatPolicy: 'AUTOMATIC', seatChargeTiming: 'PRORATED', monthlyAmountMinor: 1000n,
+      },
+    });
+    const contract = await db.prisma.billingOrganisationContract.create({
+      data: { ...(await captureTestOrganisationFinancialBinding(db.prisma, orgId)), orgId, reference: `ref-${randomUUID().slice(0, 8)}`, name: 'Sweep' },
+    });
+    const version = await db.prisma.billingOrganisationContractVersion.create({
+      data: { contractId: contract.id, version: 1, usageMarkupBps: 0, currency: 'USD', paymentTermsDays: 30, effectiveFromMonth: '2030-11' },
+    });
+    const term = await db.prisma.billingContractServiceTerm.create({
+      data: { contractVersionId: version.id, serviceId: service.id, tariffId: tariff.id, monthlyAmountMinor: 1000n },
+    });
+    const seatSub = await db.prisma.billingSeatSubscription.create({
+      data: {
+        contractServiceTermId: term.id, serviceId: service.id, tariffId: tariff.id,
+        orgId, teamId: null, scope: 'ORGANISATION', seatPolicy: 'AUTOMATIC', seatChargeTiming: 'PRORATED',
+        unitAmountMinor: 1000n, currency: 'USD', activatedAt: now, baselineCapturedAt: now,
+        commercialEffectiveAt: now, endedAt: now,
+      },
+    });
+    const invRoot = await db.prisma.teamInvite.create({
+      data: {
+        orgId, teamId: delTeam.id, email: 'paid-accepted@example.test', inviteName: 'Secret Name',
+        invitedByName: 'Inviter', invitedByEmail: 'inv@example.test',
+        revokedAt: now, revokedReason: 'REPLACED', lastSentAt: now,
+      },
+    });
+    const invPaidAccepted = await db.prisma.teamInvite.create({
+      data: {
+        orgId, teamId: delTeam.id, email: 'paid-accepted@example.test', inviteName: 'Secret Name 2',
+        invitedByName: 'Inviter', resendOfId: invRoot.id, billingSeatSourceInviteId: invRoot.id,
+        acceptedAt: now, acceptedUserId: outsiderId, lastSentAt: now,
+      },
+    });
+    const invPaidPending = await db.prisma.teamInvite.create({
+      data: {
+        orgId, teamId: delTeam.id, email: 'paid-pending@example.test', inviteName: 'Pending Name',
+        lastSentAt: now,
+      },
+    });
+    const invFreeRoot = await db.prisma.teamInvite.create({
+      data: {
+        orgId, teamId: delTeam.id, email: 'free@example.test',
+        revokedAt: now, revokedReason: 'REPLACED', lastSentAt: now,
+      },
+    });
+    const invFreeLeaf = await db.prisma.teamInvite.create({
+      data: {
+        orgId, teamId: delTeam.id, email: 'free@example.test',
+        resendOfId: invFreeRoot.id, lastSentAt: now,
+      },
+    });
+    await db.prisma.billingAutomaticSeatChange.createMany({
+      data: [
+        { seatSubscriptionId: seatSub.id, inviteId: invPaidAccepted.id, delta: 1, fromQuantity: 0, toQuantity: 1, effectiveAt: now },
+        { seatSubscriptionId: seatSub.id, inviteId: invPaidPending.id, delta: 1, fromQuantity: 1, toQuantity: 2, effectiveAt: now },
+      ],
+    });
+
+    await db.prisma.$transaction(async (tx) => {
+      const preview = await previewEntityDeletion(tx as typeof db.prisma, 'TEAM', delTeam.id, 'RETAIN_REFERENCE');
+      expect(preview.retainedEvidence.some((e) => e.model === 'BillingAutomaticSeatChange')).toBe(true);
+      await sweepDeletion(tx as typeof db.prisma, preview, false);
+    });
+
+    const teamRow = await db.prisma.team.findUniqueOrThrow({ where: { id: delTeam.id } });
+    expect(teamRow.lifecycleStatus).toBe('DELETED');
+    const remainingInvites = await db.prisma.teamInvite.findMany({
+      where: { teamId: delTeam.id },
+      select: { id: true, inviteName: true, invitedByName: true, acceptedUserId: true, revokedAt: true },
+    });
+    expect(remainingInvites.map((r) => r.id).sort()).toEqual([invPaidAccepted.id, invPaidPending.id, invRoot.id].sort());
+    expect(remainingInvites.every((r) => r.inviteName === null && r.invitedByName === null)).toBe(true);
+    expect(remainingInvites.find((r) => r.id === invPaidAccepted.id)?.acceptedUserId).toBe(outsiderId);
+    expect(remainingInvites.find((r) => r.id === invPaidPending.id)?.revokedAt).not.toBeNull();
+    expect(await db.prisma.teamInvite.count({ where: { id: { in: [invFreeRoot.id, invFreeLeaf.id] } } })).toBe(0);
   });
 });

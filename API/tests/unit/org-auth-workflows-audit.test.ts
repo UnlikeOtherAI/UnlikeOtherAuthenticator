@@ -275,6 +275,55 @@ describe('org and deletion workflow audit regressions', () => {
     expect(deletedBatches).toEqual([['inv-free']]);
   });
 
+  it('resolves inviter display names outside withTenantTx in withInvitationDelivery', async () => {
+    const { withInvitationDelivery } = await import('../../src/routes/org/invitation-delivery.js');
+    const events: string[] = [];
+    let deliveredInviter: string | null | undefined;
+    const request = {
+      adminDb: {
+        user: {
+          findMany: vi.fn().mockImplementation(async () => {
+            events.push('admin:inviter-lookup');
+            return [{ id: 'u-inviter', name: 'Alice Inviter' }];
+          }),
+        },
+      },
+      withTenantTx: vi.fn().mockImplementation(async (fn: (tx: unknown) => Promise<unknown>) => {
+        events.push('tx:enter');
+        try {
+          return await fn({
+            teamInvite: { findUnique: vi.fn().mockResolvedValue(null) },
+          });
+        } finally {
+          events.push('tx:exit');
+        }
+      }),
+    } as unknown as Parameters<typeof withInvitationDelivery>[0];
+
+    await withInvitationDelivery(
+      request,
+      async (_tx, afterCommit) => {
+        afterCommit(
+          'inv-1',
+          async (_prisma, context) => {
+            events.push('deliver');
+            deliveredInviter = context?.inviterName;
+          },
+          { invitedByName: null, invitedByUserId: 'u-inviter' },
+        );
+        return { ok: true };
+      },
+      async () => {},
+    );
+
+    expect(deliveredInviter).toBe('Alice Inviter');
+    const lookupIdx = events.indexOf('admin:inviter-lookup');
+    expect(lookupIdx).toBeGreaterThan(-1);
+    // Lookup must happen strictly between a `tx:exit` and the next `tx:enter`, never inside a tx.
+    expect(events[lookupIdx - 1]).toBe('tx:exit');
+    expect(events[lookupIdx + 1]).toBe('tx:enter');
+  });
+
   it('allows backend mode on invitation-approvals routes without requiring an orgMember row, while rejecting demoted users', async () => {
     const { registerInvitationApprovalRoutes } = await import('../../src/routes/org/invitation-approvals.js');
     const app = fastify();

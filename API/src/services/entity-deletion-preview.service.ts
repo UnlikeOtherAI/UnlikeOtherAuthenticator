@@ -59,6 +59,15 @@ export async function retainedEvidence(tx: PrismaClient, scope: LifecycleScope, 
     scope === 'TEAM' ? { teamId: id } : { orgId: id } });
   if (machines) evidence.push({ model: 'MachineEnrollment', count: machines, scope, targetId: id,
     reason: 'Restricted immutable device consent and revocation history; connection authority ends with lifecycle removal.' });
+  const paidInviteChanges = typeof tx.billingAutomaticSeatChange?.count === 'function'
+    ? await tx.billingAutomaticSeatChange.count({
+        where: scope === 'USER' ? { invitation: { acceptedUserId: id } }
+          : scope === 'TEAM' ? { invitation: { teamId: id } }
+          : { invitation: { orgId: id } },
+      })
+    : 0;
+  if (paidInviteChanges) evidence.push({ model: 'BillingAutomaticSeatChange', count: paidInviteChanges, scope, targetId: id,
+    reason: 'Restricted commercial history; active collection must be settled separately.' });
   for (const { model, count } of counts) {
     if (count) evidence.push({ model, count, scope, targetId: id, reason: model.startsWith('Billing')
       ? 'Restricted commercial history; active collection must be settled separately.'

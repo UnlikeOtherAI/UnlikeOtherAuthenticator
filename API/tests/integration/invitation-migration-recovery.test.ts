@@ -64,6 +64,7 @@ describe.skipIf(!process.env.DATABASE_URL)('invitation migration with the produc
     expect(attempts.rows).toHaveLength(2);
     expect(attempts.rows.filter(row => row.finished_at && !row.rolled_back_at)).toHaveLength(1);
     expect((await fixture.client.query("SELECT has_table_privilege('uoa_app','billing_automatic_seat_changes','TRIGGER') AS app_trigger,has_table_privilege('uoa_admin','billing_automatic_seat_changes','DELETE') AS admin_delete")).rows[0]).toEqual({ app_trigger: false, admin_delete: false });
+    expect((await fixture.client.query("SELECT has_table_privilege('uoa_app','org_audit_log','SELECT') AS sel,has_table_privilege('uoa_app','org_audit_log','INSERT') AS ins,has_table_privilege('uoa_app','org_audit_log','UPDATE') AS upd,has_table_privilege('uoa_app','org_audit_log','DELETE') AS del")).rows[0]).toEqual({ sel: true, ins: true, upd: false, del: false });
     expect(await recoverInvitationMigration(fixture.databaseUrl)).toBe(false);
   }, 90_000);
 

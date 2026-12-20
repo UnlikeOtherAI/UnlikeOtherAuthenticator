@@ -136,10 +136,11 @@ export async function resendTeamInvite(
   };
   const resentInvite = successor ?? await replace();
 
-  // The preparation transaction has closed by the time the queued mail runs.
-  // Read the label here while the caller's admin client is still in scope.
-  const inviterName = (await resolveInviterName(resentInvite, { prisma: deps?.inviterPrisma })) ?? undefined;
-  const deliver = async (prisma: InvitePrisma) => {
+  const deliver = async (prisma: InvitePrisma, context?: { inviterName?: string | null }) => {
+    const inviterName =
+      context && 'inviterName' in context
+        ? (context.inviterName ?? undefined)
+        : ((await resolveInviterName(resentInvite, { prisma: deps?.inviterPrisma })) ?? undefined);
     if (deps?.afterCommit) {
       await prisma.$queryRaw`SELECT id FROM team_invites WHERE id=${resentInvite.id} FOR UPDATE`;
       // A concurrent retry can arrive after the first mail transaction commits.
@@ -183,7 +184,7 @@ export async function resendTeamInvite(
       theme: extractEmailTheme(params.config),
     });
   };
-  if (deps?.afterCommit) deps.afterCommit(resentInvite.id, deliver);
+  if (deps?.afterCommit) deps.afterCommit(resentInvite.id, deliver, resentInvite);
   else await deliver(prisma);
 
   return toInviteRecord(resentInvite, now, org.domain);

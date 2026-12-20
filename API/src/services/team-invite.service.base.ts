@@ -1,7 +1,7 @@
 import type { PrismaClient } from '@prisma/client';
 import { requireFundedInvitation } from './billing-invitation-seat.service.js';
 import type { ClientConfig } from './config.service.js';
-import type { InviterLabelPrisma } from './invite-inviter-label.service.js';
+import type { InviterLabelPrisma, InviterLabelRow } from './invite-inviter-label.service.js';
 import type { OrgAuditLogPrisma } from './org-audit-log.service.js';
 
 import { TEAM_INVITE_TTL_MS } from '../config/constants.js';
@@ -22,7 +22,15 @@ import { normalizeTeamRole } from './team.service.base.js';
 
 export type InvitePrisma = PrismaClient;
 
-export type InviteDeliveryQueue = (inviteId: string, deliver: (prisma: InvitePrisma) => Promise<void>) => void;
+export type InviteDeliveryContext = {
+  inviterName?: string | null;
+};
+
+export type InviteDeliveryQueue = (
+  inviteId: string,
+  deliver: (prisma: InvitePrisma, context?: InviteDeliveryContext) => Promise<void>,
+  inviter?: InviterLabelRow,
+) => void;
 
 export type InviteDeps = {
   afterCommit?: InviteDeliveryQueue;
