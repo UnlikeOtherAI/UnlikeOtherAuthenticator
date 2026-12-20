@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 
 import { Button } from '../../components/ui/Button';
 import { Modal } from '../../components/ui/Modal';
@@ -11,12 +11,20 @@ export function BillingKeyRevealDialog({
   createdKey: CreatedBillingAppKey | null;
   onClose: () => void;
 }) {
-  const [copied, setCopied] = useState(false);
+  const [copyStatus, setCopyStatus] = useState<'idle' | 'copied' | 'failed'>('idle');
+
+  useEffect(() => {
+    setCopyStatus('idle');
+  }, [createdKey]);
 
   async function copy() {
     if (!createdKey) return;
-    await navigator.clipboard.writeText(createdKey.key);
-    setCopied(true);
+    try {
+      await navigator.clipboard.writeText(createdKey.key);
+      setCopyStatus('copied');
+    } catch {
+      setCopyStatus('failed');
+    }
   }
 
   return (
@@ -45,10 +53,15 @@ export function BillingKeyRevealDialog({
               <code className="min-w-0 flex-1 break-all rounded-lg bg-gray-950 px-3 py-3 text-xs text-green-300">
                 {createdKey.key}
               </code>
-              <Button icon="copy" onClick={copy}>
-                {copied ? 'Copied' : 'Copy'}
+              <Button icon="copy" onClick={() => void copy()}>
+                {copyStatus === 'copied' ? 'Copied' : 'Copy'}
               </Button>
             </div>
+            {copyStatus === 'failed' ? (
+              <p role="alert" className="mt-2 text-sm text-red-600">
+                Could not copy. Select the key and copy it manually before closing.
+              </p>
+            ) : null}
           </div>
           <dl className="grid gap-3 rounded-lg border border-gray-200 bg-gray-50 p-3 text-xs sm:grid-cols-2">
             <div>

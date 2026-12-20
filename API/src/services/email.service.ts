@@ -343,7 +343,7 @@ export async function sendRawEmail(params: {
     to: params.to,
     from: params.from,
     fromName: params.fromName?.trim() || undefined,
-    replyTo: params.replyTo ?? env.EMAIL_REPLY_TO,
+    replyTo: params.replyTo?.trim() || env.EMAIL_REPLY_TO,
     subject: params.subject,
     text: params.text,
     html: params.html,

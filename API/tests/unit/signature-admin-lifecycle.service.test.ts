@@ -351,6 +351,8 @@ describe('agreement draft file lifecycle', () => {
 
   it('refuses every metadata edit after publication', async () => {
     const prisma = fakePrisma();
+    prisma.agreement.findFirst.mockResolvedValue(agreementRow());
+    prisma.agreement.update.mockResolvedValue(agreementRow());
     prisma.agreementVersion.findFirst.mockResolvedValue(versionRow({ status: 'PUBLISHED' }));
     await expect(
       updateDraftAgreementVersion(
@@ -366,6 +368,8 @@ describe('agreement draft file lifecycle', () => {
         { prisma: prisma as never },
       ),
     ).rejects.toThrowError('PUBLISHED_VERSION_IMMUTABLE');
+    expect(prisma.agreement.update).toHaveBeenCalledBefore(prisma.agreementVersion.findFirst);
+    expect(prisma.agreementVersion.updateMany).not.toHaveBeenCalled();
     expect(prisma.agreementVersion.update).not.toHaveBeenCalled();
   });
 
