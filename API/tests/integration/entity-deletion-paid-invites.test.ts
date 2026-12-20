@@ -145,8 +145,10 @@ describe('entity deletion with paid, funded-replacement, and cross-team invitati
     });
     await db.prisma.billingAutomaticSeatChange.createMany({
       data: [
-        { seatSubscriptionId: seatSub.id, inviteId: invAccPaid.id, delta: 1, fromQuantity: 0, toQuantity: 1, effectiveAt: now },
-        { seatSubscriptionId: seatSub.id, inviteId: invErasedUser.id, delta: 1, fromQuantity: 1, toQuantity: 2, effectiveAt: now },
+        // Represent 4 active seats (2 initial-checkout seats + 2 additional invitation seats) so
+        // closing 3 pending paid invitations reduces 4 -> 3 -> 2 -> 1 without going negative.
+        { seatSubscriptionId: seatSub.id, inviteId: invAccPaid.id, delta: 1, fromQuantity: 2, toQuantity: 3, effectiveAt: now },
+        { seatSubscriptionId: seatSub.id, inviteId: invErasedUser.id, delta: 1, fromQuantity: 3, toQuantity: 4, effectiveAt: now },
       ],
     });
     // Activate Nessie anniversary paid-seat scope so `billing_anniversary_admission` fires on UPDATE.
@@ -220,8 +222,8 @@ describe('entity deletion with paid, funded-replacement, and cross-team invitati
       data: { domain: DOMAIN, name: 'Cross Org', slug: `cross-org-${randomUUID().slice(0, 8)}`, ownerId: owner.id },
     });
     const [teamA, teamB] = await Promise.all([
-      db.prisma.team.create({ data: { orgId: org.id, name: 'A', slug: 'a', isDefault: true } }),
-      db.prisma.team.create({ data: { orgId: org.id, name: 'B', slug: 'b' } }),
+      db.prisma.team.create({ data: { orgId: org.id, name: 'Team A', slug: 'team-a', isDefault: true } }),
+      db.prisma.team.create({ data: { orgId: org.id, name: 'Team B', slug: 'team-b' } }),
     ]);
     await db.prisma.orgMember.create({ data: { orgId: org.id, userId: owner.id, role: 'owner' } });
     const root = await db.prisma.teamInvite.create({
@@ -241,5 +243,97 @@ describe('entity deletion with paid, funded-replacement, and cross-team invitati
     expect(await db.prisma.teamInvite.count({ where: { id: { in: [root.id, child.id] } } })).toBe(0);
     expect(await db.prisma.team.count({ where: { id: { in: [teamA.id, teamB.id] } } })).toBe(0);
     expect(await db.prisma.organisation.findUnique({ where: { id: org.id } })).toBeNull();
+  });
+
+  it('closes replacements of queued +1 seat additions and soft-deletes mixed sibling teams during org deletion', async () => {
+    const now = new Date();
+    const endedAt = new Date(now.getTime() + 60_000);
+    const owner = await db.prisma.user.create({
+      data: { email: `mix-owner-${randomUUID()}@example.test`, userKey: randomUUID(), domain: DOMAIN },
+    });
+    const org = await db.prisma.organisation.create({
+      data: { domain: DOMAIN, name: 'Mixed Org', slug: `mix-org-${randomUUID().slice(0, 8)}`, ownerId: owner.id },
+    });
+    const [teamA, teamB] = await Promise.all([
+      db.prisma.team.create({ data: { orgId: org.id, name: 'Team Alpha', slug: 'team-alpha', isDefault: true } }),
+      db.prisma.team.create({ data: { orgId: org.id, name: 'Team Beta', slug: 'team-beta' } }),
+    ]);
+    await db.prisma.orgMember.create({ data: { orgId: org.id, userId: owner.id, role: 'owner' } });
+
+    const service = await db.prisma.billingService.create({
+      data: { identifier: `mix-svc-${randomUUID().slice(0, 8)}`, name: 'Mix Svc', active: true },
+    });
+    const tariff = await db.prisma.billingTariff.create({
+      data: {
+        serviceId: service.id, key: `mix-t-${randomUUID().slice(0, 8)}`, version: 1, name: 'Mix Manual',
+        mode: 'CUSTOM', collectionMode: 'MANUAL', markupBps: 0, currency: 'USD',
+        monthlyChargeBasis: 'PER_SEAT', seatPolicy: 'AUTOMATIC', seatChargeTiming: 'PRORATED',
+        anniversarySeats: false, monthlyAmountMinor: 1000n,
+      },
+    });
+    const contract = await db.prisma.billingOrganisationContract.create({
+      data: { ...(await captureTestOrganisationFinancialBinding(db.prisma, org.id)), orgId: org.id, reference: `mix-${randomUUID().slice(0, 8)}`, name: 'Mix' },
+    });
+    const version = await db.prisma.billingOrganisationContractVersion.create({
+      data: { contractId: contract.id, version: 1, usageMarkupBps: 0, currency: 'USD', paymentTermsDays: 30, effectiveFromMonth: '2030-11' },
+    });
+    const term = await db.prisma.billingContractServiceTerm.create({
+      data: { contractVersionId: version.id, serviceId: service.id, tariffId: tariff.id, monthlyAmountMinor: 1000n },
+    });
+    const seatSub = await db.prisma.billingSeatSubscription.create({
+      data: {
+        contractServiceTermId: term.id, serviceId: service.id, tariffId: tariff.id,
+        orgId: org.id, teamId: null, scope: 'ORGANISATION', seatPolicy: 'AUTOMATIC', seatChargeTiming: 'PRORATED',
+        unitAmountMinor: 1000n, currency: 'USD', activatedAt: now, baselineCapturedAt: now,
+        commercialEffectiveAt: now, endedAt,
+      },
+    });
+
+    // Team A holds an unfunded root with a queued (uncompleted) +1 addition; Team B holds its
+    // pending replacement carrying only `billingSeatSourceInviteId`.
+    const queuedRoot = await db.prisma.teamInvite.create({
+      data: {
+        orgId: org.id, teamId: teamA.id, email: 'queued-mix@example.test',
+        billingSeatRequired: true, revokedAt: now, revokedReason: 'REPLACED', lastSentAt: now,
+      },
+    });
+    const queuedReplacement = await db.prisma.teamInvite.create({
+      data: {
+        orgId: org.id, teamId: teamB.id, email: 'queued-mix@example.test',
+        billingSeatRequired: true, resendOfId: queuedRoot.id, billingSeatSourceInviteId: queuedRoot.id,
+        lastSentAt: now,
+      },
+    });
+    await db.prisma.billingAutomaticSeatChange.create({
+      data: {
+        seatSubscriptionId: seatSub.id, inviteId: queuedRoot.id,
+        delta: 1, fromQuantity: 1, toQuantity: 2, effectiveAt: now,
+      },
+    });
+
+    await db.prisma.$transaction(async (tx) => {
+      const preview = await previewEntityDeletion(tx as typeof db.prisma, 'ORGANISATION', org.id, 'RETAIN_REFERENCE');
+      // Both Team A (root) and Team B (replacement) must appear in retained evidence.
+      expect(preview.retainedEvidence.some((e) => e.scope === 'TEAM' && e.targetId === teamA.id)).toBe(true);
+      expect(preview.retainedEvidence.some((e) => e.scope === 'TEAM' && e.targetId === teamB.id)).toBe(true);
+      await sweepDeletion(tx as typeof db.prisma, preview, false);
+    });
+
+    expect((await db.prisma.team.findUniqueOrThrow({ where: { id: teamA.id } })).lifecycleStatus).toBe('DELETED');
+    expect((await db.prisma.team.findUniqueOrThrow({ where: { id: teamB.id } })).lifecycleStatus).toBe('DELETED');
+    const updatedRoot = await db.prisma.teamInvite.findUniqueOrThrow({ where: { id: queuedRoot.id } });
+    const updatedRepl = await db.prisma.teamInvite.findUniqueOrThrow({ where: { id: queuedReplacement.id } });
+    expect(updatedRoot.billingSeatEndedAt).not.toBeNull();
+    expect(updatedRepl.revokedAt).not.toBeNull();
+    expect(updatedRepl.identityErasedAt).not.toBeNull();
+    // Unattempted adjacent +1 and -1 are cancelled together without charge by `billing_end_invitation_seat`.
+    const changes = await db.prisma.billingAutomaticSeatChange.findMany({
+      where: { seatSubscriptionId: seatSub.id, inviteId: queuedRoot.id },
+      orderBy: { id: 'asc' },
+      select: { delta: true, cancelledWithoutCharge: true, completedAt: true },
+    });
+    expect(changes).toHaveLength(2);
+    expect(changes.map((c) => c.delta)).toEqual([1, -1]);
+    expect(changes.every((c) => c.cancelledWithoutCharge && c.completedAt !== null)).toBe(true);
   });
 });

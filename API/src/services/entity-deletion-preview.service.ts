@@ -29,6 +29,7 @@ export async function activeBillingBlockers(tx: PrismaClient, scope: LifecycleSc
 }
 export type ProtectedTeamInviteRow = {
   id: string;
+  teamId?: string;
   resendOfId: string | null;
   billingSeatSourceInviteId: string | null;
   billingSeatSubscriptionId?: string | null;
@@ -66,7 +67,6 @@ export function buildUserTeamInviteWhere(
 export async function resolveProtectedTeamInvites(
   tx: PrismaClient,
   where: Prisma.TeamInviteWhereInput,
-  options?: { excludeExternalTeamIds?: string[] },
 ): Promise<{ rows: ProtectedTeamInviteRow[]; protectedIds: Set<string> }> {
   if (typeof tx.teamInvite?.findMany !== 'function') {
     return { rows: [], protectedIds: new Set() };
@@ -75,6 +75,7 @@ export async function resolveProtectedTeamInvites(
     where,
     select: {
       id: true,
+      teamId: true,
       resendOfId: true,
       billingSeatSourceInviteId: true,
       billingSeatSubscriptionId: true,
@@ -89,11 +90,23 @@ export async function resolveProtectedTeamInvites(
   const byId = new Map(rows.map((row) => [row.id, row]));
   const rowIds = [...byId.keys()];
   const protectedIds = new Set<string>();
-  const fundedRowIds = new Set(
+  const seatTrackedRowIds = new Set(
     rows
       .filter((row) => Boolean(row.billingSeatFundedAt || row.billingSeatSubscriptionId))
       .map((row) => row.id),
   );
+  if (typeof tx.billingAutomaticSeatChange?.findMany === 'function') {
+    const refs = await tx.billingAutomaticSeatChange.findMany({
+      where: { inviteId: { in: rowIds } },
+      select: { inviteId: true },
+    });
+    for (const ref of refs) {
+      if (ref.inviteId && byId.has(ref.inviteId)) {
+        protectedIds.add(ref.inviteId);
+        seatTrackedRowIds.add(ref.inviteId);
+      }
+    }
+  }
   const externalSourceIds = [
     ...new Set(
       rows
@@ -101,48 +114,37 @@ export async function resolveProtectedTeamInvites(
         .filter((sourceId): sourceId is string => Boolean(sourceId && !byId.has(sourceId))),
     ),
   ];
-  const fundedExternalSourceIds = new Set<string>();
+  const seatTrackedExternalSourceIds = new Set<string>();
   if (externalSourceIds.length > 0) {
-    const fundedSources = await tx.teamInvite.findMany({
+    const trackedSources = await tx.teamInvite.findMany({
       where: {
         id: { in: externalSourceIds },
         OR: [
           { billingSeatFundedAt: { not: null } },
           { billingSeatSubscriptionId: { not: null } },
+          { billingSeatChanges: { some: {} } },
         ],
       },
       select: { id: true },
     });
-    for (const source of fundedSources) fundedExternalSourceIds.add(source.id);
+    for (const source of trackedSources) seatTrackedExternalSourceIds.add(source.id);
   }
   for (const row of rows) {
-    // Initially/additionally funded roots AND their replacements (`billingSeatSourceInviteId`
-    // pointing to a funded root) must close via `UPDATE` (trigger `billing_invitation_seat_closed`)
-    // rather than physical DELETE so seat closure enqueues the `-1` reduction.
+    // Initially/additionally funded roots, roots with queued `+1` seat additions, AND any
+    // replacement referencing such a root via `billingSeatSourceInviteId` must close via
+    // `UPDATE` (trigger `billing_invitation_seat_closed`) rather than physical DELETE.
     if (
-      fundedRowIds.has(row.id) ||
+      seatTrackedRowIds.has(row.id) ||
       (row.billingSeatSourceInviteId &&
-        (fundedRowIds.has(row.billingSeatSourceInviteId) ||
-          fundedExternalSourceIds.has(row.billingSeatSourceInviteId)))
+        (seatTrackedRowIds.has(row.billingSeatSourceInviteId) ||
+          seatTrackedExternalSourceIds.has(row.billingSeatSourceInviteId)))
     ) {
       protectedIds.add(row.id);
-    }
-  }
-  if (typeof tx.billingAutomaticSeatChange?.findMany === 'function') {
-    const refs = await tx.billingAutomaticSeatChange.findMany({
-      where: { inviteId: { in: rowIds } },
-      select: { inviteId: true },
-    });
-    for (const ref of refs) {
-      if (ref.inviteId && byId.has(ref.inviteId)) protectedIds.add(ref.inviteId);
     }
   }
   const externalRefs = await tx.teamInvite.findMany({
     where: {
       id: { notIn: rowIds },
-      ...(options?.excludeExternalTeamIds?.length
-        ? { teamId: { notIn: options.excludeExternalTeamIds } }
-        : {}),
       OR: [
         { resendOfId: { in: rowIds } },
         { billingSeatSourceInviteId: { in: rowIds } },
@@ -212,23 +214,30 @@ export async function retainedEvidence(
     scope === 'TEAM' ? { teamId: id } : { orgId: id } });
   if (machines) evidence.push({ model: 'MachineEnrollment', count: machines, scope, targetId: id,
     reason: 'Restricted immutable device consent and revocation history; connection authority ends with lifecycle removal.' });
+  // When evaluating a team as part of a combined organisation deletion (`deletingTeamIds`),
+  // derive its retained invites from the combined protected set across all deleting teams so
+  // sibling-team chains that are actually retained still protect their ancestor teams while
+  // sibling-team chains that are fully deletable are not overstated as retained evidence.
+  const combinedTeamScope = scope === 'TEAM' && Boolean(deletingTeamIds?.length);
   const inviteWhere: Prisma.TeamInviteWhereInput =
     scope === 'USER'
       ? buildUserTeamInviteWhere(id, identity?.email ?? null, identity?.domain ?? null)
-      : scope === 'TEAM'
-        ? { teamId: id }
-        : { orgId: id };
-  const { protectedIds: retainedInviteIds } = await resolveProtectedTeamInvites(
+      : combinedTeamScope
+        ? { teamId: { in: deletingTeamIds } }
+        : scope === 'TEAM'
+          ? { teamId: id }
+          : { orgId: id };
+  const { rows: inviteRows, protectedIds: retainedInviteIds } = await resolveProtectedTeamInvites(
     tx,
     inviteWhere,
-    scope === 'TEAM' && deletingTeamIds?.length
-      ? { excludeExternalTeamIds: deletingTeamIds }
-      : undefined,
   );
-  if (retainedInviteIds.size > 0) {
+  const retainedInviteCount = combinedTeamScope
+    ? inviteRows.filter((row) => row.teamId === id && retainedInviteIds.has(row.id)).length
+    : retainedInviteIds.size;
+  if (retainedInviteCount > 0) {
     evidence.push({
       model: 'BillingAutomaticSeatChange',
-      count: retainedInviteIds.size,
+      count: retainedInviteCount,
       scope,
       targetId: id,
       reason: 'Restricted commercial history; active collection must be settled separately.',
