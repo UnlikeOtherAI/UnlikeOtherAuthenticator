@@ -427,16 +427,16 @@ export function requireOrgRole(...requiredRoles: string[]) {
 }
 
 /**
- * `requireOrgRole()` for the one organisation read that answers an org guest: the roster of a team
- * it was invited to, for the people the product names in `subject_ids`. It can look up somebody its
- * product already shows it and never ask who is there. The service re-checks the live guest
- * membership and the product that issued it (`assertNamedGuestRosterRead`).
+ * `requireOrgRole()` for the two organisation reads that answer an org guest: people of a team it was
+ * invited to, named by the product in `subject_ids`, or one person's picture. It can look up somebody
+ * its product already shows it and never ask who is there. The roster service behind both re-checks
+ * the live guest membership and the product that issued it (`assertNamedGuestRosterRead`).
  */
 export function requireOrgRoleOrNamedRosterGuest() {
   return orgRoleGuard([], (request, claims) => {
-    const { teamId } = (request.params ?? {}) as { teamId?: string };
+    const { teamId, userId } = (request.params ?? {}) as { teamId?: string; userId?: string };
     const { subject_ids: subjectIds } = (request.query ?? {}) as { subject_ids?: unknown };
-    return Boolean(teamId && subjectIds && claims.org?.team_roles[teamId] === GUEST_ROLE);
+    return Boolean(teamId && (userId || subjectIds) && claims.org?.team_roles[teamId] === GUEST_ROLE);
   });
 }
 

@@ -126,8 +126,8 @@ in it. Opt in by naming \`guest\` in BOTH \`org_features.org_roles\` and \`team_
   member keeps their org role and is a guest only in that team. Any full team membership —
   a full invitation, a role change, an invite link — lifts an org guest to \`member\`.
 - **Reach.** A guest holds no capability at any scope. An org guest is refused by every
-  \`/org/organisations/:orgId\` route (rosters, team lists, self-join) except the named roster
-  read below, may not invite others,
+  \`/org/organisations/:orgId\` route (rosters, team lists, self-join) except the two named reads
+  below, may not invite others,
   and is hidden from every product on another domain, including \`all_active_memberships\` ones.
 - **Recognising the standing.** In \`GET /org/me\`, a guest team's \`team_directory[]\` entry has
   \`role: "guest"\` and \`guestInvitation: { inviteId, clientReference }\` — the newest invitation
@@ -138,6 +138,7 @@ in it. Opt in by naming \`guest\` in BOTH \`org_features.org_roles\` and \`team_
 - **Names for a guest.** To show a guest the people your product already lets them see, call
   \`GET /org/organisations/:orgId/teams/:teamId/members?subject_ids=...\` with the guest's own
   user credential. It answers for the team you invited them to, returns the named people without
-  email or telephone number, and counts only them. Without \`subject_ids\` it is a 403. Do not use
+  email or telephone number, and counts only them. Without \`subject_ids\` it is a 403.
+  \`GET .../teams/:teamId/people/:userId/avatar\` answers the same guest with one picture. Do not use
   backend mode for this: it is a 404 for an organisation another product created.
 `;

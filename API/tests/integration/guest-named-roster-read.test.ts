@@ -75,6 +75,11 @@ describe.skipIf(!hasDatabase)('a guest reading a team roster by name', () => {
     expect(response.body).not.toContain('Cole League');
   });
 
+  it('shows the picture of a person the product names', async () => {
+    expect((await read(`/teams/${seeded.teamId}/people/${seeded.ownerId}/avatar`)).statusCode).toBe(200);
+    expect((await read(`/teams/${seeded.otherTeamId}/people/${seeded.ownerId}/avatar`)).statusCode).toBe(403);
+  });
+
   it('never says who is in the team', async () => {
     expect((await read(members(seeded.teamId))).statusCode).toBe(403);
     expect((await read('/members')).statusCode).toBe(403);

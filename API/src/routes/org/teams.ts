@@ -64,7 +64,7 @@ async function runSingleRosterTelephoneRead<T>(task: () => Promise<T>): Promise<
 export function registerTeamRoutes(app: FastifyInstance): void {
   app.get('/org/organisations/:orgId/teams/:teamId/people/:userId/avatar', {
     preValidation: [requireDomainHashAuthForDomainQuery(), configVerifier,
-      parseDomainContextHook, requireOrgFeatures, requireOrgRole()],
+      parseDomainContextHook, requireOrgFeatures, requireOrgRoleOrNamedRosterGuest()],
   }, async (request, reply) => {
     const { domain } = parseDomainContext(request);
     const orgId = getOrgIdFromParams(request.params);
