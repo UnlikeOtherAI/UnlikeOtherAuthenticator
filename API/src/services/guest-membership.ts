@@ -1,5 +1,6 @@
-import type { Prisma } from '@prisma/client';
+import type { Prisma, PrismaClient } from '@prisma/client';
 
+import { AppError } from '../utils/errors.js';
 import { GUEST_ROLE } from './role-grants.js';
 
 /**
@@ -63,4 +64,28 @@ export function productTeamAuthorityWhere(userId: string, domain: string): Prism
       },
     ],
   };
+}
+
+/**
+ * An org guest reads a roster only for people the product named, only in a team where this product
+ * invited them, and only while that membership is live. Which people it names is the product's
+ * decision; the guest cannot ask who else is in the team.
+ */
+export async function assertNamedGuestRosterRead(
+  prisma: Pick<PrismaClient, 'teamMember'>,
+  params: { teamId: string; actorUserId: string; domain: string; subjectIds: string[] | undefined },
+): Promise<void> {
+  const standing = params.subjectIds?.length
+    ? await prisma.teamMember.findFirst({
+        where: {
+          teamId: params.teamId,
+          userId: params.actorUserId,
+          status: 'ACTIVE',
+          teamRole: GUEST_ROLE,
+          guestDomain: params.domain,
+        },
+        select: { id: true },
+      })
+    : null;
+  if (!standing) throw new AppError('FORBIDDEN', 403, 'INSUFFICIENT_ORG_ROLE');
 }

@@ -6,7 +6,7 @@ import type { FastifyInstance } from 'fastify';
 import { asPrismaClient } from '../../db/tenant-context.js';
 import { configVerifier } from '../../middleware/config-verifier.js';
 import { createRateLimiter } from '../../middleware/rate-limiter.js';
-import { requireOrgRole } from '../../middleware/org-role-guard.js';
+import { requireOrgRole, requireOrgRoleOrNamedRosterGuest } from '../../middleware/org-role-guard.js';
 import requireDomainHashAuthForDomainQuery from '../../middleware/domain-hash-auth.js';
 import { requireOrgFeatures } from '../../middleware/org-features.js';
 import { setTenantContextFromRequest, runWithOrgAdminEffectTransaction } from '../../plugins/tenant-context.plugin.js';
@@ -64,7 +64,7 @@ async function runSingleRosterTelephoneRead<T>(task: () => Promise<T>): Promise<
 export function registerTeamRoutes(app: FastifyInstance): void {
   app.get('/org/organisations/:orgId/teams/:teamId/people/:userId/avatar', {
     preValidation: [requireDomainHashAuthForDomainQuery(), configVerifier,
-      parseDomainContextHook, requireOrgFeatures, requireOrgRole()],
+      parseDomainContextHook, requireOrgFeatures, requireOrgRoleOrNamedRosterGuest()],
   }, async (request, reply) => {
     const { domain } = parseDomainContext(request);
     const orgId = getOrgIdFromParams(request.params);
@@ -209,7 +209,7 @@ export function registerTeamRoutes(app: FastifyInstance): void {
         configVerifier,
         parseDomainContextHook,
         requireOrgFeatures,
-        requireOrgRole(),
+        requireOrgRoleOrNamedRosterGuest(),
       ],
     },
     async (request, reply) => {

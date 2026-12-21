@@ -279,7 +279,7 @@ export const orgTeamMemberEndpoints: EndpointSchema[] = [
     method: 'GET',
     path: '/org/organisations/:orgId/teams/:teamId/members',
     description:
-      'Stateless team roster. Supports lifecycle status filters and action-specific caller permissions. Email is returned only to members.manage holders (or the trusted backend in backend mode).',
+      'Stateless team roster. Supports lifecycle status filters and action-specific caller permissions. Email is returned only to members.manage holders (or the trusted backend in backend mode). An org guest is answered only for its own team on the product that invited it, and only with subject_ids; it gets no email or telephone number.',
     auth: 'domain hash bearer token',
     query: {
       'status?': 'string — ACTIVE (default) | DEACTIVATED | REMOVED | all',
