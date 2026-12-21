@@ -14,6 +14,7 @@ describe.skipIf(!hasDatabase)('a guest reading a team roster by name', () => {
   const { state, stubConfigs, url, seedOrg } = useBackendRlsFixture();
   let app: Awaited<ReturnType<typeof createApp>>;
   let seeded: Awaited<ReturnType<typeof seed>>;
+  let bearer: string;
 
   async function seed() {
     const db = state.handle!.prisma;
@@ -39,6 +40,7 @@ describe.skipIf(!hasDatabase)('a guest reading a team roster by name', () => {
 
   beforeEach(async () => {
     seeded = await seed();
+    bearer = await seedDomainSecret(state.handle!.prisma, product);
     await stubConfigs();
     app = await createApp();
   });
@@ -46,7 +48,6 @@ describe.skipIf(!hasDatabase)('a guest reading a team roster by name', () => {
   afterEach(async () => { await app?.close(); });
 
   const read = async (path: string, asGuest = true) => {
-    const bearer = await seedDomainSecret(state.handle!.prisma, product);
     const token = await signAccessToken({
       subject: seeded.guestId, email: 'guest@outside.example', domain: product,
       secret: process.env.SHARED_SECRET!, issuer: process.env.AUTH_SERVICE_IDENTIFIER!,
