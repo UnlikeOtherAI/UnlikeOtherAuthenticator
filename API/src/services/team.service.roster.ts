@@ -27,10 +27,12 @@ import {
   type OrgServicePrisma,
 } from './team.service.base.js';
 import {
+  GUEST_ROLE,
   resolveRoleGrants,
   resolveTeamRoleVocabulary,
   roleHoldsCapability,
 } from './role-grants.js';
+import { assertNamedGuestRosterRead } from './guest-membership.js';
 
 const TEAM_ROSTER_SELECT = {
   id: true,
@@ -291,6 +293,15 @@ export async function listTeamMembers(
     teamId: params.teamId,
     actorUserId,
   });
+  const actorIsGuest = actorUserId !== undefined && actorOrgRole === GUEST_ROLE;
+  if (actorIsGuest) {
+    await assertNamedGuestRosterRead(prisma, {
+      teamId: team.id,
+      actorUserId,
+      domain: params.domain,
+      subjectIds: params.subjectIds,
+    });
+  }
   const permissions = await teamRosterPermissions(prisma, {
     teamId: team.id,
     actorUserId,
@@ -353,7 +364,8 @@ export async function listTeamMembers(
     secret: env.SHARED_SECRET,
   });
 
-  const activeVisibleUserIds = displayRows
+  // Telephone numbers are shared with colleagues, not with a guest of the team.
+  const activeVisibleUserIds = (actorIsGuest ? [] : displayRows)
     .filter((row) => row.status === 'ACTIVE' && usersById.has(row.userId))
     .map((row) => row.userId);
   deps?.onEligibleTelephoneUserIds?.(activeVisibleUserIds);

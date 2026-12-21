@@ -286,6 +286,7 @@ function assertRequiredOrgRole(
   claims: AccessTokenClaims,
   orgId: string | undefined,
   requiredRoles: string[],
+  admitsOrgGuest = false,
 ): void {
   if (requiredRoles.length > 0) {
     const memberOrgId = normalizeOrgId(claims.org?.org_id ?? '');
@@ -309,7 +310,7 @@ function assertRequiredOrgRole(
 
   // An org guest stands in the teams it was invited to and nowhere else in the organisation: no
   // roster, team list, self-join or management route answers it (role-grants.ts GUEST_ROLE).
-  if (orgId && claims.org?.org_role === GUEST_ROLE) {
+  if (orgId && claims.org?.org_role === GUEST_ROLE && !admitsOrgGuest) {
     throw new AppError('FORBIDDEN', 403, 'INSUFFICIENT_ORG_ROLE');
   }
 }
@@ -422,6 +423,27 @@ export function requireOrgBackendOnly() {
 }
 
 export function requireOrgRole(...requiredRoles: string[]) {
+  return orgRoleGuard(requiredRoles, () => false);
+}
+
+/**
+ * `requireOrgRole()` for the one organisation read that answers an org guest: the roster of a team
+ * it was invited to, for the people the product names in `subject_ids`. It can look up somebody its
+ * product already shows it and never ask who is there. The service re-checks the live guest
+ * membership and the product that issued it (`assertNamedGuestRosterRead`).
+ */
+export function requireOrgRoleOrNamedRosterGuest() {
+  return orgRoleGuard([], (request, claims) => {
+    const { teamId } = (request.params ?? {}) as { teamId?: string };
+    const { subject_ids: subjectIds } = (request.query ?? {}) as { subject_ids?: unknown };
+    return Boolean(teamId && subjectIds && claims.org?.team_roles[teamId] === GUEST_ROLE);
+  });
+}
+
+function orgRoleGuard(
+  requiredRoles: string[],
+  admitsOrgGuest: (request: FastifyRequest, claims: AccessTokenClaims) => boolean,
+) {
   return async (request: FastifyRequest, reply: FastifyReply): Promise<void> => {
     void reply;
 
@@ -441,7 +463,7 @@ export function requireOrgRole(...requiredRoles: string[]) {
     }
 
     const orgId = resolveOrgIdFromParams(request);
-    assertRequiredOrgRole(claims, orgId, requiredRoles);
+    assertRequiredOrgRole(claims, orgId, requiredRoles, admitsOrgGuest(request, claims));
 
     request.accessTokenClaims = claims;
   };

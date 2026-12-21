@@ -1241,6 +1241,13 @@ only, without `member` in `org_roles`, in `role_grants` or in `member_invitable_
   refused by every `/org/organisations/{orgId}` route (`org-role-guard.ts`) and every team service
   (`resolveAndAuthorizeTeamOrg`), and may not invite others. Org owners and admins keep their
   org-derived role in a team where they also hold a guest row.
+- **One read of its own: named people.** A guest works with people, so its product has to be able to
+  show their names. `GET .../teams/{teamId}/members?subject_ids=` answers an org guest for a team
+  the calling product invited it to, while that membership is ACTIVE, with the named people only: no
+  email, no telephone number, and a `total` of the named ones (`requireOrgRoleOrNamedRosterGuest`,
+  `assertNamedGuestRosterRead`). Which people it names is the product's decision. Without
+  `subject_ids` it stays a 403, so a guest never learns who else is in the team. Backend mode is no
+  substitute: it stops at organisations the calling product created.
 - **Issuing product only.** Every invitation records the product that created it
   (`team_invites.issuer_domain`), and acceptance copies it onto a guest membership
   (`team_members.guest_domain`). Guest memberships and guest invitations are visible only to that
