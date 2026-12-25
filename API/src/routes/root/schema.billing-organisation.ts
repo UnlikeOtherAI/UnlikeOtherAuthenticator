@@ -7,7 +7,7 @@ export const organisationBillingEndpoints:EndpointSchema[]=[
     response:{schema_version:'1',generated_at:'ISO timestamp',subject:'exact requested subject',can_manage_billing:'boolean',
       access:'allowed boolean, status paid | agreement | transition | renewal_grace | payment_required, nullable deadline',
       consumables:'available boolean; does not authorize spending',manager_reason:'organisation billing managers only; no member-facing payment diagnosis'},
-    notes:'Private, no-store. Existing transitions are read without a roster write. First creation keeps locked cohort capture. Serialization conflicts retry the whole snapshot at most eight times, then return 503; no allowance extension or access fallback.'},
+    notes:'Private, no-store. Existing transitions are read without a roster write. First creation keeps locked cohort capture. Serialization conflicts retry the whole snapshot at most eight times, then return 503; no allowance extension or access fallback. Accepts a live Nessie agent_grant in X-UOA-Actor with a non-null team_id for member-safe MCP checks (omits manager_reason, sets can_manage_billing false, never moves the idle clock).'},
   {method:'POST',path:'/billing/v1/organisation/capabilities',auth,body,
     description:'Current organisation financial authority or own-team reader admission without Stripe, credits or Ledger.',
     response:{capabilities:'Without authority header: strict schema1 booleans, true only for ACTIVE organisation owner/admin.',

@@ -2,7 +2,10 @@ import type { Prisma, PrismaClient } from '@prisma/client';
 import { decodeProtectedHeader, jwtVerify } from 'jose';
 import { z } from 'zod';
 
+import { getEnv } from '../config/env.js';
+import { normalizeDomain } from '../utils/domain.js';
 import { AppError } from '../utils/errors.js';
+import { admitAgentGrantAssertion } from './agent-connection-grant-policy.service.js';
 import { ORGANISATION_FINANCIAL_ENDPOINTS } from './billing-financial-endpoints.service.js';
 import { requireBillingManager } from './billing-financial-authority.service.js';
 import { getAdminPrisma } from '../db/prisma.js';
@@ -16,9 +19,15 @@ import {
 import type { VerifiedBillingAppKey } from './billing-app-key.service.js';
 import { credentialArtifactSource } from './credential-artifact.service.js';
 import { authorizeCredentialSurfaceWhenAvailable } from './credential-route-registry.service.js';
+import { assertOrgAccessPolicy } from './org-sso-policy.service.js';
 
 export const BILLING_ACTOR_MAX_TTL_SECONDS = 60;
 export const BILLING_ACTOR_CLOCK_TOLERANCE_SECONDS = 5;
+
+/** Only the member-safe Nessie access projection admits an agent connection grant in place of a session proof. */
+const AGENT_GRANT_BILLING_ENDPOINTS = new Set<BillingActorEndpoint>([
+  '/billing/v1/organisation/access',
+]);
 
 const BillingActorSchema = z
   .object({
@@ -31,6 +40,7 @@ const BillingActorSchema = z
     financial_scope: z.literal('organisation').optional(),
     tv: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER),
     assurance_ref: z.string().min(32).max(256).optional(),
+    agent_grant: z.string().uuid().optional(),
     jti: z.string().trim().min(1).max(256),
     iat: z.number().int().positive(),
     exp: z.number().int().positive(),
@@ -61,7 +71,11 @@ export async function verifyBillingActor(
   }
 
   if (actor.team_id === null) {
-    if (actor.financial_scope !== 'organisation' || !ORGANISATION_FINANCIAL_ENDPOINTS.has(params.endpoint)) {
+    if (
+      actor.agent_grant !== undefined ||
+      actor.financial_scope !== 'organisation' ||
+      !ORGANISATION_FINANCIAL_ENDPOINTS.has(params.endpoint)
+    ) {
       throw new AppError('UNAUTHORIZED',401,'INVALID_BILLING_ACTOR');
     }
     await requireBillingManager(params.request, deps?.prisma as PrismaClient | undefined);
@@ -93,15 +107,76 @@ export async function verifyBillingActor(
     if (issuer.protocol !== 'https:' || issuer.username || issuer.password || issuer.search || issuer.hash) {
       throw new AppError('FORBIDDEN', 403, 'INVALID_BILLING_ACTOR');
     }
-    const clientDomain = issuer.hostname + (issuer.pathname === '/' ? '' : issuer.pathname);
-    const artifact = credentialArtifactSource(actor, 'reference');
-    const custodyTeam=actor.team_id===null && actor.assurance_ref ? await financialAssuranceCustodyTeam({
-      reference:actor.assurance_ref,userId:actor.sub,organisationId:actor.organisation_id,
-      clientDomain,credentialEpoch:actor.tv},deps?.prisma??getAdminPrisma()) : actor.team_id;
-    await authorizeCredentialSurfaceWhenAvailable('billing_actor', { artifact, method: artifact.method,
-      assuranceReference: actor.assurance_ref, clientDomain, userId: actor.sub,
-      credentialEpoch: actor.tv, orgId: actor.organisation_id,
-      teamId:custodyTeam }, deps?.prisma);
+    const clientDomain = normalizeDomain(issuer.hostname + (issuer.pathname === '/' ? '' : issuer.pathname));
+    if (actor.agent_grant !== undefined) {
+      if (
+        !AGENT_GRANT_BILLING_ENDPOINTS.has(params.endpoint) ||
+        actor.team_id === null ||
+        actor.product !== 'nessie' ||
+        params.credential.service.identifier !== 'nessie' ||
+        actor.assurance_ref !== undefined ||
+        'assurance_id' in actor ||
+        'authentication_evidence_id' in actor ||
+        'assurance_version' in actor ||
+        'auth_method' in actor ||
+        'assurance_method' in actor ||
+        'assurance_connection_id' in actor
+      ) {
+        throw new AppError('UNAUTHORIZED', 401, 'INVALID_BILLING_ACTOR');
+      }
+      if (!deps?.prisma && !getEnv().DATABASE_URL) {
+        throw new AppError('SERVICE_UNAVAILABLE', 503, 'ASSURANCE_STORE_REQUIRED');
+      }
+      const db = deps?.prisma ?? getAdminPrisma();
+      const now = new Date((deps?.now?.() ?? Math.floor(Date.now() / 1000)) * 1000);
+      const admitted = await admitAgentGrantAssertion(
+        {
+          handle: actor.agent_grant,
+          sourceDomain: clientDomain,
+          subjectId: actor.sub,
+          orgId: actor.organisation_id,
+          teamId: actor.team_id,
+          tokenVersion: actor.tv,
+          product: actor.product,
+          // Billing actor endpoints receive no product config JWT; match session-assurance
+          // validation here rather than assuming config['2fa_enabled']=true. Grant renewal
+          // on /auth/agent-grants/*/renew enforces the product config's 2FA setting.
+          twoFaEnabled: false,
+        },
+        db,
+        now,
+      );
+      await assertOrgAccessPolicy(
+        {
+          userId: actor.sub,
+          domain: clientDomain,
+          orgId: actor.organisation_id,
+          agentGrant: admitted.evidence,
+        },
+        db as PrismaClient,
+      );
+    } else {
+      const artifact = credentialArtifactSource(actor, 'reference');
+      const custodyTeam = actor.team_id === null && actor.assurance_ref
+        ? await financialAssuranceCustodyTeam({
+            reference: actor.assurance_ref,
+            userId: actor.sub,
+            organisationId: actor.organisation_id,
+            clientDomain,
+            credentialEpoch: actor.tv,
+          }, deps?.prisma ?? getAdminPrisma())
+        : actor.team_id;
+      await authorizeCredentialSurfaceWhenAvailable('billing_actor', {
+        artifact,
+        method: artifact.method,
+        assuranceReference: actor.assurance_ref,
+        clientDomain,
+        userId: actor.sub,
+        credentialEpoch: actor.tv,
+        orgId: actor.organisation_id,
+        teamId: custodyTeam,
+      }, deps?.prisma);
+    }
   }
   return actor;
 }
