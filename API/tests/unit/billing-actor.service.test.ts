@@ -394,7 +394,11 @@ describe('billing actor agent connection grant admission', () => {
         }),
       },
       externalIdentity: {
-        findFirst: async () => null,
+        findFirst: async () => ({
+          domainClaimId: null,
+          clientDomain: 'api.nessie.works',
+          orgId: 'org_1',
+        }),
         findUnique: async () => ({
           id: 'ext_1',
           status: 'ACTIVE',
