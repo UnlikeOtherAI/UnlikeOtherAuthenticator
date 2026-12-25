@@ -9,7 +9,10 @@ import {
   revokeAgentConnectionGrant,
 } from '../../services/agent-connection-grant.service.js';
 import { AppError } from '../../utils/errors.js';
-import { agentConnectionGrantRateLimiter } from './rate-limit-keys.js';
+import {
+  agentConnectionGrantRateLimiter,
+  backendConfigIngressRateLimiter,
+} from './rate-limit-keys.js';
 
 const Uuid = z.string().uuid();
 const IssueBody = z.object({
@@ -48,7 +51,13 @@ function config(request: FastifyRequest) {
 
 /** Backend-only grants for programs a person connected to a product (docs: GET /llm, "Agent connection grants"). */
 export function registerAgentConnectionGrantRoutes(app: FastifyInstance): void {
-  const preHandler = [configVerifier, requireDomainHashAuth, agentConnectionGrantRateLimiter];
+  const preHandler = [
+    backendConfigIngressRateLimiter,
+    requireDomainHashAuth,
+    configVerifier,
+    requireDomainHashAuth,
+    agentConnectionGrantRateLimiter,
+  ];
 
   app.post('/auth/agent-grants', { preHandler }, async (request, reply) => {
     const body = IssueBody.parse(request.body);

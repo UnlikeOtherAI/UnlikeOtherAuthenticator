@@ -11,7 +11,9 @@ function context(request: FastifyRequest) {
   return { config: request.config, configUrl: request.configUrl };
 }
 export function registerLifecycleStatusRoutes(app: FastifyInstance) {
-  const options = { onRequest: requireAccessStatusEnabled, preHandler: [configVerifier, createRateLimiter({ limit: 10, windowMs: 15 * 60_000, keyBuilder: r => `lifecycle:${r.ip}` })] };
+  const ipLimit = createRateLimiter({ limit: 10, windowMs: 15 * 60_000, keyBuilder: r => `lifecycle:${r.ip}` });
+  const globalLimit = createRateLimiter({ limit: 5000, windowMs: 15 * 60_000, keyBuilder: () => 'lifecycle:global' });
+  const options = { onRequest: requireAccessStatusEnabled, preHandler: [ipLimit, globalLimit, configVerifier] };
   app.post('/auth/lifecycle-status/start', options, async request => {
     const body = z.object({ email: z.string().email().max(320) }).strict().parse(request.body);
     return startLifecycleStatus({ ...context(request), ...body });

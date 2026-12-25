@@ -7,7 +7,7 @@ import { requireDomainHashAuth } from '../../middleware/domain-hash-auth.js';
 import { setTenantContextFromRequest } from '../../plugins/tenant-context.plugin.js';
 import { revokeRefreshTokenFamily } from '../../services/refresh-token.service.js';
 import { AppError } from '../../utils/errors.js';
-import { revokeRateLimiter } from './rate-limit-keys.js';
+import { backendConfigIngressRateLimiter, revokeRateLimiter } from './rate-limit-keys.js';
 
 const BodySchema = z
   .object({
@@ -20,7 +20,13 @@ export function registerAuthRevokeRoute(app: FastifyInstance): void {
   app.post(
     '/auth/revoke',
     {
-      preHandler: [configVerifier, requireDomainHashAuth, revokeRateLimiter],
+      preHandler: [
+        backendConfigIngressRateLimiter,
+        requireDomainHashAuth,
+        configVerifier,
+        requireDomainHashAuth,
+        revokeRateLimiter,
+      ],
     },
     async (request, reply) => {
       const { refresh_token, scope } = BodySchema.parse(request.body);

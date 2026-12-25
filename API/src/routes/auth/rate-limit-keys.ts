@@ -191,12 +191,30 @@ function isConfidentialTokenExchange(request: FastifyRequest): boolean {
   return bodyString(request, 'grant_type') === TOKEN_EXCHANGE_GRANT_TYPE;
 }
 
+const confidentialTokenExchangeIngressLimiter = composeRateLimiters(
+  ipRateLimiter('auth:token-exchange-ingress', 600, MINUTE_MS),
+  globalRateLimiter('auth:token-exchange-ingress', 30_000),
+);
+
+export const backendConfigIngressRateLimiter = composeRateLimiters(
+  ipRateLimiter('auth:backend-config-ingress', 600, MINUTE_MS),
+  globalRateLimiter('auth:backend-config-ingress', 60_000),
+);
+
+export const registrationStatusRateLimiter = composeRateLimiters(
+  ipRateLimiter('auth:registration-status', 120, MINUTE_MS),
+  globalRateLimiter('auth:registration-status', 60_000),
+);
+
 /** Preserve the legacy 10/min/IP guard without placing confidential callers
- * behind one shared-egress bucket before they authenticate. */
+ * behind one shared-egress bucket before they authenticate, while still bounding
+ * unauthenticated floods ahead of configVerifier. */
 export async function tokenExchangePreAuthRateLimiter(request: FastifyRequest): Promise<void> {
-  if (!isConfidentialTokenExchange(request)) {
-    await tokenExchangeRateLimiter(request);
+  if (isConfidentialTokenExchange(request)) {
+    await confidentialTokenExchangeIngressLimiter(request);
+    return;
   }
+  await tokenExchangeRateLimiter(request);
 }
 
 /** Confidential callers reach this guard only after config and domain-hash auth.
@@ -253,14 +271,17 @@ export const revokeRateLimiter = createRateLimiter({
   },
 });
 
-export const emailSendRateLimiter = createRateLimiter({
-  limit: 60,
-  windowMs: HOUR_MS,
-  keyBuilder: (request) => {
-    const domain = normalizePart(request.config?.domain);
-    return authIpDomainKey('email:send', request, domain);
-  },
-});
+export const emailSendRateLimiter = composeRateLimiters(
+  createRateLimiter({
+    limit: 60,
+    windowMs: HOUR_MS,
+    keyBuilder: (request) => {
+      const domain = normalizePart(request.config?.domain);
+      return authIpDomainKey('email:send', request, domain);
+    },
+  }),
+  globalRateLimiter('email:send', 10_000, HOUR_MS),
+);
 
 export const emailTeamInviteOpenRateLimiter = composeRateLimiters(
   ipRateLimiter('auth:email-team-invite-open', 30, MINUTE_MS),

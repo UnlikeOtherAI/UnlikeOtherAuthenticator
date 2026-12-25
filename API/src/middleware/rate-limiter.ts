@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import type { FastifyRequest } from 'fastify';
 
 import { parseBearerOrRawToken } from './org-role-guard.js';
@@ -15,11 +16,12 @@ type RateLimitOptions = {
    */
   limit: number | ((request: FastifyRequest) => number);
   windowMs: number;
+  maxEntries?: number;
 };
 
 // Keyed limiters are consumed with an explicit key by their caller, which has no
 // request to resolve a per-request ceiling from — so their limit stays fixed.
-type KeyedRateLimitOptions = { limit: number; windowMs: number };
+type KeyedRateLimitOptions = { limit: number; windowMs: number; maxEntries?: number };
 
 type WindowState = {
   count: number;
@@ -27,61 +29,91 @@ type WindowState = {
   failed?: Set<symbol>;
 };
 
-const windows = new Map<string, WindowState>();
+type RateLimitStore = {
+  windows: Map<string, WindowState>;
+  maxEntries: number;
+  lastSweepAt: number;
+};
 
-// Hard upper bound on tracked keys to prevent unbounded memory growth from
-// body-keyed limiters (one entry per distinct email/token hash).
-const MAX_ENTRIES = 100_000;
-// How often the background sweep removes expired windows.
+// Per-limiter store isolation prevents spraying distinct keys on one route from
+// evicting active account lockout buckets or global circuit breakers on another.
+const DEFAULT_MAX_ENTRIES = 20_000;
+const ATTEMPT_MAX_ENTRIES = 50_000;
 const SWEEP_INTERVAL_MS = 60_000;
+const INLINE_SWEEP_COOLDOWN_MS = 5_000;
 
-function sweepExpired() {
-  const now = Date.now();
-  for (const [key, window] of windows.entries()) {
+const allStores = new Set<RateLimitStore>();
+
+function createStore(maxEntries: number): RateLimitStore {
+  const store: RateLimitStore = {
+    windows: new Map<string, WindowState>(),
+    maxEntries,
+    lastSweepAt: 0,
+  };
+  allStores.add(store);
+  return store;
+}
+
+const attemptStore = createStore(ATTEMPT_MAX_ENTRIES);
+
+function sweepStoreExpired(store: RateLimitStore, now: number): void {
+  store.lastSweepAt = now;
+  for (const [key, window] of store.windows.entries()) {
     if (window.resetAt <= now) {
-      windows.delete(key);
+      store.windows.delete(key);
     }
+  }
+}
+
+function sweepAllExpired(): void {
+  const now = Date.now();
+  for (const store of allStores) {
+    sweepStoreExpired(store, now);
   }
 }
 
 // Periodic background sweep instead of an O(n) scan on every request.
 // unref() so the timer never keeps the process alive (tests/process exit).
-const sweepTimer = setInterval(sweepExpired, SWEEP_INTERVAL_MS);
+const sweepTimer = setInterval(sweepAllExpired, SWEEP_INTERVAL_MS);
 sweepTimer.unref();
 
-// Make room for a new key while respecting MAX_ENTRIES. Evicts expired
-// entries first; if still at the cap, evicts the oldest inserted entry
-// (Map preserves insertion order, so the front is the oldest).
-function ensureCapacity(now: number) {
-  if (windows.size < MAX_ENTRIES) {
+// Make room for a new key while respecting maxEntries. Expired sweeps are throttled
+// to avoid O(N) CPU amplification under high-cardinality floods; otherwise O(1) FIFO eviction.
+function ensureCapacity(store: RateLimitStore, now: number): void {
+  if (store.windows.size < store.maxEntries) {
     return;
   }
-  for (const [key, window] of windows.entries()) {
-    if (window.resetAt <= now) {
-      windows.delete(key);
-    }
+  if (now - store.lastSweepAt >= INLINE_SWEEP_COOLDOWN_MS) {
+    sweepStoreExpired(store, now);
   }
-  while (windows.size >= MAX_ENTRIES) {
-    const oldest = windows.keys().next().value;
+  while (store.windows.size >= store.maxEntries) {
+    const oldest = store.windows.keys().next().value;
     if (oldest === undefined) {
       break;
     }
-    windows.delete(oldest);
+    store.windows.delete(oldest);
   }
 }
 
-function consume(key: string, limit: number, windowMs: number, scope: LimitScope = 'other') {
+function consume(
+  store: RateLimitStore,
+  key: string,
+  limit: number,
+  windowMs: number,
+  scope: LimitScope = 'other',
+) {
   if (!key) {
     return;
   }
 
   const now = Date.now();
-  const existing = windows.get(key);
+  const existing = store.windows.get(key);
 
   if (!existing || existing.resetAt <= now) {
-    ensureCapacity(now);
+    if (existing) store.windows.delete(key);
+    ensureCapacity(store, now);
     const created: WindowState = { count: 1, resetAt: now + windowMs };
-    windows.set(key, created);
+    store.windows.set(key, created);
     return created;
   }
 
@@ -95,18 +127,18 @@ function consume(key: string, limit: number, windowMs: number, scope: LimitScope
 // Used only after committed credential replacement. Pending checks are still
 // counted, and a late settlement cannot clear any newer failure.
 export function clearSettledFailures(key: string): void {
-  const bucket = windows.get(key);
+  const bucket = attemptStore.windows.get(key);
   if (!bucket?.failed) return;
   bucket.count -= bucket.failed.size;
   bucket.failed.clear();
-  if (!bucket.count) windows.delete(key);
+  if (!bucket.count) attemptStore.windows.delete(key);
 }
 
 // Reserve before the async check so parallel requests cannot all use the last slot.
 // Only clear failures already settled at admission. A concurrent failure or an
 // entirely new window must survive a late success.
 export function reserveAttempt(key: string, limit: number, windowMs: number, scope: 'identity' | 'ip') {
-  const bucket = consume(key, limit, windowMs, scope);
+  const bucket = consume(attemptStore, key, limit, windowMs, scope);
   if (!bucket) throw new Error('Missing attempt key');
   const previous = scope === 'identity' ? [...(bucket.failed ?? [])] : [];
   let settled = false;
@@ -121,19 +153,21 @@ export function reserveAttempt(key: string, limit: number, windowMs: number, sco
     if (result === 'success') {
       for (const id of previous) if (bucket.failed?.delete(id)) bucket.count -= 1;
     }
-    if (!bucket.count && windows.get(key) === bucket) windows.delete(key);
+    if (!bucket.count && attemptStore.windows.get(key) === bucket) attemptStore.windows.delete(key);
   };
 }
 
-export function createKeyedRateLimiter({ limit, windowMs }: KeyedRateLimitOptions) {
+export function createKeyedRateLimiter({ limit, windowMs, maxEntries }: KeyedRateLimitOptions) {
+  const store = createStore(maxEntries ?? DEFAULT_MAX_ENTRIES);
   return function keyedRateLimiter(key: string) {
-    consume(key, limit, windowMs);
+    consume(store, key, limit, windowMs);
   };
 }
 
-export function createRateLimiter({ keyBuilder, limit, windowMs, scope }: RateLimitOptions) {
+export function createRateLimiter({ keyBuilder, limit, windowMs, scope, maxEntries }: RateLimitOptions) {
+  const store = createStore(maxEntries ?? DEFAULT_MAX_ENTRIES);
   return async function rateLimiter(request: FastifyRequest) {
-    consume(keyBuilder(request), typeof limit === 'function' ? limit(request) : limit, windowMs, scope);
+    consume(store, keyBuilder(request), typeof limit === 'function' ? limit(request) : limit, windowMs, scope);
   };
 }
 
@@ -147,6 +181,9 @@ export function createUserDomainRateLimitKey(prefix: string, domain?: string, re
       request.headers['X-UOA-Access-Token'] ||
       request.headers['x-uoa-access-token'],
   );
+  const hashedToken = token
+    ? createHash('sha256').update(token).digest('hex')
+    : 'anonymous';
 
-  return `${prefix}:${domain}:${token ?? 'anonymous'}`;
+  return `${prefix}:${domain}:${hashedToken}`;
 }

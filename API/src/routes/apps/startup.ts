@@ -4,6 +4,7 @@ import { z } from 'zod';
 import { getEnv } from '../../config/env.js';
 import { configVerifier } from '../../middleware/config-verifier.js';
 import { getAppStartup } from '../../services/app-startup.service.js';
+import { configFetchRateLimiter } from '../auth/rate-limit-keys.js';
 
 const PlatformSchema = z.enum(['ios', 'android', 'web', 'macos', 'windows', 'other']);
 
@@ -24,7 +25,7 @@ export function registerAppStartupRoute(app: FastifyInstance): void {
   app.get(
     '/apps/startup',
     {
-      preHandler: [configVerifier],
+      preHandler: [configFetchRateLimiter, configVerifier],
     },
     async (request, reply) => {
       const query = QuerySchema.parse(request.query);
@@ -48,6 +49,10 @@ export function registerAppStartupRoute(app: FastifyInstance): void {
         },
       );
 
+      if (query.userId || query.teamId) {
+        reply.header('Cache-Control', 'private, no-store');
+        reply.header('Pragma', 'no-cache');
+      }
       reply.status(200).send(response);
     },
   );

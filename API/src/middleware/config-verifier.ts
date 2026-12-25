@@ -436,7 +436,9 @@ function sanitizeStringValue(value: string, redactions: string[], path: string):
 
   try {
     const url = new URL(value);
-    if (url.search || url.hash) {
+    if (url.username || url.password || url.search || url.hash) {
+      url.username = '';
+      url.password = '';
       url.search = '';
       url.hash = '';
       redactions.push(path);

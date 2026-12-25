@@ -10,9 +10,15 @@ import { enterpriseReadiness } from '../../services/org-sso-policy.service.js';
 import { assuranceValidationAnswer, resolveOriginalAssurance } from '../../services/confidential-assurance-validation.service.js';
 import { normalizeDomain } from '../../utils/domain.js';
 import { AppError } from '../../utils/errors.js';
+import { backendConfigIngressRateLimiter } from '../auth/rate-limit-keys.js';
 
 export function registerOrgEnterpriseRoutes(app: FastifyInstance): void {
-  const preHandler = [configVerifier, requireDomainHashAuth];
+  const preHandler = [
+    backendConfigIngressRateLimiter,
+    requireDomainHashAuth,
+    configVerifier,
+    requireDomainHashAuth,
+  ];
   const path = '/org/organisations/:orgId/sso';
   app.get(`${path}/status`, { preHandler }, async (request, reply) => {
     const { orgId } = z.object({ orgId: z.string().min(1) }).parse(request.params);

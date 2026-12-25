@@ -48,6 +48,7 @@ DATABASE_URL="$migration_database_url" node API/dist/cli/recover-invitation-migr
 # tee's success and swallow every migration failure. `pipefail` is not POSIX
 # (dash does not have it), so the status is taken directly.
 migrate_log="$(mktemp)"
+trap 'rm -f "${migrate_log:-}"' EXIT
 set +e
 DATABASE_URL="$migration_database_url" \
   pnpm --filter @uoa/api exec prisma migrate deploy --schema prisma/schema.prisma \

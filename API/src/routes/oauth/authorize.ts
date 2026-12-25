@@ -8,6 +8,7 @@ import { validateRequestedResource } from '../../services/oauth/resource-validat
 import { renderAuthEntrypointHtml, sendAuthHtml } from '../../services/auth-ui.service.js';
 import { buildPublicErrorBody } from '../../utils/error-response.js';
 import { requireMcpOAuthPublicProfile } from './public-profile-guard.js';
+import { configFetchRateLimiter } from '../auth/rate-limit-keys.js';
 
 // Public-client authorization endpoint for the MCP profile (brief §22.14). Validates
 // the registered client + redirect_uri + PKCE, then renders the first-party login UI
@@ -31,7 +32,7 @@ const QuerySchema = z
 export function registerOAuthAuthorizeRoute(app: FastifyInstance): void {
   app.get(
     '/oauth/authorize',
-    { preHandler: [requireMcpOAuthPublicProfile] },
+    { preHandler: [requireMcpOAuthPublicProfile, configFetchRateLimiter] },
     async (request, reply) => {
       const parsed = QuerySchema.safeParse(request.query);
       if (!parsed.success) {
@@ -87,6 +88,9 @@ export function registerOAuthAuthorizeRoute(app: FastifyInstance): void {
         requestUrl: `/oauth/authorize?${sanitizedSearch.toString()}`,
         cspNonce: reply.cspNonce?.script,
       });
+      if (q.signing_token) {
+        reply.header('Referrer-Policy', 'no-referrer');
+      }
       sendAuthHtml(reply, html);
     },
   );

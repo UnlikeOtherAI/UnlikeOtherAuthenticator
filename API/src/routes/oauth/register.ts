@@ -28,10 +28,15 @@ export function registerOAuthRegisterRoute(app: FastifyInstance): void {
     windowMs: 60 * 60 * 1000,
     keyBuilder: (request) => `oauth-register:ip:${request.ip || 'unknown'}`,
   });
+  const globalLimiter = createRateLimiter({
+    limit: 500,
+    windowMs: 60 * 60 * 1000,
+    keyBuilder: () => 'oauth-register:global',
+  });
 
   app.post(
     '/oauth/register',
-    { preHandler: [requireMcpOAuthPublicProfile, limiter] },
+    { preHandler: [requireMcpOAuthPublicProfile, limiter, globalLimiter] },
     async (request, reply) => {
       const body = RegisterBodySchema.parse(request.body ?? {});
       // We only support public clients; reject a confidential auth method explicitly.

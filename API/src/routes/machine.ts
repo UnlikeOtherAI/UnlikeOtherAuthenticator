@@ -15,6 +15,7 @@ import { createMachineRecoveryChallenge, recoverMachineCredential } from '../ser
 import { machineCheckpoint, machineFeed, reconcileMachineFences } from '../services/machine-events.service.js';
 import { acknowledgeMachineConsumer, machineReadyChallenge, MachineReadyInput } from '../services/machine-delivery.service.js';
 import { registerMachineHttpErrors } from '../services/machine-http-errors.js';
+import { backendConfigIngressRateLimiter } from './auth/rate-limit-keys.js';
 
 export function registerMachineRoutes(app: FastifyInstance): void {
   app.get('/schemas/machine-enrollment-v1.json', async () => ({
@@ -28,6 +29,8 @@ export function registerMachineRoutes(app: FastifyInstance): void {
     registerMachineHttpErrors(routes);
     const limiter = createRateLimiter({ keyBuilder: request => `machine:${request.config?.domain ?? request.ip}`,
       limit: 600, windowMs: 60000 });
+    routes.addHook('preHandler', backendConfigIngressRateLimiter);
+    routes.addHook('preHandler', requireDomainHashAuth);
     routes.addHook('preHandler', configVerifier);
     routes.addHook('preHandler', requireDomainHashAuth);
     routes.addHook('preHandler', limiter);

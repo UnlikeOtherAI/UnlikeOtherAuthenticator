@@ -5,7 +5,7 @@ import { requireDomainHashAuth } from '../../middleware/domain-hash-auth.js';
 import { createRateLimiter } from '../../middleware/rate-limiter.js';
 import { issueDebugLogin, redeemDebugLogin } from '../../services/debug-login.service.js';
 import { AppError } from '../../utils/errors.js';
-import { tokenExchangePreAuthRateLimiter } from './rate-limit-keys.js';
+import { tokenExchangeRateLimiter } from './rate-limit-keys.js';
 import { tokenPairResponse } from './token-response.js';
 
 const token = z.string().regex(/^[A-Za-z0-9_-]{43}$/);
@@ -17,7 +17,7 @@ const limit = createRateLimiter({ limit: 120, windowMs: 60_000,
 export function registerDebugLoginRoutes(app: FastifyInstance): void {
   for (const action of ['issue', 'redeem'] as const) {
     app.post(`/auth/debug-login/${action}`, {
-      preHandler: [tokenExchangePreAuthRateLimiter, configVerifier, requireDomainHashAuth, limit],
+      preHandler: [tokenExchangeRateLimiter, configVerifier, requireDomainHashAuth, limit],
     }, async (request, reply) => {
       const { config, configUrl, domainAuthClientId: clientId, domainAuthClientDomainId: clientDomainId } = request;
       if (!config || !configUrl || !clientId || !clientDomainId) throw new AppError('UNAUTHORIZED', 401);

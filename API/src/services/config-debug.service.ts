@@ -1,4 +1,11 @@
-import { decodeJwt, decodeProtectedHeader, type JWTPayload } from 'jose';
+import {
+  createLocalJWKSet,
+  decodeJwt,
+  decodeProtectedHeader,
+  jwtVerify,
+  type JSONWebKeySet,
+  type JWTPayload,
+} from 'jose';
 import { z } from 'zod';
 
 import { getEnv } from '../config/env.js';
@@ -13,6 +20,7 @@ import {
 import { containsSecretValue } from './config-secret-scan.service.js';
 import { readConfigJwtFromTrustedSource } from './config-jwt-source.service.js';
 import { verifyConfigJwtViaPublishedJwks } from './auto-onboarding.service.js';
+import { fetchPartnerJwks } from './jwks-fetch.service.js';
 import {
   buildConfigGuidance,
   buildConfigSummary,
@@ -252,8 +260,21 @@ export async function verifyClientConfig(
 
     if (jwksUrl) {
       try {
-        await verifyConfigJwtSignature(configJwt, jwksUrl);
-        signaturePassNote = 'The configured JWKS verified the RS256 config JWT signature.';
+        if (callerJwksUrl && jwksUrl === callerJwksUrl) {
+          // Fetch caller-supplied JWKS through the SSRF-pinned, size/redirect-capped pipeline
+          // instead of jose's unpinned createRemoteJWKSet (which follows redirects and caches unboundedly).
+          const header = decodeProtectedHeader(configJwt);
+          if (header.alg !== 'RS256' || typeof header.kid !== 'string' || !header.kid.trim()) {
+            throw new Error('invalid config jwt header');
+          }
+          const fetchedJwks = await fetchPartnerJwks(callerJwksUrl);
+          const localJwks = createLocalJWKSet(fetchedJwks as unknown as JSONWebKeySet);
+          await jwtVerify(configJwt, localJwks, { algorithms: ['RS256'] });
+          signaturePassNote = 'The supplied JWKS verified the RS256 config JWT signature.';
+        } else {
+          await verifyConfigJwtSignature(configJwt, jwksUrl);
+          signaturePassNote = 'The configured JWKS verified the RS256 config JWT signature.';
+        }
       } catch {
         // Fall through to the published-JWKS path below.
       }
