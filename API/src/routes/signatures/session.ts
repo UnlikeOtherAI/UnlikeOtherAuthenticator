@@ -62,7 +62,9 @@ function noStore(reply: FastifyReply): void {
 }
 
 function safeFilename(value: string): string {
-  return value.replace(/["\\\r\n]/gu, '_');
+  // Keep ASCII fallback strictly printable ASCII without quotes, backslashes, or semicolons;
+  // full UTF-8 name is preserved via RFC 5987 `filename*=UTF-8''...`.
+  return value.replace(/[^\x20-\x7E]|["\\;]/gu, '_');
 }
 
 function formatSession(session: SigningSessionState) {

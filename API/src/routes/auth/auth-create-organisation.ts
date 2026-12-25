@@ -2,6 +2,7 @@ import { randomBytes } from 'node:crypto';
 import { buildSessionChoices } from '../../services/session-choices.service.js';
 import { rememberCompletedSocialProvider } from '../../services/social/social-browser-preference.service.js';
 import { assertLoginOrganization } from '../../services/login-organization.service.js';
+import { assertIndependentChooserMutation } from '../../services/authentication-evidence.service.js';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 
@@ -139,6 +140,7 @@ export function registerAuthCreateOrganisationRoute(app: FastifyInstance): void 
         ) {
           rejectOrganisationCreation();
         }
+        await assertIndependentChooserMutation(lockedSession, tx);
         // A user can hold more than one independently-issued login bridge.
         // Serialize before the active-membership read in createOrganisation so
         // those bridges cannot create two first teams concurrently.

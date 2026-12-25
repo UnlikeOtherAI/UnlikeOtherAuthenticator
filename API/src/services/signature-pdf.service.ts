@@ -216,11 +216,40 @@ function wrapText(value: string, font: PDFFont, size: number, maxWidth: number):
   return lines;
 }
 
+const CERTIFICATE_PAGE_WIDTH = 595.28;
+const CERTIFICATE_PAGE_HEIGHT = 841.89;
+const CERTIFICATE_TOP_Y = 794;
+const CERTIFICATE_BOTTOM_Y = 38;
+const MAX_CERTIFICATE_PAGES = 3;
+
 interface CertificateWriter {
+  document: PDFDocument;
   page: PDFPage;
+  pageCount: number;
   regular: PDFFont;
   bold: PDFFont;
   y: number;
+  footerText: string;
+}
+
+function drawCertificateFooter(writer: CertificateWriter): void {
+  writer.page.drawText(writer.footerText, {
+    x: 42,
+    y: 22,
+    size: 7,
+    font: writer.regular,
+    color: rgb(0.42, 0.45, 0.5),
+  });
+}
+
+function advanceCertificatePage(writer: CertificateWriter): void {
+  if (writer.pageCount >= MAX_CERTIFICATE_PAGES) {
+    throw new AppError('INTERNAL', 500, 'SIGNATURE_RECEIPT_CONTENT_TOO_LONG');
+  }
+  drawCertificateFooter(writer);
+  writer.page = writer.document.addPage([CERTIFICATE_PAGE_WIDTH, CERTIFICATE_PAGE_HEIGHT]);
+  writer.pageCount += 1;
+  writer.y = CERTIFICATE_TOP_Y;
 }
 
 function drawLines(
@@ -238,10 +267,10 @@ function drawLines(
   const font = options.bold ? writer.bold : writer.regular;
   const lines = wrapText(value, font, size, options.width);
   const lineHeight = size + 2.5;
-  if (writer.y - lines.length * lineHeight < 38) {
-    throw new AppError('INTERNAL', 500, 'SIGNATURE_RECEIPT_CONTENT_TOO_LONG');
-  }
   for (const line of lines) {
+    if (writer.y - lineHeight < CERTIFICATE_BOTTOM_Y) {
+      advanceCertificatePage(writer);
+    }
     writer.page.drawText(line, {
       x: options.x,
       y: writer.y,
@@ -254,20 +283,36 @@ function drawLines(
 }
 
 function drawField(writer: CertificateWriter, label: string, value: string): void {
+  const labelLines = wrapText(label, writer.bold, 8.5, 112);
+  const labelHeight = labelLines.length * 11;
+  if (writer.y - labelHeight < CERTIFICATE_BOTTOM_Y) {
+    advanceCertificatePage(writer);
+  }
+  const startPage = writer.page;
+  const startY = writer.y;
   drawLines(writer, label, { x: 42, width: 112, bold: true });
   const labelBottom = writer.y;
-  writer.y += 11;
+  writer.y = startY;
   drawLines(writer, value, { x: 158, width: 395 });
-  writer.y = Math.min(labelBottom, writer.y) - 2;
+  writer.y = (writer.page === startPage ? Math.min(labelBottom, writer.y) : writer.y) - 2;
 }
 
 function drawCertificatePage(
+  document: PDFDocument,
   page: PDFPage,
   regular: PDFFont,
   bold: PDFFont,
   data: ReceiptCertificateData,
 ): void {
-  const writer: CertificateWriter = { page, regular, bold, y: 794 };
+  const writer: CertificateWriter = {
+    document,
+    page,
+    pageCount: 1,
+    regular,
+    bold,
+    y: CERTIFICATE_TOP_Y,
+    footerText: `Signature record ${certificateText(data.signatureId, regular)}`,
+  };
   drawLines(writer, 'UnlikeOtherAI Authenticated Agreement Evidence', {
     x: 42,
     width: 510,
@@ -282,7 +327,7 @@ function drawCertificatePage(
     { x: 42, width: 510, size: 8, color: rgb(0.34, 0.38, 0.44) },
   );
   writer.y -= 8;
-  page.drawLine({
+  writer.page.drawLine({
     start: { x: 42, y: writer.y },
     end: { x: 553, y: writer.y },
     thickness: 0.75,
@@ -316,14 +361,7 @@ function drawCertificatePage(
   writer.y -= 3;
   drawLines(writer, 'Acceptance statement', { x: 42, width: 510, bold: true });
   drawLines(writer, data.acceptanceStatement, { x: 42, width: 510 });
-
-  page.drawText(`Signature record ${certificateText(data.signatureId, regular)}`, {
-    x: 42,
-    y: 22,
-    size: 7,
-    font: regular,
-    color: rgb(0.42, 0.45, 0.5),
-  });
+  drawCertificateFooter(writer);
 }
 
 export async function buildSignatureReceiptPdf(
@@ -347,8 +385,8 @@ export async function buildSignatureReceiptPdf(
 
   const regular = await receipt.embedFont(StandardFonts.Helvetica);
   const bold = await receipt.embedFont(StandardFonts.HelveticaBold);
-  const certificate = receipt.addPage([595.28, 841.89]);
-  drawCertificatePage(certificate, regular, bold, data);
+  const certificate = receipt.addPage([CERTIFICATE_PAGE_WIDTH, CERTIFICATE_PAGE_HEIGHT]);
+  drawCertificatePage(receipt, certificate, regular, bold, data);
 
   return Buffer.from(await receipt.save({ useObjectStreams: false }));
 }

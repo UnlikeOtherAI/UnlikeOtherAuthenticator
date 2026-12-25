@@ -10,16 +10,24 @@ type LedgerResponseErrorCodes = {
   responseInvalid: string;
 };
 
-async function readBoundedBytes(response: Response, tooLargeCode: string): Promise<Uint8Array> {
+async function readBoundedBytes(
+  response: Response,
+  maxBytes: number,
+  onTooLarge: () => Error,
+): Promise<Uint8Array> {
   const declaredLength = response.headers.get('content-length');
   if (
     declaredLength &&
     /^\d+$/.test(declaredLength) &&
-    BigInt(declaredLength) > BigInt(MAX_LEDGER_RESPONSE_BYTES)
+    BigInt(declaredLength) > BigInt(maxBytes)
   ) {
-    throw new AppError('INTERNAL', 502, tooLargeCode);
+    throw onTooLarge();
   }
-  if (!response.body) return new Uint8Array();
+  if (!response.body) {
+    const fallback = new Uint8Array(await response.arrayBuffer());
+    if (fallback.byteLength > maxBytes) throw onTooLarge();
+    return fallback;
+  }
 
   const reader = response.body.getReader();
   const chunks: Uint8Array[] = [];
@@ -29,9 +37,9 @@ async function readBoundedBytes(response: Response, tooLargeCode: string): Promi
     if (next.done) break;
     if (!next.value) continue;
     total += next.value.byteLength;
-    if (total > MAX_LEDGER_RESPONSE_BYTES) {
+    if (total > maxBytes) {
       await reader.cancel();
-      throw new AppError('INTERNAL', 502, tooLargeCode);
+      throw onTooLarge();
     }
     chunks.push(next.value);
   }
@@ -43,6 +51,15 @@ async function readBoundedBytes(response: Response, tooLargeCode: string): Promi
     offset += chunk.byteLength;
   }
   return result;
+}
+
+export async function readBoundedResponseText(
+  response: Response,
+  maxBytes: number,
+  onTooLarge: () => Error,
+): Promise<string> {
+  const bytes = await readBoundedBytes(response, maxBytes, onTooLarge);
+  return new TextDecoder('utf-8', { fatal: true }).decode(bytes);
 }
 
 export async function fetchLedgerJsonResponse(
@@ -70,7 +87,11 @@ export async function fetchLedgerJsonResponse(
 
   let bytes: Uint8Array;
   try {
-    bytes = await readBoundedBytes(response, params.errors.responseTooLarge);
+    bytes = await readBoundedBytes(
+      response,
+      MAX_LEDGER_RESPONSE_BYTES,
+      () => new AppError('INTERNAL', 502, params.errors.responseTooLarge),
+    );
   } catch (error) {
     if (error instanceof AppError) throw error;
     throw new AppError('INTERNAL', 502, params.errors.requestFailed);

@@ -62,8 +62,14 @@ export function validateEnterpriseOidcClaims(connection: OrgSsoConnection, paylo
   }
   const groups = config.groups_claim ? z.array(z.string().min(1).max(256)).max(1000)
     .parse(payload[config.groups_claim] ?? []) : [];
+  let normalizedEmail: string | undefined;
+  if (payload.email !== undefined) {
+    const parsedEmail = z.string().trim().email().max(320).safeParse(payload.email);
+    if (!parsedEmail.success) throw new AppError('UNAUTHORIZED', 401, 'SSO_ASSERTION_INVALID');
+    normalizedEmail = parsedEmail.data.toLowerCase();
+  }
   return { groups: [...new Set(groups)], issuer: config.issuer, tenant: config.tenant.value, subject,
-    ...(typeof payload.email === 'string' ? { email: payload.email } : {}),
+    ...(normalizedEmail ? { email: normalizedEmail } : {}),
     emailVerified: payload.email_verified === true, authenticatedAt: authTime === null ? null : new Date(authTime * 1000),
     observedAt: now, sessionExpiresAt: new Date(payload.exp * 1000),
     amr: Array.isArray(payload.amr) && payload.amr.every((a) => typeof a === 'string') ? payload.amr as string[] : [],

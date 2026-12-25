@@ -166,7 +166,7 @@ function formatSettings(settings: Record<string, unknown>) {
 }
 
 function downloadFilename(value: string): string {
-  return value.replace(/["\\\r\n]/gu, '_');
+  return value.replace(/[^\x20-\x7E]|["\\;]/gu, '_');
 }
 
 export function registerInternalAdminDomainSignatureRoutes(app: FastifyInstance): void {

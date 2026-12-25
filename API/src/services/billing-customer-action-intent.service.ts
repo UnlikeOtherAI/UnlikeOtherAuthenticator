@@ -28,6 +28,8 @@ export const BILLING_CUSTOMER_ACTION = {
   ORG_BILLING_ASSUME: 'org_billing_assume',
   ORG_BILLING_RELEASE: 'org_billing_release',
   BILLING_REGION_SET: 'billing_region_set',
+  CREDIT_BUDGET_WRITE: 'credit_budget_write',
+  CREDIT_BUDGET_DELETE: 'credit_budget_delete',
 } as const;
 
 export type BillingCustomerAction =

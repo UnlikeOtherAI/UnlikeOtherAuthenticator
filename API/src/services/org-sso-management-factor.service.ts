@@ -6,7 +6,7 @@ import { AppError } from '../utils/errors.js';
 import { parseRequiredPkceChallenge } from '../utils/pkce.js';
 import type { ClientConfig } from './config.service.js';
 import { fingerprintClientConfig } from './client-config-fingerprint.service.js';
-import { hashAssuranceReference } from './session-assurance.service.js';
+import { equalAssuranceHash, hashAssuranceReference } from './session-assurance.service.js';
 import { buildUserIdentity } from './user-scope.service.js';
 import { selectRedirectUrl } from './authorization-code.service.js';
 import { resolveProductTeamPolicy } from './product-team-policy.service.js';
@@ -31,6 +31,10 @@ async function destination(config: ClientConfig, orgId: string, tx: Prisma.Trans
   return org;
 }
 
+const MANAGEMENT_FACTOR_WINDOW_MS = 60 * 60 * 1000;
+const MANAGEMENT_FACTOR_MAX_CHALLENGES_PER_HOUR = 12;
+const MANAGEMENT_FACTOR_MAX_ATTEMPTS_PER_HOUR = 24;
+
 /** Email is a lookup hint; every caller receives the same opaque challenge and public destination. */
 export async function startManagementPersonalFactor(input: Scope & { orgId: string; email: string; redirectUrl?: string;
   codeChallenge: string; codeChallengeMethod: 'S256'; state?: string }, db: PrismaClient = getAdminPrisma()) {
@@ -44,7 +48,22 @@ export async function startManagementPersonalFactor(input: Scope & { orgId: stri
     const key = buildUserIdentity({ userScope: input.config.user_scope, email: input.email, domain: input.config.domain });
     const user = await tx.user.findUnique({ where: { userKey: key.userKey },
       select: { id: true, tokenVersion: true, lifecycleStatus: true, twoFaEnabled: true, twoFaSecret: true } });
-    const eligible = user?.id === org.ownerId && user.lifecycleStatus === 'ACTIVE' && user.twoFaEnabled && user.twoFaSecret ? user : null;
+    let eligible = user?.id === org.ownerId && user.lifecycleStatus === 'ACTIVE' && user.twoFaEnabled && user.twoFaSecret ? user : null;
+    if (eligible) {
+      const windowStart = new Date(Date.now() - MANAGEMENT_FACTOR_WINDOW_MS);
+      const recent = await tx.orgSsoManagementFactorChallenge.aggregate({
+        where: { userId: eligible.id, createdAt: { gte: windowStart } },
+        _count: { _all: true },
+        _sum: { attempts: true },
+      });
+      if (
+        recent._count._all >= MANAGEMENT_FACTOR_MAX_CHALLENGES_PER_HOUR ||
+        (recent._sum.attempts ?? 0) >= MANAGEMENT_FACTOR_MAX_ATTEMPTS_PER_HOUR
+      ) {
+        // Persist a non-enumerating dummy challenge with userId=null to stop sustained TOTP brute force.
+        eligible = null;
+      }
+    }
     const expiresAt = new Date(Date.now() + 300000);
     await tx.orgSsoManagementFactorChallenge.create({ data: { tokenHash: hashAssuranceReference(token),
       browserHash: hashAssuranceReference(browser), clientDomain: input.config.domain, orgId: org.id,
@@ -62,7 +81,7 @@ export async function verifyManagementPersonalFactor(input: Scope & { challenge:
   const result = await db.$transaction(async tx => {
     await lockProductTeamPolicyShared(tx);
     const row = await tx.orgSsoManagementFactorChallenge.findUnique({ where: { tokenHash: hashAssuranceReference(input.challenge) } });
-    if (!row || !input.browser || row.browserHash !== hashAssuranceReference(input.browser) || row.consumedAt ||
+    if (!row || !input.browser || !equalAssuranceHash(row.browserHash, hashAssuranceReference(input.browser)) || row.consumedAt ||
       row.expiresAt <= new Date() || row.clientDomain !== input.config.domain || row.configUrl !== input.configUrl ||
       row.configFingerprint !== fingerprintClientConfig(input.config)) return null;
     let epochValid = true;
@@ -79,7 +98,7 @@ export async function verifyManagementPersonalFactor(input: Scope & { challenge:
       const org = await destination(input.config, row.orgId, tx);
       const user = await tx.user.findUnique({ where: { id: row.userId }, select: { twoFaEnabled: true, twoFaSecret: true } });
       if (org.ownerId !== row.userId || !user?.twoFaEnabled || !user.twoFaSecret ||
-        row.factorHash !== hashAssuranceReference(user.twoFaSecret)) return null;
+        !row.factorHash || !equalAssuranceHash(row.factorHash, hashAssuranceReference(user.twoFaSecret))) return null;
       await verifyTwoFactorForLogin({ userId: row.userId, code: input.code }, { prisma: tx });
       const context = Context.parse(row.context);
       const evidence = await recordIndependentAuthentication({ userId: row.userId, credentialEpoch: row.credentialEpoch,

@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import { AppError } from '../utils/errors.js';
+import { readBoundedResponseText } from './billing-ledger-http.service.js';
 
 export const SMS_FX_SOURCE = 'https://www.ecb.europa.eu/stats/eurofxref/eurofxref-daily.xml';
 export const SMS_FX_POLICY = 'ECB_REFERENCE_USD_PER_EUR_V1';
@@ -70,7 +71,7 @@ export async function readSmsFxEvidence(
       method: 'GET', redirect: 'error', signal: AbortSignal.timeout(15_000),
     });
     if (!response.ok) throw unavailable();
-    return parseSmsFxEvidence(await response.text(), now());
+    return parseSmsFxEvidence(await readBoundedResponseText(response, 100_000, unavailable), now());
   } catch {
     throw unavailable();
   }

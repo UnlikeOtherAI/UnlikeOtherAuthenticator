@@ -5,6 +5,7 @@ import { runInTransaction } from '../db/tenant-context.js';
 import { normalizeDomain } from '../utils/domain.js';
 import { AppError } from '../utils/errors.js';
 import { writeSignatureAdminAudit } from './signature-admin-audit.service.js';
+import { lockSignaturePolicyForDecision } from './signature-policy-lock.service.js';
 
 type SignaturePublicationPrisma = Pick<
   PrismaClient,
@@ -63,6 +64,9 @@ export async function publishAgreementVersion(
   const prisma = prismaClient(deps);
   const publishedAt = deps?.now?.() ?? new Date();
   return runInTransaction(prisma as unknown as PrismaClient, async (tx) => {
+    if (typeof (tx as { $executeRaw?: unknown }).$executeRaw === 'function') {
+      await lockSignaturePolicyForDecision(tx, domain);
+    }
     const agreement = await findAgreement(
       tx as unknown as SignaturePublicationPrisma,
       domain,
@@ -126,6 +130,9 @@ export async function withdrawAgreementVersion(
   const domain = normalizeDomain(params.domain);
   const prisma = prismaClient(deps);
   return runInTransaction(prisma as unknown as PrismaClient, async (tx) => {
+    if (typeof (tx as { $executeRaw?: unknown }).$executeRaw === 'function') {
+      await lockSignaturePolicyForDecision(tx, domain);
+    }
     const version = await findVersion(
       tx as unknown as SignaturePublicationPrisma,
       domain,

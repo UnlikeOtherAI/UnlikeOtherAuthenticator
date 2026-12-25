@@ -95,7 +95,8 @@ function verify(token: string, endpoint: BillingActorEndpoint = '/billing/v1/eff
   // Audience/signature cases use a product whose assurance cutover has not
   // happened. Supply that authority explicitly; never consult a developer DB.
   const prisma = { enterpriseProductReadiness: { findUnique: async () => null },
-    orgSsoPolicy: { findUnique: async () => null } } as unknown as PrismaClient;
+    orgSsoPolicy: { findUnique: async () => null },
+    user: { findFirst: async () => ({ id: 'usr_1' }) } } as unknown as PrismaClient;
   return verifyBillingActor({ token, credential, endpoint, request }, { now: () => 1_800_000_000, prisma });
 }
 

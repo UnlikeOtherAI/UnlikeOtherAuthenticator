@@ -108,8 +108,17 @@ export async function applyRecurringAddonWebhook(
       return;
     }
     if (['canceled', 'incomplete_expired'].includes(prepared.local.status)) return;
-    await tx.billingRecurringAddonSubscription.update({
-      where: { id: prepared.local.id },
+    // Pass the newly activated timestamp into `deactivation` so an already-canceled remote
+    // subscription also records `entitlementDeactivatedAt`, and guard against concurrent
+    // cancellation committed between prepare and apply.
+    const activatedLocal = { ...prepared.local, entitlementActivatedAt: prepared.eventAt };
+    await tx.billingRecurringAddonSubscription.updateMany({
+      where: {
+        id: prepared.local.id,
+        initialInvoicePaidAt: null,
+        status: { notIn: ['canceled', 'incomplete_expired'] },
+        entitlementDeactivatedAt: null,
+      },
       data: {
         ...subscriptionMutable(prepared.remote),
         initialInvoicePaidAt: prepared.eventAt,
@@ -117,7 +126,7 @@ export async function applyRecurringAddonWebhook(
         activationWebhookEventId: webhookEventId,
         entitlementActivatedAt: prepared.eventAt,
         entitlementDeactivatedAt: deactivation(
-          prepared.local,
+          activatedLocal,
           prepared.remote.status,
           prepared.eventAt,
         ),
@@ -151,9 +160,18 @@ export async function applyRecurringAddonWebhook(
     });
     return;
   }
-  if (['canceled', 'incomplete_expired'].includes(prepared.local.status)) return;
-  await tx.billingRecurringAddonSubscription.update({
-    where: { id: prepared.local.id },
+  if (
+    ['canceled', 'incomplete_expired'].includes(prepared.local.status) ||
+    prepared.local.entitlementDeactivatedAt
+  ) {
+    return;
+  }
+  await tx.billingRecurringAddonSubscription.updateMany({
+    where: {
+      id: prepared.local.id,
+      status: { notIn: ['canceled', 'incomplete_expired'] },
+      entitlementDeactivatedAt: null,
+    },
     data: {
       ...mutable,
       entitlementDeactivatedAt: deactivation(prepared.local, status, prepared.eventAt),

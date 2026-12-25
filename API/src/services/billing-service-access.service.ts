@@ -8,6 +8,7 @@ import { verifyBillingActor } from './billing-actor.service.js';
 import type { BillingActorEndpoint } from './billing-actor-audience.service.js';
 import type { VerifiedBillingAppKey } from './billing-app-key.service.js';
 import { normalizeBillingServiceIdentifier } from './billing-tariff.service.js';
+import { activeAuthorityUserWhere } from './organisation-team-authority.service.js';
 
 type AccessPrisma = Pick<PrismaClient, 'billingServiceAccess'>;
 
@@ -80,7 +81,7 @@ export async function confirmAuthenticatedDirectBillingServiceAccess(
     throw new AppError('FORBIDDEN', 403, 'BILLING_PRODUCT_MISMATCH');
   }
   const request = { ...params.request, product };
-  await (deps?.verifyActor ?? verifyBillingActor)({
+  const verifiedActor = await (deps?.verifyActor ?? verifyBillingActor)({
     token: params.actorToken,
     credential: params.credential,
     endpoint: params.endpoint,
@@ -95,7 +96,15 @@ export async function confirmAuthenticatedDirectBillingServiceAccess(
       if (issuer.protocol === 'https:' && issuer.pathname === '/' && !issuer.port && !issuer.search && !issuer.hash) {
         await assertProductParticipation(tx, request.userId, issuer.hostname);
       }
-      const [service, orgMember, team] = await Promise.all([
+      const [user, service, orgMember, team] = await Promise.all([
+        tx.user.findFirst({
+          where: {
+            ...activeAuthorityUserWhere(confirmedAt),
+            id: request.userId,
+            ...(typeof verifiedActor?.tv === 'number' ? { tokenVersion: verifiedActor.tv } : {}),
+          },
+          select: { id: true },
+        }),
         tx.billingService.findFirst({
           where: {
             id: params.credential.service.id,
@@ -117,6 +126,8 @@ export async function confirmAuthenticatedDirectBillingServiceAccess(
           where: {
             id: request.teamId,
             orgId: request.organisationId,
+            lifecycleStatus: 'ACTIVE',
+            org: { lifecycleStatus: 'ACTIVE' },
             members: {
               some: {
                 userId: request.userId,
@@ -127,7 +138,7 @@ export async function confirmAuthenticatedDirectBillingServiceAccess(
           select: { id: true },
         }),
       ]);
-      if (!service || orgMember?.status !== MembershipStatus.ACTIVE || !team) {
+      if (!user || !service || orgMember?.status !== MembershipStatus.ACTIVE || !team) {
         throw new AppError('FORBIDDEN', 403, 'BILLING_SUBJECT_NOT_ENTITLED');
       }
       await confirmDirectBillingServiceAccess(
