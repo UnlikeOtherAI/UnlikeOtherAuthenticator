@@ -27,10 +27,17 @@ export async function resumeProduct(tx: Prisma.TransactionClient, subject: strin
   const clientIds = { in: clients.map(c => c.clientId) };
   const refreshClientIds = { in: refreshClientIdCandidates(clients.map(c => c.clientId)) };
   const domain = { in: policy.domains };
+  const now = new Date();
   await tx.authorizationCode.deleteMany({ where: { userId: subject, OR: [{ domain }, { oauthClientId: clientIds }] } });
-  await tx.refreshToken.updateMany({ where: { userId: subject, OR: [{ domain }, { clientId: refreshClientIds }], revokedAt: null }, data: { revokedAt: new Date() } });
-  await tx.authenticationEvidence.updateMany({ where: { userId: subject, clientDomain: domain, revokedAt: null }, data: { revokedAt: new Date() } });
+  await tx.refreshToken.updateMany({ where: { userId: subject, OR: [{ domain }, { clientId: refreshClientIds }], revokedAt: null }, data: { revokedAt: now } });
+  await tx.authenticationEvidence.updateMany({ where: { userId: subject, clientDomain: domain, revokedAt: null }, data: { revokedAt: now } });
+  await tx.agentConnectionGrant.updateMany({ where: { subjectId: subject, sourceDomain: domain, revokedAt: null }, data: { revokedAt: now } });
+  await tx.salesResearchJobGrant.updateMany({ where: { subjectId: subject, sourceDomain: domain, revokedAt: null }, data: { revokedAt: now } });
+  await tx.billingJobComputeRenewal.updateMany({
+    where: { subjectId: subject, revokedAt: null, OR: [{ identityDomain: domain }, { originSourceDomain: domain }] },
+    data: { revokedAt: now },
+  });
   await tx.verificationToken.deleteMany({ where: { userId: subject, domain, type: { not: 'ACCOUNT_DELETION' } } });
-  await tx.productErasureJob.update({ where: { id: job.id }, data: { subject: 'closed:' + job.id, rejoinedSubject: subject, rejoinedAt: new Date(), requestedContainer: Prisma.DbNull, impact: {} } });
+  await tx.productErasureJob.update({ where: { id: job.id }, data: { subject: 'closed:' + job.id, rejoinedSubject: subject, rejoinedAt: now, requestedContainer: Prisma.DbNull, impact: {} } });
   return { receipt: job.id, complete: true };
 }

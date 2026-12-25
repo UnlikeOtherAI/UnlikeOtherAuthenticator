@@ -29,7 +29,7 @@ async function namespace(domain: string, prisma: HostnamePrisma) {
 async function addressableOrg(domain: string, selector: { id: string } | { slug: string }, prisma: HostnamePrisma) {
   const scope = await namespace(domain, prisma);
   if ('domain' in scope) return prisma.organisation.findFirst({
-    where: { ...scope, ...selector }, select: orgSelect,
+    where: { ...scope, ...selector, lifecycleStatus: 'ACTIVE' }, select: orgSelect,
   });
   const where: Prisma.OrganisationWhereInput = { lifecycleStatus: 'ACTIVE' };
   const selected = 'id' in selector ? await prisma.organisation.findFirst({

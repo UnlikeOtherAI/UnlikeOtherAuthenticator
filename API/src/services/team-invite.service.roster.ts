@@ -95,7 +95,7 @@ export async function resolveMemberManagementTeamScope(
     where: {
       userId: params.actorUserId,
       status: 'ACTIVE',
-      team: { orgId: org.id },
+      team: { orgId: org.id, lifecycleStatus: 'ACTIVE' },
     },
     select: { teamId: true, teamRole: true },
   });
@@ -154,6 +154,7 @@ export async function listInvitationTargets(
     : undefined;
   const where = {
     orgId: scope.org.id,
+    lifecycleStatus: 'ACTIVE' as const,
     ...(scope.teamIds === null ? {} : { id: { in: scope.teamIds } }),
   };
   const [rows, total] = await Promise.all([
@@ -246,7 +247,7 @@ export async function listPendingInvitations(
   const direction = params.direction ?? 'forward';
   if (requestedTeamId) {
     const exists = await prisma.team.findFirst({
-      where: { id: requestedTeamId, orgId: scope.org.id },
+      where: { id: requestedTeamId, orgId: scope.org.id, lifecycleStatus: 'ACTIVE' },
       select: { id: true },
     });
     if (!exists) throw new AppError('NOT_FOUND', 404);
@@ -258,6 +259,7 @@ export async function listPendingInvitations(
   const where = {
     ...ACTIONABLE_TEAM_INVITE_WHERE,
     orgId: scope.org.id,
+    team: { lifecycleStatus: 'ACTIVE' as const },
     ...(requestedTeamId
       ? { teamId: requestedTeamId }
       : scope.teamIds === null

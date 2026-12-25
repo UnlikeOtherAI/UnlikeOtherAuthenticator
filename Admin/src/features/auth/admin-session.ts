@@ -7,6 +7,7 @@ import {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
   type PropsWithChildren,
 } from 'react';
@@ -40,18 +41,26 @@ type AdminSessionContextValue = {
 
 const AdminSessionContext = createContext<AdminSessionContextValue | null>(null);
 
-export function AdminSessionProvider({ children }: PropsWithChildren) {
+export function AdminSessionProvider({
+  children,
+  onSessionCleared,
+}: PropsWithChildren<{ onSessionCleared?: () => void }>) {
   const [adminUser, setAdminUser] = useState<AdminUser | null>(() =>
     adminEnv.bypassAuth ? { email: 'admin@system.local', role: 'superuser' } : null,
   );
   const [isLoading, setIsLoading] = useState(() => !adminEnv.bypassAuth && Boolean(readStoredAdminSession()));
   const [sessionExpired, setSessionExpired] = useState(false);
+  const onSessionClearedRef = useRef(onSessionCleared);
+  useEffect(() => {
+    onSessionClearedRef.current = onSessionCleared;
+  }, [onSessionCleared]);
 
   useEffect(() => {
     if (adminEnv.bypassAuth || !adminUser) return;
     const stored = readStoredAdminSession();
     if (!stored) {
       clearStoredAdminSession();
+      onSessionClearedRef.current?.();
       setAdminUser(null);
       setSessionExpired(true);
       return;
@@ -60,6 +69,7 @@ export function AdminSessionProvider({ children }: PropsWithChildren) {
     const timer = window.setTimeout(() => {
       if (readAdminAccessToken() !== stored.accessToken && readStoredAdminSession()) return;
       clearStoredAdminSession();
+      onSessionClearedRef.current?.();
       setAdminUser(null);
       setSessionExpired(true);
     }, msUntilExpiry);
@@ -72,6 +82,7 @@ export function AdminSessionProvider({ children }: PropsWithChildren) {
       const currentToken = readAdminAccessToken();
       if (!currentToken || currentToken !== failedAccessToken) return;
       clearStoredAdminSession();
+      onSessionClearedRef.current?.();
       setAdminUser(null);
       setSessionExpired(true);
     });
@@ -96,6 +107,7 @@ export function AdminSessionProvider({ children }: PropsWithChildren) {
       .catch(() => {
         if (cancelled) return;
         clearStoredAdminSession();
+        onSessionClearedRef.current?.();
         setAdminUser(null);
         setIsLoading(false);
       });
@@ -121,6 +133,7 @@ export function AdminSessionProvider({ children }: PropsWithChildren) {
       clearFailedSignIn() {
         clearStoredAdminSession();
         setSessionExpired(false);
+        onSessionClearedRef.current?.();
         setAdminUser(null);
       },
       async signOut() {
@@ -133,6 +146,7 @@ export function AdminSessionProvider({ children }: PropsWithChildren) {
         }
         clearStoredAdminSession();
         setSessionExpired(false);
+        onSessionClearedRef.current?.();
         setAdminUser(null);
       },
     }),

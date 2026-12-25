@@ -23,7 +23,7 @@ export async function declineRecipientTeamInvite(
     throw new AppError('BAD_REQUEST', 400);
   }
   await assertEntryTeam(config, invite, tx);
-  await declineTeamInviteForUser({ prisma: tx, teamInviteId: inviteId, userId, config, now });
+  await declineTeamInviteForUser({ prisma: tx, teamInviteId: inviteId, userId, config, now, skipOrgReach: true });
   await tx.verificationToken.updateMany({
     where: { teamInviteId: inviteId, usedAt: null }, data: { usedAt: now },
   });

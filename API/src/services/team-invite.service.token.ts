@@ -39,8 +39,8 @@ type InviteTokenRow = {
     revokedAt: Date | null;
     expiresAt: Date | null;
     approvalStatus: string;
-    team: { name: string };
-    org: { name: string };
+    team: { name: string; lifecycleStatus?: string };
+    org: { name: string; lifecycleStatus?: string };
   };
 };
 
@@ -72,7 +72,9 @@ function assertInviteTokenStructure(params: {
   if (
     params.row.teamInvite.revokedAt ||
     params.row.teamInvite.acceptedAt ||
-    params.row.teamInvite.declinedAt
+    params.row.teamInvite.declinedAt ||
+    (params.row.teamInvite.team.lifecycleStatus && params.row.teamInvite.team.lifecycleStatus !== 'ACTIVE') ||
+    (params.row.teamInvite.org.lifecycleStatus && params.row.teamInvite.org.lifecycleStatus !== 'ACTIVE')
   ) {
     return invalidInvite();
   }
@@ -128,8 +130,8 @@ async function findInviteToken(params: {
           revokedAt: true,
           expiresAt: true,
           approvalStatus: true,
-          team: { select: { name: true } },
-          org: { select: { name: true } },
+          team: { select: { name: true, lifecycleStatus: true } },
+          org: { select: { name: true, lifecycleStatus: true } },
         },
       },
     },

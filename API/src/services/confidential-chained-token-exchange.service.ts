@@ -431,9 +431,16 @@ export async function exchangeConfidentialChainedAccessToken(
     { subjectToken: params.subjectToken, callerAudience, issuer },
     deps,
   );
-  // A job token may be used only by its resource-bound job-compute contract.
-  // Dropping the binding here would turn it into general human AI authority.
-  if (subject.job_compute !== undefined) throw invalidDelegation();
+  // Job, agent-connection, and job-authorization tokens may be used only under their
+  // dedicated grant contracts. Dropping those bindings here would launder them into
+  // general interactive human authority and bypass grant revocation.
+  if (
+    subject.job_compute !== undefined ||
+    subject.agent_connection !== undefined ||
+    subject.job_authorization !== undefined
+  ) {
+    throw invalidDelegation();
+  }
   (deps.consumeSubjectRateLimit ?? consumeChainedSubjectExchange)(`${callerDomain}:${subject.sub}`);
 
   return runInTransaction(prisma, async (tx) => {

@@ -1,4 +1,5 @@
 import { requireIdentityEmail } from './entity-lifecycle.service.js';
+import { activeAuthorityUserWhere } from './organisation-team-authority.service.js';
 import type { ClientConfig } from './config.service.js';
 
 import { getPrisma } from '../db/prisma.js';
@@ -40,6 +41,8 @@ async function listNotificationRecipients(params: {
   const rows = await params.prisma.orgMember.findMany({
     where: {
       orgId: params.orgId,
+      status: 'ACTIVE',
+      user: activeAuthorityUserWhere(),
       role: {
         in: params.roles,
       },
@@ -55,7 +58,8 @@ async function listNotificationRecipients(params: {
 
   const emails = new Set<string>();
   for (const row of rows) {
-    const email = requireIdentityEmail(row.user.email).trim().toLowerCase();
+    if (!row.user.email) continue;
+    const email = row.user.email.trim().toLowerCase();
     if (email) emails.add(email);
   }
 

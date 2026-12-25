@@ -27,6 +27,7 @@ import {
   type OrgAuditTargetType,
 } from './org-audit-log.service.js';
 import {
+  GUEST_ROLE,
   configRoleHoldsCapability,
   resolveOrgRoleVocabulary,
   type UoaCapability,
@@ -54,6 +55,8 @@ type OrgServiceDeps = {
    * the same transaction as team creation and code issuance.
    */
   auditPrisma?: OrgAuditLogPrisma;
+  /** Optional post-transaction hook for callers whose tenant tx cannot satisfy org_audit_log RLS yet (e.g. org creation). */
+  deferAudit?: (write: () => Promise<void>) => void;
 };
 
 export type CursorList<T> = {
@@ -209,8 +212,13 @@ export function ensureOrgName(name: string): string {
   return trimmed;
 }
 
+/**
+ * Validate an org role a caller asked to write. `guest` is refused: the org role of a guest is
+ * written only by guest-invitation acceptance, and leaves only when a full team membership raises
+ * it (`guest-membership.ts`) — never by a role editor, an add-member call or an ownership transfer.
+ */
 export function ensureOrgRole(role: string, allowedRoles: string[]): void {
-  if (!allowedRoles.includes(role)) {
+  if (role === GUEST_ROLE || !allowedRoles.includes(role)) {
     throw new AppError('BAD_REQUEST', 400);
   }
 }
@@ -309,9 +317,10 @@ export function deriveSlugWithValidation(
   prisma: Pick<OrgServicePrisma, '$queryRaw'>,
   name: string,
   existingSlugToIgnore?: string,
+  reservedLabels?: Iterable<string>,
 ): Promise<string> {
   const base = deriveSlugBase(name, { fallback: ORG_SLUG_FALLBACK });
-  return resolveUniqueSlugWithCollisionRetries(domain, prisma, base, existingSlugToIgnore);
+  return resolveUniqueSlugWithCollisionRetries(domain, prisma, base, existingSlugToIgnore, reservedLabels);
 }
 
 /**
@@ -323,11 +332,13 @@ export function deriveAvailableOrgSlug(params: {
   domain: string;
   prisma: Pick<OrgServicePrisma, '$queryRaw'>;
   name: string;
+  reservedLabels?: Iterable<string>;
 }): Promise<string> {
   return ensureAvailableOrgSlug({
     domain: params.domain,
     prisma: params.prisma,
     slug: deriveSlugBase(params.name, { fallback: ORG_SLUG_FALLBACK }),
+    reservedLabels: params.reservedLabels,
   });
 }
 
@@ -442,15 +453,7 @@ export async function auditOrg(
       deps,
     );
   } catch (err) {
-    // The mutation has already committed, so throwing here would report failure
-    // for work that actually happened — worse than a missing audit row. But a
-    // silent `catch {}` also makes "no audit row" indistinguishable from "no
-    // mutation", which is exactly the wrong answer for an authentication
-    // service. Log loudly and distinctly instead, so a dropped row is
-    // greppable and alertable rather than invisible.
-    //
-    // In backend mode this row is the ONLY record of the verified backend actor,
-    // so treat a failure here as an operational incident, not noise.
+    // Log dropped/failed audits loudly; in backend mode this row is the only actor provenance.
     try {
       getAppLogger().error(
         {
@@ -471,10 +474,12 @@ export async function auditOrg(
         'org_audit_log_write_failed',
       );
     } catch {
-      // `getAppLogger` throws when there is no running server to log through —
-      // a unit test or a CLI entry point. There is no operator to alert in that
-      // case, and the audit row is not the artefact under test.
+      // `getAppLogger` is uninitialized in unit tests / CLI invocations.
     }
+    // Injected `deps.prisma` runs inside the caller's live transaction: a DB error aborts the
+    // transaction block (25P02), so propagate to roll back cleanly. Keep best-effort swallowing
+    // strictly for independent post-commit writes through the global admin client.
+    if (deps?.prisma) throw err;
   }
 }
 

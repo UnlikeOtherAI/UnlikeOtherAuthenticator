@@ -474,6 +474,10 @@ model User {
   accountRenewalRequest                 AccountRenewalRequest?
   accountDeletionRequestedAt           DateTime?                                 @map("account_deletion_requested_at")
   deeptestNessieInferenceAllowed        Boolean                                   @default(false) @map("deeptest_nessie_inference_allowed")
+  identityVerification                  UserIdentityVerification?
+  organisationContractSignatures        OrganisationContractSignature[]           @relation("OrganisationContractSigner")
+  organisationContractSignRequestsSent  OrganisationContractSignRequest[]         @relation("OrganisationContractRequestAuthor")
+  organisationContractSignRequestsRecv  OrganisationContractSignRequest[]         @relation("OrganisationContractRequestTarget")
   createdAt                            DateTime                                  @default(now()) @map("created_at")
   billingStripeCheckouts               BillingStripeCheckoutSession[]
   billingServiceAccesses               BillingServiceAccess[]
@@ -1405,6 +1409,8 @@ model Organisation {
   memberInvites       String       @default("allowed") @map("member_invites")
   // Optional absolute lifetime for agent connection grants, in days from issue. Null: idle expiry only.
   agentConnectionMaxDays Int?     @map("agent_connection_max_days")
+  contractSignatures      OrganisationContractSignature[]
+  contractSignRequests    OrganisationContractSignRequest[]
   createdAt           DateTime     @default(now()) @map("created_at")
   updatedAt           DateTime     @updatedAt @map("updated_at")
 
@@ -1727,7 +1733,14 @@ model TeamMember {
   teamRole        String           @default("member") @map("team_role") // "owner" | "admin" | "member"
   status          MembershipStatus @default(ACTIVE) // lifecycle (design §4.1)
   statusChangedAt DateTime?        @map("status_changed_at")
-  isGuest         Boolean          @default(false) @map("is_guest") // design §4.8 — dormant until guests ship
+  // design §4.8 reserved this flag; guests shipped as the fixed `guest` team role instead
+  // (role-grants.ts GUEST_ROLE), so the column stays unused.
+  isGuest         Boolean          @default(false) @map("is_guest")
+  // The product (client domain) a `guest` row belongs to: the issuer of the invitation that granted
+  // it. Only that product sees the membership (guest-membership.ts); a guest row without one, from
+  // before migration 20261220230000_guest_issuing_product, is visible to no product. Ignored on
+  // every other role.
+  guestDomain     String?          @map("guest_domain")
   createdAt       DateTime         @default(now()) @map("created_at")
   updatedAt       DateTime         @updatedAt @map("updated_at")
 
@@ -1762,6 +1775,12 @@ model TeamInvite {
   teamRole          String               @default("member") @map("team_role")
   orgRole           String?              @map("org_role")
   expectedUserKey   String?              @map("expected_user_key")
+  // Opaque reference from the inviting product (migration 20261220190000_team_guest_role).
+  clientReference   String?              @map("client_reference")
+  // The product (client domain) that created the invitation. Only that product offers a guest
+  // invitation and sees the membership it grants (guest-membership.ts); NULL on invitations created
+  // before migration 20261220230000_guest_issuing_product.
+  issuerDomain      String?              @map("issuer_domain")
   redirectUrl       String?              @map("redirect_url")
   invitedByUserId   String?              @map("invited_by_user_id")
   invitedByName     String?              @map("invited_by_name") @db.VarChar(120)
@@ -1775,6 +1794,7 @@ model TeamInvite {
   // row); REVOKED = explicitly cancelled via DELETE .../invitations/:inviteId. Nullable only
   // because unresolved invites have no reason yet; a set `revokedAt` always carries one.
   revokedReason     InviteRevokedReason? @map("revoked_reason")
+  identityErasedAt  DateTime?            @map("identity_erased_at") @db.Timestamptz(3)
   openedAt          DateTime?            @map("opened_at")
   openCount         Int                  @default(0) @map("open_count")
   lastSentAt        DateTime             @map("last_sent_at")
@@ -6616,4 +6636,63 @@ model ProductErasureReceipt {
   @@id([jobId, domainId])
   @@index([domainId, acknowledgedAt])
   @@map("product_erasure_receipts")
+}
+
+model UserIdentityVerification {
+  userId                      String    @id @map("user_id")
+  status                      String    @default("none") @db.VarChar(24)
+  refusalReason               String?   @map("refusal_reason") @db.VarChar(32)
+  verifiedName                String?   @map("verified_name") @db.VarChar(200)
+  verifiedAt                  DateTime? @map("verified_at")
+  stripeVerificationSessionId String?   @unique @map("stripe_verification_session_id") @db.VarChar(128)
+  stripeLivemode              Boolean   @default(false) @map("stripe_livemode")
+  lastErrorCode               String?   @map("last_error_code") @db.VarChar(128)
+  createdAt                   DateTime  @default(now()) @map("created_at")
+  updatedAt                   DateTime  @updatedAt @map("updated_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([status])
+  @@map("user_identity_verifications")
+}
+
+model OrganisationContractSignature {
+  id                    String    @id @default(cuid())
+  orgId                 String    @map("org_id")
+  contractKey           String    @map("contract_key") @db.VarChar(80)
+  contractVersion       String    @map("contract_version") @db.VarChar(40)
+  documentSha256        String    @map("document_sha256") @db.VarChar(64)
+  signedByUserId        String    @map("signed_by_user_id")
+  signerRole            String    @map("signer_role") @db.VarChar(120)
+  authorityDeclared     Boolean   @default(true) @map("authority_declared")
+  scopeDeclared         Boolean   @default(true) @map("scope_declared")
+  signerVerifiedAt      DateTime  @map("signer_verified_at")
+  verificationReference String    @unique @map("verification_reference") @db.VarChar(64)
+  signedAt              DateTime  @default(now()) @map("signed_at")
+  revokedAt             DateTime? @map("revoked_at")
+  revokedByUserId       String?   @map("revoked_by_user_id")
+
+  org      Organisation @relation(fields: [orgId], references: [id], onDelete: Cascade)
+  signedBy User         @relation("OrganisationContractSigner", fields: [signedByUserId], references: [id], onDelete: Restrict)
+
+  @@index([orgId, contractKey, contractVersion])
+  @@index([signedByUserId])
+  @@map("organisation_contract_signatures")
+}
+
+model OrganisationContractSignRequest {
+  id                String    @id @default(cuid())
+  orgId             String    @map("org_id")
+  contractKey       String    @map("contract_key") @db.VarChar(80)
+  requestedByUserId String    @map("requested_by_user_id")
+  requestedToUserId String    @map("requested_to_user_id")
+  requestedAt       DateTime  @default(now()) @map("requested_at")
+  resolvedAt        DateTime? @map("resolved_at")
+
+  org         Organisation @relation(fields: [orgId], references: [id], onDelete: Cascade)
+  requestedBy User         @relation("OrganisationContractRequestAuthor", fields: [requestedByUserId], references: [id], onDelete: Cascade)
+  requestedTo User         @relation("OrganisationContractRequestTarget", fields: [requestedToUserId], references: [id], onDelete: Cascade)
+
+  @@index([orgId, contractKey, resolvedAt])
+  @@map("organisation_contract_sign_requests")
 }

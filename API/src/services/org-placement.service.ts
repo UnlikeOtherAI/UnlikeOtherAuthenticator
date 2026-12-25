@@ -120,6 +120,7 @@ async function autoCreatePersonalOrgForUser(params: {
   userId: string;
   email: string;
   domain: string;
+  reservedLabels?: Iterable<string>;
   prisma: OrgPlacementPrisma;
   logError: OrgPlacementLogger;
 }): Promise<RegistrationOrgPlacementResult> {
@@ -145,7 +146,7 @@ async function autoCreatePersonalOrgForUser(params: {
           return null;
         }
 
-        const slug = await deriveSlugWithValidation(params.domain, txClient, orgName);
+        const slug = await deriveSlugWithValidation(params.domain, txClient, orgName, undefined, params.reservedLabels);
 
         const org = await txClient.organisation.create({
           data: {
@@ -166,6 +167,7 @@ async function autoCreatePersonalOrgForUser(params: {
               orgId: org.id,
               prisma: txClient,
               name: orgName,
+              reservedLabels: params.reservedLabels,
             }),
             isDefault: true,
           },
@@ -229,7 +231,7 @@ async function placeFromDomainMapping(params: {
   }
 
   const org = await params.prisma.organisation.findUnique({
-    where: { id: params.mapping.org_id },
+    where: { id: params.mapping.org_id, lifecycleStatus: 'ACTIVE' },
     select: { id: true, domain: true },
   });
   if (!org) {
@@ -259,6 +261,7 @@ async function placeFromDomainMapping(params: {
       where: {
         id: params.mapping.team_id,
         orgId: org.id,
+        lifecycleStatus: 'ACTIVE',
       },
       select: { id: true },
     });
@@ -281,6 +284,7 @@ async function placeFromDomainMapping(params: {
       where: {
         orgId: org.id,
         isDefault: true,
+        lifecycleStatus: 'ACTIVE',
       },
       select: { id: true },
     });
@@ -428,6 +432,7 @@ export async function placeUserInConfiguredOrganisation(
     userId: params.userId,
     email: params.email,
     domain,
+    reservedLabels: params.config.hostnames?.reserved_labels,
     prisma,
     logError,
   });

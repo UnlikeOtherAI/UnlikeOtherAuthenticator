@@ -1,4 +1,5 @@
 import { requireIdentityEmail } from './entity-lifecycle.service.js';
+import { productOrgMemberWhere, productTeamInviteWhere, productTeamMemberWhere } from './guest-membership.js';
 import type { PrismaClient } from '@prisma/client';
 
 import type { ClientConfig } from './config.service.js';
@@ -89,7 +90,8 @@ export async function buildFirstLoginBlock(
       where: {
         userId: params.userId,
         status: 'ACTIVE',
-        org: { domain },
+        org: { domain, lifecycleStatus: 'ACTIVE' },
+        AND: [productOrgMemberWhere(params.userId, domain)],
       },
       select: {
         orgId: true,
@@ -100,7 +102,17 @@ export async function buildFirstLoginBlock(
       where: {
         userId: params.userId,
         status: 'ACTIVE',
-        team: { org: { domain } },
+        AND: [productTeamMemberWhere(domain)],
+        team: {
+          lifecycleStatus: 'ACTIVE',
+          org: {
+            domain,
+            lifecycleStatus: 'ACTIVE',
+            members: {
+              some: { userId: params.userId, status: 'ACTIVE' },
+            },
+          },
+        },
       },
       select: {
         teamId: true,
@@ -110,18 +122,20 @@ export async function buildFirstLoginBlock(
     }),
     prisma.teamInvite.findMany({
       where: {
+        email: requireIdentityEmail(user.email),
+        // Task 3/4 (design §4.7): expired invites and invites awaiting member-invite approval are
+        // not yet real pending invites for the invitee — excluded from every pending-invite surface.
+        ...pendingInviteStatusWhere({ now }),
+        org: { domain, lifecycleStatus: 'ACTIVE' },
         AND: [
-          { email: requireIdentityEmail(user.email) },
+          productTeamInviteWhere(domain),
+          // A privileged invitation is bound to one identity; nobody else is told it exists.
           {
             OR: [
               { expectedUserKey: null },
               ...(user.userKey ? [{ expectedUserKey: user.userKey }] : []),
             ],
           },
-          { org: { domain } },
-          // Task 3/4 (design §4.7): expired invites and invites awaiting member-invite approval are
-          // not yet real pending invites for the invitee — excluded from every pending-invite surface.
-          pendingInviteStatusWhere({ now }),
         ],
       },
       select: {
@@ -153,15 +167,23 @@ export async function buildFirstLoginBlock(
       deps?.crossProductPrisma ?? (getAdminPrisma() as unknown as FirstLoginPrisma);
     [productOrgRows, productTeamRows] = await Promise.all([
       crossProductPrisma.orgMember.findMany({
-        where: { userId: params.userId, status: 'ACTIVE' },
+        where: {
+          userId: params.userId,
+          status: 'ACTIVE',
+          org: { lifecycleStatus: 'ACTIVE' },
+          AND: [productOrgMemberWhere(params.userId, domain)],
+        },
         select: { orgId: true, role: true },
       }),
       crossProductPrisma.teamMember.findMany({
         where: {
           userId: params.userId,
           status: 'ACTIVE',
+          AND: [productTeamMemberWhere(domain)],
           team: {
+            lifecycleStatus: 'ACTIVE',
             org: {
+              lifecycleStatus: 'ACTIVE',
               members: {
                 some: { userId: params.userId, status: 'ACTIVE' },
               },

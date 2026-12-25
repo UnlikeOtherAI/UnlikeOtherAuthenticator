@@ -5,6 +5,7 @@ import { getAdminAuthDomain } from '../config/env.js';
 import type { TenantContext } from '../db/tenant-context.js';
 import { normalizeDomain } from '../utils/domain.js';
 import { AppError } from '../utils/errors.js';
+import { admitAgentGrantAssertion } from './agent-connection-grant-policy.service.js';
 import { verifyDomainAuthToken } from './domain-secret.service.js';
 import { assertEntityAccess, isActiveUser } from './entity-lifecycle.service.js';
 import { lockProductTeamPolicyShared } from './product-team-policy-lock.service.js';
@@ -15,7 +16,7 @@ import {
 } from './refresh-session-lock.service.js';
 
 type EffectRequest = Pick<FastifyRequest, 'accessTokenClaims' | 'adminAccessTokenClaims' |
-  'orgBackendCaller' | 'domainAuthClientDomainId' | 'domainAuthClientId' | 'params' | 'body'>;
+  'orgBackendCaller' | 'domainAuthClientDomainId' | 'domainAuthClientId' | 'params' | 'body' | 'config'>;
 
 function field(value: unknown, key: string): string | undefined {
   if (!value || typeof value !== 'object') return undefined;
@@ -50,6 +51,8 @@ export async function assertTenantEffectAuthority(
       await lockRefreshSessionUser(id, { prisma: tx });
     }
   }
+  let verifiedOrgId: string | undefined;
+  let verifiedTeamId: string | undefined;
   if (claims) {
     const user = await adminDb.user.findUnique({ where: { id: claims.userId },
       select: { lifecycleStatus: true, accountExpiresAt: true, tokenVersion: true } });
@@ -66,6 +69,8 @@ export async function assertTenantEffectAuthority(
       const selectedOrg = claims.active?.orgId ?? claims.org?.org_id;
       await assertEntityAccess({ orgId: selectedOrg, teamId: claims.active?.teamId }, adminDb);
       if (selectedOrg) {
+        verifiedOrgId = selectedOrg;
+        if (claims.active?.teamId) verifiedTeamId = claims.active.teamId;
         const member = await adminDb.orgMember.findUnique({
           where: { orgId_userId: { orgId: selectedOrg, userId: claims.userId } },
           select: { status: true },
@@ -78,6 +83,17 @@ export async function assertTenantEffectAuthority(
           select: { id: true },
         });
         if (!member) deny();
+      }
+      if (claims.agentGrant?.id && selectedOrg && claims.active?.teamId) {
+        await admitAgentGrantAssertion({
+          handle: claims.agentGrant.id,
+          sourceDomain: normalizeDomain(context.domain),
+          subjectId: claims.userId,
+          orgId: selectedOrg,
+          teamId: claims.active.teamId,
+          tokenVersion: claims.tokenVersion,
+          twoFaEnabled: request.config?.['2fa_enabled'] === true,
+        }, adminDb);
       }
     }
   }
@@ -93,7 +109,16 @@ export async function assertTenantEffectAuthority(
       throw new AppError('NOT_FOUND', 404);
     }
   }
-  await assertEntityAccess({ orgId: context.orgId, teamId: field(request.params, 'teamId') }, adminDb);
+  const paramTeamId = field(request.params, 'teamId');
+  const alreadyVerifiedOrg = !context.orgId || context.orgId === verifiedOrgId;
+  const alreadyVerifiedTeam = !paramTeamId
+    || (paramTeamId === verifiedTeamId && Boolean(context.orgId) && context.orgId === verifiedOrgId);
+  if (!alreadyVerifiedOrg || !alreadyVerifiedTeam) {
+    await assertEntityAccess({
+      orgId: context.orgId,
+      teamId: alreadyVerifiedTeam ? null : paramTeamId,
+    }, adminDb);
+  }
 }
 
 function deny(): never { throw new AppError('UNAUTHORIZED', 401, 'AUTHENTICATION_FAILED'); }

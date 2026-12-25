@@ -28,7 +28,13 @@ import { prepareStripePaymentInvoice, persistStripePaymentInvoice }
   from './billing-stripe-payment-invoice-source.service.js';
 import { prepareStripePaymentAdjustment, persistStripePaymentAdjustment }
   from './billing-stripe-payment-adjustment-source.service.js';
-import { prepareRecurringAddonWebhook } from './billing-recurring-addon-webhook.service.js';
+import {
+  applyStripeIdentityWebhookEvent,
+  isStripeIdentityWebhookEvent,
+} from './kyc-verification.service.js';
+import {
+  prepareRecurringAddonWebhook,
+} from './billing-recurring-addon-webhook.service.js';
 import { applyRecurringAddonWebhook } from './billing-recurring-addon-webhook-apply.service.js';
 import {
   refreshStripeSubscriptionProjection,
@@ -233,6 +239,17 @@ export async function handleStripeWebhook(
   };
   if (await prisma.billingStripeWebhookEvent.findUnique({ where: eventKey })) {
     return { duplicate: true };
+  }
+  if (isStripeIdentityWebhookEvent(event.type)) {
+    return commitVerifiedStripeEvent({
+      event,
+      account,
+      prisma,
+      prepared: null,
+      applyAdditional: async (tx) => {
+        await applyStripeIdentityWebhookEvent(event, { prisma: tx });
+      },
+    });
   }
   const collectionEnabled = deps?.collectionEnabled ?? getEnv().STRIPE_BILLING_ENABLED;
   const recurringAddon = await prepareRecurringAddonWebhook(event, stripe, account, prisma);

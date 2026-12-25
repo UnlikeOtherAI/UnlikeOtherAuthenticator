@@ -6,7 +6,7 @@ import helmet from '@fastify/helmet';
 import multipart from '@fastify/multipart';
 import websocket from '@fastify/websocket';
 import rawBody from 'fastify-raw-body';
-import fastify, { type FastifyInstance } from 'fastify';
+import fastify, { type FastifyInstance, type FastifyServerOptions } from 'fastify';
 
 import {
   getEnv,
@@ -17,6 +17,10 @@ import {
 } from './config/env.js';
 import { resolveTrustProxy } from './config/trust-proxy.js';
 import { connectPrisma, disconnectPrisma } from './db/prisma.js';
+import {
+  HTTP_CONNECTION_TIMEOUT_MS,
+  HTTP_REQUEST_TIMEOUT_MS,
+} from './db/transaction-timeouts.js';
 import { registerErrorHandler } from './middleware/error-handler.js';
 import { registerProductApiBulkhead } from './middleware/product-api-bulkhead.js';
 import tenantContextPlugin from './plugins/tenant-context.plugin.js';
@@ -41,7 +45,12 @@ import { pruneEnterpriseRevocations } from './services/org-sso-revocation.servic
 import { startProductDeletionNotices } from './services/product-erasure-notification.service.js';
 import { startEnterpriseMaintenance } from './services/enterprise-maintenance.service.js';
 
-export async function createApp(): Promise<FastifyInstance> {
+export type CreateAppOptions = {
+  /** Optional Fastify logger override (for capturing logs in tests). */
+  logger?: FastifyServerOptions['logger'];
+};
+
+export async function createApp(options?: CreateAppOptions): Promise<FastifyInstance> {
   const env = getEnv();
   if (isTariffSnapshotJwksEnabled(env)) {
     await preloadTariffSnapshotSigningKey();
@@ -58,16 +67,18 @@ export async function createApp(): Promise<FastifyInstance> {
     // is the signed config JWT (capped to 64 KiB at the fetch layer). Per-route
     // `bodyLimit` overrides exist where larger bodies are legitimate (e.g. `/email/send`).
     bodyLimit: 64 * 1024,
-    requestTimeout: 30_000,
+    requestTimeout: HTTP_REQUEST_TIMEOUT_MS,
     keepAliveTimeout: 5_000,
-    connectionTimeout: 10_000,
+    connectionTimeout: HTTP_CONNECTION_TIMEOUT_MS,
     // Never log bearer tokens or other secrets. Additionally, avoid automatic request
     // logging to prevent sensitive query params (like config_url) from being persisted.
     disableRequestLogging: true,
     logger:
-      env.NODE_ENV === 'test'
-        ? false
-        : {
+      options?.logger !== undefined
+        ? options.logger
+        : env.NODE_ENV === 'test'
+          ? false
+          : {
             level: env.LOG_LEVEL,
             redact: {
               paths: [
@@ -81,6 +92,7 @@ export async function createApp(): Promise<FastifyInstance> {
                 'req.headers["x-ledger-app-key"]',
                 'req.headers["x-uoa-service-assertion"]',
                 'req.headers["stripe-signature"]',
+                'req.headers["x-auth-token"]',
                 // Redact common token-like keys if we ever log structured objects containing them.
                 'authorization',
                 'headers.authorization',
@@ -92,6 +104,7 @@ export async function createApp(): Promise<FastifyInstance> {
                 'headers["x-ledger-app-key"]',
                 'headers["x-uoa-service-assertion"]',
                 'headers["stripe-signature"]',
+                'headers["x-auth-token"]',
                 'token',
                 'code',
                 'access_token',
@@ -135,6 +148,16 @@ export async function createApp(): Promise<FastifyInstance> {
                 'STRIPE_WEBHOOK_SECRET',
                 'LEDGER_BILLING_APP_KEY',
                 'UOA_BILLING_ASSERTION_SIGNING_PRIVATE_JWK',
+                'SCW_SECRET_ACCESS_KEY',
+                'SCW_ACCESS_KEY_ID',
+                'ENTERPRISE_SSO_KEYRING',
+                'ADMIN_ACCESS_TOKEN_SECRET',
+                'USER_ACCESS_TOKEN_PRIVATE_JWK',
+                'TARIFF_SNAPSHOT_PRIVATE_JWK',
+                'SIGNATURE_EVIDENCE_PRIVATE_JWK',
+                'MCP_OAUTH_ACCESS_TOKEN_PRIVATE_JWK',
+                'BILLING_SMS_TWILIO_API_KEY_SECRET',
+                'OPENAI_API_KEY',
                 'req.body.password',
                 'req.body.passwordHash',
                 'req.body.code',
@@ -205,8 +228,9 @@ export async function createApp(): Promise<FastifyInstance> {
   // (The `cspNonce` reply decorator itself is registered by @fastify/helmet below.)
   // Helmet's onRequest hooks run AFTER this one (it is registered below), so the nonce
   // already exists when helmet applies the CSP headers.
-  app.addHook('onRequest', async (_request, reply) => {
+  app.addHook('onRequest', (_request, reply, done) => {
     reply.cspNonce = { script: randomBytes(16).toString('hex'), style: '' };
+    done();
   });
 
   await app.register(helmet, {
@@ -246,7 +270,7 @@ export async function createApp(): Promise<FastifyInstance> {
   // nonce now that the value exists. Only script-src is touched — style-src keeps
   // 'unsafe-inline' and gets NO nonce, since a nonce in the same directive would make
   // browsers ignore 'unsafe-inline' and block the server-rendered inline styles.
-  app.addHook('onRequest', async (_request, reply) => {
+  app.addHook('onRequest', (_request, reply, done) => {
     const csp = reply.getHeader('content-security-policy');
     const nonce = reply.cspNonce?.script;
     if (typeof csp === 'string' && nonce) {
@@ -255,6 +279,7 @@ export async function createApp(): Promise<FastifyInstance> {
         csp.replace("script-src 'self'", `script-src 'self' 'nonce-${nonce}'`),
       );
     }
+    done();
   });
 
   if (env.DATABASE_URL) {

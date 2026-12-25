@@ -1,4 +1,6 @@
 import { requireIdentityEmail } from './entity-lifecycle.service.js';
+import { productTeamMemberWhere } from './guest-membership.js';
+import { GUEST_ROLE } from './role-grants.js';
 import { organisationManagedTeams } from './organisation-team-authority.service.js';
 import type { PrismaClient } from '@prisma/client';
 
@@ -36,6 +38,13 @@ export type TeamEntry = {
   /** Public, always-resolving team image: uploaded → proxied iconUrl → generated. */
   avatarImageUrl: string;
   role: string;
+  /**
+   * Present only when `role` is `guest`: the accepted invitation that made this guest standing —
+   * the latest one this person accepted into the team. `inviteId` changes whenever the standing
+   * does (removed, then invited again), and `clientReference` is the inviting product's own
+   * reference for that invitation, or null when it gave none.
+   */
+  guestInvitation?: { inviteId: string; clientReference: string | null } | null;
   // Most recent session opened for this team (max(createdAt) of the caller's scoped refresh
   // tokens); null when no scoped session was ever opened (e.g. pre-chooser sessions, which carry a
   // null teamId, or a team never actually signed into).
@@ -123,6 +132,7 @@ export async function buildSidebarTeams(
     where: {
       userId: params.userId,
       status: 'ACTIVE',
+      AND: [productTeamMemberWhere(params.domain)],
       team: { lifecycleStatus: 'ACTIVE', org: { domain: params.domain, lifecycleStatus: 'ACTIVE',
         members: { some: { userId: params.userId, status: 'ACTIVE' } } } },
     },
@@ -148,6 +158,7 @@ export async function buildSidebarTeams(
         where: {
           userId: params.userId,
           status: 'ACTIVE',
+          AND: [productTeamMemberWhere(params.domain)],
           team: { lifecycleStatus: 'ACTIVE', org: { lifecycleStatus: 'ACTIVE',
             members: { some: { userId: params.userId, status: 'ACTIVE' } } } },
         },
@@ -197,6 +208,13 @@ export async function buildSidebarTeams(
     }
   }
 
+  const guestInvitations = await latestAcceptedGuestInvitations(prisma, {
+    userId: params.userId,
+    teamIds: directoryMemberships
+      .filter((membership) => membership.teamRole === GUEST_ROLE)
+      .map((membership) => membership.teamId),
+  });
+
   const avatarBaseUrl = avatarImageBaseUrl();
   const entries: TeamEntry[] = directoryMemberships.map((membership) => ({
     teamId: membership.teamId,
@@ -212,10 +230,31 @@ export async function buildSidebarTeams(
       updatedAt: membership.team.updatedAt,
     }),
     role: membership.teamRole,
+    ...(membership.teamRole === GUEST_ROLE
+      ? { guestInvitation: guestInvitations.get(membership.teamId) ?? null }
+      : {}),
     lastLoginAt: lastLoginByTeam.get(membership.teamId) ?? null,
   }));
 
   return entries.sort(compareTeamEntries);
+}
+
+/** For each guest team: the newest invitation this person accepted into it. */
+async function latestAcceptedGuestInvitations(
+  prisma: TeamDirectoryPrisma,
+  params: { userId: string; teamIds: string[] },
+): Promise<Map<string, { inviteId: string; clientReference: string | null }>> {
+  const latest = new Map<string, { inviteId: string; clientReference: string | null }>();
+  if (params.teamIds.length === 0) return latest;
+  const rows = await prisma.teamInvite.findMany({
+    where: { teamId: { in: params.teamIds }, acceptedUserId: params.userId, acceptedAt: { not: null } },
+    orderBy: [{ acceptedAt: 'desc' }, { id: 'desc' }],
+    select: { id: true, teamId: true, clientReference: true },
+  });
+  for (const row of rows) {
+    if (!latest.has(row.teamId)) latest.set(row.teamId, { inviteId: row.id, clientReference: row.clientReference });
+  }
+  return latest;
 }
 
 /**

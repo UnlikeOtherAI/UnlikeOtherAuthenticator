@@ -1,5 +1,9 @@
 import type { PrismaClient } from '@prisma/client';
 
+import { LEASE_MAX_WAIT_MS, LEASE_TIMEOUT_MS } from './transaction-timeouts.js';
+
+export { LEASE_MAX_WAIT_MS, LEASE_TIMEOUT_MS };
+
 export type AdminConnectionLease = {
   /** Transaction client pinned to the leased admin connection. */
   readonly db: PrismaClient;
@@ -7,8 +11,10 @@ export type AdminConnectionLease = {
   release(): Promise<void>;
 };
 
-/** The tenant transaction's 5 s budget used to bound this checkout, so the lease keeps it. */
-const LEASE_MAX_WAIT_MS = 5_000;
+export type LeaseAdminConnectionOptions = {
+  maxWait?: number;
+  timeout?: number;
+};
 
 /**
  * Check out one admin-pool connection now and hold it until `release()`.
@@ -24,9 +30,15 @@ const LEASE_MAX_WAIT_MS = 5_000;
  *
  * The lease is an interactive transaction that runs only the caller's plain reads, so it holds no
  * lock of its own; READ COMMITTED gives each read the latest committed state, exactly as the
- * global client did. Prisma's default 5 s `timeout` bounds the hold.
+ * global client did. `LEASE_TIMEOUT_MS` bounds the hold strictly above the tenant transaction's
+ * full wait + execution budget.
  */
-export function leaseAdminConnection(adminDb: PrismaClient): Promise<AdminConnectionLease> {
+export function leaseAdminConnection(
+  adminDb: PrismaClient,
+  options?: LeaseAdminConnectionOptions,
+): Promise<AdminConnectionLease> {
+  const maxWait = options?.maxWait ?? LEASE_MAX_WAIT_MS;
+  const timeout = options?.timeout ?? LEASE_TIMEOUT_MS;
   return new Promise((resolveLease, rejectLease) => {
     let finish!: () => void;
     const finished = new Promise<void>((done) => { finish = done; });
@@ -37,11 +49,14 @@ export function leaseAdminConnection(adminDb: PrismaClient): Promise<AdminConnec
       // A lease that expired after its reads completed has nothing left to report.
       await settled.catch(() => undefined);
     };
-    settled = adminDb.$transaction(async (tx) => {
-      leased = true;
-      resolveLease({ db: tx as unknown as PrismaClient, release });
-      await finished;
-    }, { maxWait: LEASE_MAX_WAIT_MS });
+    settled = adminDb.$transaction(
+      async (tx) => {
+        leased = true;
+        resolveLease({ db: tx as unknown as PrismaClient, release });
+        await finished;
+      },
+      { maxWait, timeout },
+    );
     settled.catch((error: unknown) => {
       if (!leased) rejectLease(error);
     });

@@ -10,6 +10,8 @@ import { billingActorAudience, type BillingActorEndpoint } from './billing-actor
 import { importClientJwkKey, jwkToPublic } from './client-jwk.service.js';
 import { lockAndAssertGlobalAuthenticationEpoch } from './authentication-epoch.service.js';
 import { lockProductTeamPolicyShared } from './product-team-policy-lock.service.js';
+import { activeAuthorityUserWhere } from './organisation-team-authority.service.js';
+import { assertProductParticipation } from './product-participation.service.js';
 
 export const TelephoneNumber = z.string().regex(/^\+[1-9][0-9]{6,14}$/);
 export const TelephoneVisibility = z.enum(['private', 'team']);
@@ -46,9 +48,11 @@ export async function verifyTelephoneActor(input: TelephoneAuth, endpoint: Billi
 export async function lockTelephoneSubject(tx: PrismaClient, input: TelephoneAuth, exp: number, tv: number): Promise<void> {
   await lockTelephoneKey(tx, input.credential);
   await lockAndAssertGlobalAuthenticationEpoch({ userId: input.request.userId, credentialEpoch: tv }, { prisma: tx });
+  await assertProductParticipation(tx, input.request.userId, new URL(input.credential.actorIssuer).hostname);
   if (exp <= Math.floor(Date.now() / 1000)) throw telephoneDenied();
   const membership = await tx.orgMember.findFirst({ where: {
     userId: input.request.userId, orgId: input.request.organisationId, status: 'ACTIVE',
+    user: activeAuthorityUserWhere(),
     org: { lifecycleStatus: 'ACTIVE', teams: { some: { id: input.request.teamId, lifecycleStatus: 'ACTIVE',
       members: { some: { userId: input.request.userId, status: 'ACTIVE' } } } } },
   }, select: { id: true } });
@@ -105,10 +109,21 @@ export function telephoneRoutingBinding(scope: { organisation_id: string; team_i
 
 /** Attests membership of an already-known routing owner, without returning their profile or authority. */
 export async function telephoneOwnerActive(tx: PrismaClient,
-  scope: { organisation_id: string; team_id: string; owner_subject?: string }): Promise<boolean> {
+  scope: { organisation_id: string; team_id: string; owner_subject?: string },
+  issuerDomain?: string): Promise<boolean> {
   if (scope.owner_subject === undefined) return true;
-  return Boolean(await tx.user.findFirst({ where: { id: scope.owner_subject, lifecycleStatus: 'ACTIVE',
+  const active = Boolean(await tx.user.findFirst({ where: { id: scope.owner_subject, ...activeAuthorityUserWhere(),
     orgMembers: { some: { orgId: scope.organisation_id, status: 'ACTIVE', org: { lifecycleStatus: 'ACTIVE' } } },
     teamMembers: { some: { teamId: scope.team_id, status: 'ACTIVE',
       team: { orgId: scope.organisation_id, lifecycleStatus: 'ACTIVE' } } } }, select: { id: true } }));
+  if (!active) return false;
+  if (issuerDomain) {
+    try {
+      await assertProductParticipation(tx, scope.owner_subject, issuerDomain);
+    } catch (error) {
+      if (error instanceof AppError && error.message === 'PRODUCT_ACCOUNT_DELETED') return false;
+      throw error;
+    }
+  }
+  return true;
 }

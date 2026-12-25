@@ -179,6 +179,7 @@ const EnvSchema = z
     // permitted until the gate is enabled and both credentials are present.
     STRIPE_BILLING_ENABLED: z.preprocess(normalizeBoolean, z.boolean().default(false)),
     STRIPE_SECRET_KEY: z.string().min(1).optional(),
+    STRIPE_IDENTITY_SECRET_KEY: z.string().min(1).optional(),
     STRIPE_WEBHOOK_SECRET: z.string().min(1).optional(),
     STRIPE_LIVE_SECRET_KEY: z.string().min(1).optional(),
     STRIPE_LIVE_WEBHOOK_SECRET: z.string().min(1).optional(),
@@ -265,14 +266,14 @@ const EnvSchema = z
     BILLING_INVOICE_FILESYSTEM_ROOT: z.string().min(1).optional(),
     BILLING_INVOICE_GCS_BUCKET: z.string().min(1).optional(),
     BILLING_INVOICE_GCS_PROJECT_ID: z.string().min(1).optional(),
-    BILLING_INVOICE_SCALEWAY_BUCKET: z.string().min(1).optional(),
+    BILLING_INVOICE_SCALEWAY_BUCKET: z.string().regex(/^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$/).optional(),
     // Optional agreement-signature module. Disabled is the process default; a domain cannot be
     // enabled until storage, retention, and the dedicated evidence key are configured.
     SIGNATURE_STORAGE_PROVIDER: z.enum(['disabled', 'filesystem', 'gcs', 'scaleway_s3']).default('disabled'),
     SIGNATURE_FILESYSTEM_ROOT: z.string().min(1).optional(),
     SIGNATURE_GCS_BUCKET: z.string().min(1).optional(),
     SIGNATURE_GCS_PROJECT_ID: z.string().min(1).optional(),
-    SIGNATURE_SCALEWAY_BUCKET: z.string().min(1).optional(),
+    SIGNATURE_SCALEWAY_BUCKET: z.string().regex(/^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$/).optional(),
     SIGNATURE_MALWARE_SCANNER: z.enum(['disabled', 'clamav']).default('disabled'),
     SIGNATURE_CLAMDSCAN_PATH: z.string().min(1).default('clamdscan'),
     SIGNATURE_MALWARE_SCAN_TIMEOUT_MS: z.coerce

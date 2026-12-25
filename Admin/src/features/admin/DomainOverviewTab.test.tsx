@@ -15,7 +15,9 @@ const domain: Domain = { id: 'example.com/app', name: 'example.com/app', label: 
 afterEach(cleanup);
 beforeEach(() => { mocks.confirm.mockReset(); mocks.rotate.mockReset().mockResolvedValue({ delivery_mode: 'email', email_dispatched: true }); });
 function mount(section: 'overview' | 'credentials') {
-  render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><MemoryRouter><DomainOverviewTab domain={domain} section={section} counts={{ organisations: 1, teams: 3, users: 2 }} /></MemoryRouter></QueryClientProvider>);
+  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(<QueryClientProvider client={queryClient}><MemoryRouter><DomainOverviewTab domain={domain} section={section} counts={{ organisations: 1, teams: 3, users: 2 }} /></MemoryRouter></QueryClientProvider>);
+  return queryClient;
 }
 describe('service identity and credentials', () => {
   it('links directory counts and keeps credential controls in their own tab', () => {
@@ -34,5 +36,29 @@ describe('service identity and credentials', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Rotate and reveal once' }));
     await mocks.confirm.mock.calls[1]?.[2]();
     await waitFor(() => expect(mocks.rotate).toHaveBeenCalledWith('example.com/app', 'reveal'));
+  });
+  it('shows the revealed client secret until dismissed while evicting it from TanStack Query mutation cache', async () => {
+    const secret = 'super-secret-rotated-domain-credential-value';
+    mocks.rotate.mockResolvedValueOnce({
+      domain: 'example.com/app',
+      hash_prefix: 'abcd1234',
+      delivery_mode: 'reveal',
+      email_dispatched: false,
+      credentials: {
+        domain: 'example.com/app',
+        client_secret: secret,
+        client_hash: 'derived-hash-value',
+        hash_prefix: 'abcd1234',
+      },
+    });
+    const queryClient = mount('credentials');
+    await userEvent.click(screen.getByRole('button', { name: 'Rotate and reveal once' }));
+    await mocks.confirm.mock.calls[0]?.[2]();
+    expect(await screen.findByText(secret)).toBeTruthy();
+    await waitFor(() =>
+      expect(JSON.stringify(queryClient.getMutationCache().getAll().map((m) => m.state))).not.toContain(secret),
+    );
+    await userEvent.click(screen.getByRole('button', { name: 'Done' }));
+    expect(screen.queryByText(secret)).toBeNull();
   });
 });

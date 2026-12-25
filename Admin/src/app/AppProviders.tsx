@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { useState, type PropsWithChildren } from 'react';
+import { useCallback, useState, type PropsWithChildren } from 'react';
 
 import { AdminSessionProvider } from '../features/auth/admin-session';
 import { ApiRequestError } from '../services/api-client';
@@ -22,10 +22,13 @@ export function AppProviders({ children }: PropsWithChildren) {
         },
       }),
   );
+  const clearCache = useCallback(() => {
+    queryClient.clear();
+  }, [queryClient]);
 
   return (
     <QueryClientProvider client={queryClient}>
-      <AdminSessionProvider>{children}</AdminSessionProvider>
+      <AdminSessionProvider onSessionCleared={clearCache}>{children}</AdminSessionProvider>
     </QueryClientProvider>
   );
 }

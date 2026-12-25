@@ -6,7 +6,11 @@ import { getAdminPrisma, getPrisma } from '../db/prisma.js';
 import { runEnterpriseAuthorityTransaction } from './enterprise-authority-transaction.service.js';
 import { AppError } from '../utils/errors.js';
 import { auditOrg, type OrgActorProvenance } from './organisation.service.base.js';
-import { revokeRefreshTokenFamiliesForUserTeam } from './refresh-token-revocation.service.js';
+import {
+  revokeRefreshTokenFamiliesForUserOrganisation,
+  revokeRefreshTokenFamiliesForUserTeam,
+} from './refresh-token-revocation.service.js';
+import { GUEST_ROLE } from './role-grants.js';
 import { lockRefreshSessionUser } from './refresh-session-lock.service.js';
 import { lockTeamMembershipRows } from './team-scope.service.js';
 import {
@@ -64,18 +68,12 @@ export async function addTeamMember(
     actorUserId,
     config: params.config,
   });
-  const target = await getOrganisationMember(prisma, {
-    orgId: org.id,
-    userId,
-  });
+  const target = await getOrganisationMember(prisma, { orgId: org.id, userId }, { activeOnly: true });
   if (!target) {
     throw new AppError('BAD_REQUEST', 400);
   }
   const team = await prisma.team.findFirst({
-    where: {
-      id: params.teamId,
-      orgId: org.id,
-    },
+    where: { id: params.teamId, orgId: org.id, lifecycleStatus: 'ACTIVE' },
     select: { id: true },
   });
   if (!team) {
@@ -93,13 +91,7 @@ export async function addTeamMember(
       throw new AppError('BAD_REQUEST', 400);
     }
     const userMemberships = await tx.teamMember.count({
-      where: {
-        userId,
-        team: {
-          orgId: org.id,
-        },
-        status: 'ACTIVE',
-      },
+      where: { userId, team: { orgId: org.id, lifecycleStatus: 'ACTIVE' }, status: 'ACTIVE' },
     });
     if (userMemberships >= maxTeamMembershipsPerUser) {
       throw new AppError('BAD_REQUEST', 400);
@@ -166,7 +158,7 @@ export async function addTeamMember(
       via: AUDIT_VIA_MANAGER,
       ...(reactivated ? { reactivated: true } : {}),
     },
-  });
+  }, { prisma: deps?.auditPrisma });
 
   return toTeamMemberRecord(member, org.domain);
 }
@@ -208,10 +200,7 @@ export async function changeTeamMemberRole(
   });
 
   const team = await prisma.team.findFirst({
-    where: {
-      id: params.teamId,
-      orgId: org.id,
-    },
+    where: { id: params.teamId, orgId: org.id, lifecycleStatus: 'ACTIVE' },
     select: { id: true },
   });
   if (!team) {
@@ -248,7 +237,7 @@ export async function changeTeamMemberRole(
       previousTeamRole,
       via: AUDIT_VIA_MANAGER,
     },
-  });
+  }, { prisma: deps?.auditPrisma });
 
   return toTeamMemberRecord(updated, org.domain);
 }
@@ -266,6 +255,7 @@ export async function removeTeamMember(
   deps?: OrgServiceDeps & {
     afterMembershipStatusWrite?: () => Promise<void>;
     revokeRefreshTokenFamiliesForUserTeam?: typeof revokeRefreshTokenFamiliesForUserTeam;
+    revokeRefreshTokenFamiliesForUserOrganisation?: typeof revokeRefreshTokenFamiliesForUserOrganisation;
   },
 ): Promise<{ removed: boolean }> {
   const env = deps?.env ?? getEnv();
@@ -293,10 +283,7 @@ export async function removeTeamMember(
   });
 
   const team = await prisma.team.findFirst({
-    where: {
-      id: params.teamId,
-      orgId: org.id,
-    },
+    where: { id: params.teamId, orgId: org.id, lifecycleStatus: 'ACTIVE' },
     select: { id: true },
   });
   if (!team) {
@@ -322,18 +309,22 @@ export async function removeTeamMember(
       throw new AppError('NOT_FOUND', 404);
     }
 
-    // "Cannot leave your last team" counts ACTIVE team memberships only (design §4.5).
+    // "Cannot leave your last team" counts ACTIVE team memberships in ACTIVE teams only (design §4.5).
     const userTeamCount = await tx.teamMember.count({
-      where: {
-        userId,
-        team: {
-          orgId: org.id,
-        },
-        status: 'ACTIVE',
-      },
+      where: { userId, team: { orgId: org.id, lifecycleStatus: 'ACTIVE' }, status: 'ACTIVE' },
     });
 
-    if (userTeamCount <= 1) {
+    // An org guest belongs to the organisation only through the teams it was invited to
+    // (role-grants.ts GUEST_ROLE). Removing the last of them ends that standing too, instead of
+    // refusing: otherwise a guest of one team could never be removed. The org row is already
+    // locked by `lockTeamMembershipRows`.
+    const guestStanding = userTeamCount <= 1 && lockedMembership.teamRole === GUEST_ROLE
+      ? await tx.orgMember.findFirst({
+          where: { orgId: org.id, userId, status: 'ACTIVE', role: GUEST_ROLE },
+          select: { id: true, role: true },
+        })
+      : null;
+    if (userTeamCount <= 1 && !guestStanding) {
       throw new AppError('BAD_REQUEST', 400);
     }
 
@@ -344,12 +335,24 @@ export async function removeTeamMember(
       where: { id: lockedMembership.id },
       data: { status: 'REMOVED', statusChangedAt: now },
     });
+    if (guestStanding) {
+      await tx.groupMember.deleteMany({ where: { userId, group: { orgId: org.id } } });
+      await tx.orgMember.update({
+        where: { id: guestStanding.id },
+        data: { status: 'REMOVED', statusChangedAt: now },
+      });
+    }
     await deps?.afterMembershipStatusWrite?.();
     await (
       deps?.revokeRefreshTokenFamiliesForUserTeam ?? revokeRefreshTokenFamiliesForUserTeam
     )(userId, team.id, { now: () => now, prisma: tx });
+    if (guestStanding) {
+      await (
+        deps?.revokeRefreshTokenFamiliesForUserOrganisation ?? revokeRefreshTokenFamiliesForUserOrganisation
+      )(userId, org.id, { now: () => now, prisma: tx });
+    }
 
-    return lockedMembership;
+    return { ...lockedMembership, guestStanding };
   });
 
   await auditOrg({
@@ -366,6 +369,17 @@ export async function removeTeamMember(
       via: AUDIT_VIA_MANAGER,
     },
   }, { prisma });
+  if (removedMember.guestStanding) {
+    await auditOrg({
+      orgId: org.id,
+      actorUserId,
+      actor: params.actor,
+      action: 'member.removed',
+      targetType: 'org_member',
+      targetId: removedMember.guestStanding.id,
+      metadata: { userId, role: removedMember.guestStanding.role, teamId: team.id, via: AUDIT_VIA_MANAGER },
+    }, { prisma });
+  }
 
   return { removed: true };
 }
@@ -407,7 +421,7 @@ export async function selfJoinTeam(
   });
 
   const team = await prisma.team.findFirst({
-    where: { id: params.teamId, orgId: org.id },
+    where: { id: params.teamId, orgId: org.id, lifecycleStatus: 'ACTIVE' },
     select: { id: true, joinPolicy: true },
   });
   if (!team || team.joinPolicy !== 'OPEN_TO_ORG') {
@@ -427,7 +441,7 @@ export async function selfJoinTeam(
     }
 
     const userMemberships = await tx.teamMember.count({
-      where: { userId: actorUserId, team: { orgId: org.id }, status: 'ACTIVE' },
+      where: { userId: actorUserId, team: { orgId: org.id, lifecycleStatus: 'ACTIVE' }, status: 'ACTIVE' },
     });
     if (userMemberships >= maxTeamMembershipsPerUser) {
       throw new AppError('BAD_REQUEST', 400);
@@ -482,7 +496,7 @@ export async function selfJoinTeam(
     targetType: 'team_member',
     targetId: record.id,
     metadata: { teamId: team.id, via: 'self_join' },
-  });
+  }, { prisma: deps?.auditPrisma });
 
   return toTeamMemberRecord(record, org.domain);
 }

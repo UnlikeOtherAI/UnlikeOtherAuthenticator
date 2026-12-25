@@ -4,6 +4,8 @@ for (const native of [false, true]) {
   test(`${native ? 'native' : 'website'} mailbox proof reveals workplace reasons without signing in`, async ({ page }, info) => {
     await page.addInitScript(({ native }) => {
       Object.assign(window, {
+        // This flow exercises the optional diagnostic entry on the sign-in page.
+        __UOA_ACCESS_STATUS_ENABLED__: true,
         __UOA_CLIENT_CONFIG__: {
           app_name: 'Example product', enabled_auth_methods: ['email_password'], language: 'en',
           ui_theme: {

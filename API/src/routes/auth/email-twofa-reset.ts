@@ -5,6 +5,7 @@ import { configVerifier } from '../../middleware/config-verifier.js';
 import { sendAuthHtml } from '../../services/auth-ui.service.js';
 import { resetTwoFaWithToken } from '../../services/twofactor-reset.service.js';
 import { AppError } from '../../utils/errors.js';
+import { clearCredentialFailures } from './credential-attempts.js';
 import { tokenConsumeRateLimiter } from './rate-limit-keys.js';
 
 const QuerySchema = z
@@ -93,7 +94,7 @@ export function registerAuthEmailTwoFaResetRoute(app: FastifyInstance): void {
         throw new AppError('BAD_REQUEST', 400, 'MISSING_CONFIG');
       }
 
-      await resetTwoFaWithToken(
+      const { userId } = await resetTwoFaWithToken(
         {
           token,
           config: request.config,
@@ -101,6 +102,9 @@ export function registerAuthEmailTwoFaResetRoute(app: FastifyInstance): void {
         },
         { prisma: request.adminDb },
       );
+
+      clearCredentialFailures('verify', userId);
+      clearCredentialFailures('enroll', userId);
 
       const html = renderPage({
         title: 'Two-factor authentication reset',

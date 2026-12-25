@@ -31,8 +31,8 @@ export function cleanInviteDisplayName(value: string | null | undefined): string
  * says "team" ("Beta Team", "Team Alpha") or starts with "The" is not wrapped in "the … team".
  */
 export function describeInviteDestination(teamName: string, organisationName: string): string {
-  const team = teamName.trim();
-  const organisation = organisationName.trim();
+  const team = cleanInviteDisplayName(teamName) ?? 'the team';
+  const organisation = cleanInviteDisplayName(organisationName) ?? '';
   if (!organisation || team.toLowerCase() === organisation.toLowerCase()) return team;
   const saysTeam = /^team\b|\bteam$/i.test(team);
   const article = /^the\s/i.test(team) ? '' : 'the ';
@@ -52,8 +52,9 @@ export function describeInvitation(params: {
   productName?: string | null;
 }): string {
   const destination = describeInviteDestination(params.teamName, params.organisationName);
-  const product = params.productName?.trim();
-  const repeatsOrganisation = product?.toLowerCase() === params.organisationName.trim().toLowerCase();
+  const product = cleanInviteDisplayName(params.productName);
+  const organisation = cleanInviteDisplayName(params.organisationName);
+  const repeatsOrganisation = Boolean(product && organisation && product.toLowerCase() === organisation.toLowerCase());
   const where = product && !repeatsOrganisation ? ` on ${product}` : '';
   const inviter = cleanInviteDisplayName(params.inviterName);
   const sentence = inviter

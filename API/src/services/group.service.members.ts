@@ -58,7 +58,7 @@ export async function addGroupMember(
   const orgMember = await getOrganisationMember(prisma, {
     orgId: org.id,
     userId,
-  });
+  }, { activeOnly: true });
   if (!orgMember) throw new AppError('BAD_REQUEST', 400);
 
   return await runInTransaction(prisma, async (tx) => {
@@ -214,7 +214,7 @@ export async function assignTeamToGroup(
   const org = await resolveOrganisation(prisma, { orgId: params.orgId });
 
   const team = await prisma.team.findFirst({
-    where: { id: teamId, orgId: org.id },
+    where: { id: teamId, orgId: org.id, lifecycleStatus: 'ACTIVE' },
     select: { id: true },
   });
   if (!team) throw new AppError('NOT_FOUND', 404);

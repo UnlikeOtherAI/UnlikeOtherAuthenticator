@@ -59,6 +59,12 @@ export const PRODUCTION_PUBLIC_ERROR_CODES = new Set([
   'TEAM_NOT_AVAILABLE',
   'INTERACTION_REQUIRED',
   'TEAM_SWITCH_CONFLICT',
+  'KYC_REQUIRED',
+  'KYC_PROVIDER_NOT_CONFIGURED',
+  'KYC_RETURN_URL_INVALID',
+  'CONTRACT_NOT_FOUND',
+  'CONTRACT_VERSION_MISMATCH',
+  'CONTRACT_ALREADY_SIGNED',
   // Invitation revoke (DELETE .../invitations/:inviteId): products branch on the 409's code, so it
   // must survive the production generic-body squash. Not an oracle â€” the caller was already
   // authorized for the exact invite.

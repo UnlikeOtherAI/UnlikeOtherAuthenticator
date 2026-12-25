@@ -1,6 +1,18 @@
 import type { Prisma, PrismaClient } from '@prisma/client';
 
 import { getPrisma } from './prisma.js';
+import {
+  TENANT_TX_MAX_WAIT_MS,
+  TENANT_TX_TIMEOUT_MS,
+} from './transaction-timeouts.js';
+
+export { TENANT_TX_MAX_WAIT_MS, TENANT_TX_TIMEOUT_MS };
+
+export type InteractiveTransactionOptions = {
+  maxWait?: number;
+  timeout?: number;
+  isolationLevel?: Prisma.TransactionIsolationLevel;
+};
 
 /**
  * Cast a transaction client to `PrismaClient` for service `deps.prisma` call sites.
@@ -33,10 +45,18 @@ export function asPrismaClient(tx: Prisma.TransactionClient): PrismaClient {
 export function runInTransaction<T>(
   client: PrismaClient,
   body: (tx: PrismaClient) => Promise<T>,
+  options?: InteractiveTransactionOptions,
 ): Promise<T> {
   const maybeTx = client as { $transaction?: unknown };
   if (typeof maybeTx.$transaction === 'function') {
-    return client.$transaction((tx) => body(tx as unknown as PrismaClient));
+    return client.$transaction(
+      (tx) => body(tx as unknown as PrismaClient),
+      {
+        maxWait: options?.maxWait ?? TENANT_TX_MAX_WAIT_MS,
+        timeout: options?.timeout ?? TENANT_TX_TIMEOUT_MS,
+        ...(options?.isolationLevel ? { isolationLevel: options.isolationLevel } : {}),
+      },
+    );
   }
   // Already inside an interactive transaction (tenant-context tx client): run directly.
   return body(client);
@@ -68,6 +88,8 @@ export type TenantContext = {
 
 export type RunWithTenantContextDeps = {
   prisma?: PrismaClient;
+  maxWait?: number;
+  timeout?: number;
 };
 
 /**
@@ -92,12 +114,18 @@ export async function runWithTenantContext<T>(
   // as every other GUC, so "absent" and "empty" both mean not-a-backend.
   const domainBackend = params.context.domainBackend ? 'on' : '';
 
-  return prisma.$transaction(async (tx) => {
-    await tx.$executeRaw`SELECT
+  return prisma.$transaction(
+    async (tx) => {
+      await tx.$executeRaw`SELECT
       set_config('app.domain', ${domain}, true),
       set_config('app.org_id', ${orgId}, true),
       set_config('app.user_id', ${userId}, true),
       set_config('app.domain_backend', ${domainBackend}, true)`;
-    return handler(tx);
-  });
+      return handler(tx);
+    },
+    {
+      maxWait: params.maxWait ?? TENANT_TX_MAX_WAIT_MS,
+      timeout: params.timeout ?? TENANT_TX_TIMEOUT_MS,
+    },
+  );
 }

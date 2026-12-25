@@ -166,7 +166,10 @@ function CreateApiKeyModal({
     create.mutate(
       { name: trimmed, expiresAt: expiry },
       {
-        onSuccess: onCreated,
+        onSuccess: (created) => {
+          create.reset?.();
+          onCreated(created);
+        },
         onError: (err) => setError(err instanceof Error ? err.message : 'Create failed'),
       },
     );

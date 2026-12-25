@@ -8,6 +8,8 @@ import { activeAuthorityUserWhere,activeTeamAuthorityWhere } from './organisatio
 import { assertOrgAccessPolicy } from './org-sso-policy.service.js';
 import type { ClientConfig } from './config.service.js';
 import { assertDatabaseEnabled, normalizeDomain } from './organisation.service.base.js';
+import { productOrgMemberWhere, productTeamMemberWhere } from './guest-membership.js';
+import { GUEST_ROLE } from './role-grants.js';
 import {
   resolveProductTeamPolicy,
   type ProductTeamPolicyPrisma,
@@ -85,6 +87,7 @@ export async function getActiveUserOrgContext(
       status: 'ACTIVE',
       user: activeAuthorityUserWhere(),
       org: { lifecycleStatus: 'ACTIVE', ...(params.allowCrossDomain ? {} : { domain }) },
+      AND: [productOrgMemberWhere(userId, domain)],
     },
     select: {
       orgId: true,
@@ -113,6 +116,7 @@ export async function getActiveUserOrgContext(
         ...(unpaid.length ? { id: { notIn: unpaid.flatMap(row => row.team_id ? [row.team_id] : []) } } : {}),
         org: { lifecycleStatus: 'ACTIVE' },
       },
+      AND: [productTeamMemberWhere(domain)],
     },
     orderBy: { teamId: 'asc' },
     select: {
@@ -129,6 +133,10 @@ export async function getActiveUserOrgContext(
   // Effective org authority is not a TeamMember record. Claims list selectable
   // teams while retaining the org role as the source of that authority.
   if(orgMembership.role==='owner'||orgMembership.role==='admin'||orgMembership.org.ownerId===userId) {
+    // Org authority reaches every team, so a guest row it also holds never narrows it.
+    for(const teamId of teams)if(teamRoles[teamId]===GUEST_ROLE){
+      teamRoles[teamId]=orgMembership.org.ownerId===userId?'owner':orgMembership.role;
+    }
     const admitted=await prisma.team.findMany({where:{orgId:orgMembership.orgId,
       ...(unpaid.length ? { id: { notIn: unpaid.flatMap(row => row.team_id ? [row.team_id] : []) } } : {}),
       AND:[activeTeamAuthorityWhere(userId)]},select:{id:true},orderBy:{id:'asc'}});

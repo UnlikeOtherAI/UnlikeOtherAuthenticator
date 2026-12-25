@@ -15,6 +15,7 @@ import {
   resolveOrganisation,
   type OrgActorProvenance,
 } from './organisation.service.base.js';
+import type { OrgAuditLogPrisma } from './org-audit-log.service.js';
 import {
   DAY_MS,
   TEAM_INVITE_LINK_SELECT,
@@ -46,6 +47,7 @@ export type InviteLinkPrisma = PrismaClient;
 export type InviteLinkDeps = {
   env?: ReturnType<typeof getEnv>;
   prisma?: InviteLinkPrisma;
+  auditPrisma?: OrgAuditLogPrisma;
   now?: () => Date;
   sharedSecret?: string;
   generateToken?: () => string;
@@ -80,7 +82,7 @@ export async function createTeamInviteLink(
   const org = await resolveOrganisation(prisma, { orgId: params.orgId });
 
   const team = await prisma.team.findFirst({
-    where: { id: params.teamId, orgId: org.id },
+    where: { id: params.teamId, orgId: org.id, lifecycleStatus: 'ACTIVE' },
     select: { id: true, joinPolicy: true },
   });
   if (!team) {
@@ -133,7 +135,7 @@ export async function createTeamInviteLink(
     targetType: 'invite_link',
     targetId: created.id,
     metadata: { teamId: team.id, roleToAssign, maxUses },
-  });
+  }, { prisma: deps?.auditPrisma });
 
   return { token, link: toInviteLinkRecord(created) };
 }
@@ -241,7 +243,7 @@ export async function revokeTeamInviteLink(
     targetType: 'invite_link',
     targetId: link.id,
     metadata: { teamId: team.id },
-  });
+  }, { prisma: deps?.auditPrisma });
 
   return { revoked: true };
 }
@@ -294,7 +296,7 @@ async function findValidInviteLink(
   // scoped to one team. The org's ORIGIN domain comes back because the caller's next checks bind
   // the invitation and its accepted membership to that tenant, not to who is redeeming.
   const team = await prisma.team.findFirst({
-    where: { id: link.teamId, orgId: link.orgId },
+    where: { id: link.teamId, orgId: link.orgId, lifecycleStatus: 'ACTIVE', org: { lifecycleStatus: 'ACTIVE' } },
     select: { id: true, orgId: true, joinPolicy: true, org: { select: { domain: true } } },
   });
   if (!team) throw new AppError('BAD_REQUEST', 400);

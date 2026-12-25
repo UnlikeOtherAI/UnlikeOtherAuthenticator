@@ -23,6 +23,7 @@ import {
 } from '../../services/twofactor-setup.service.js';
 import { verifyTwoFaSetupToken } from '../../services/twofactor-setup-token.service.js';
 import { decryptTwoFaSecret } from '../../utils/twofa-secret.js';
+import { checkCredential, releaseSharedAttempt } from '../auth/credential-attempts.js';
 import { AppError } from '../../utils/errors.js';
 import {
   twoFactorDisableRateLimiter,
@@ -137,6 +138,7 @@ export function registerTwoFactorSelfServiceRoutes(app: FastifyInstance): void {
             { prisma: tx },
           );
         });
+        releaseSharedAttempt(request);
         reply.status(200).send(rendered);
         return;
       }
@@ -168,6 +170,7 @@ export function registerTwoFactorSelfServiceRoutes(app: FastifyInstance): void {
           { prisma: tx },
         );
       });
+      releaseSharedAttempt(request);
       reply.status(200).send(setup);
     },
   );
@@ -230,7 +233,9 @@ export function registerTwoFactorSelfServiceRoutes(app: FastifyInstance): void {
           orgId: lockedSetup.orgId,
           prisma,
         });
-        await enrollTwoFactorForUser({ userId: lockedSetup.userId, totpSecret, code }, { prisma });
+        await checkCredential(request, 'enroll', lockedSetup.userId, () =>
+          enrollTwoFactorForUser({ userId: lockedSetup.userId, totpSecret, code }, { prisma }),
+        );
 
         if (!lockedSetup.redirectUrl) {
           return null;
@@ -316,15 +321,17 @@ export function registerTwoFactorSelfServiceRoutes(app: FastifyInstance): void {
 
       const { code } = DisableBodySchema.parse(request.body);
       const claims = await requireAccessTokenClaims(request);
-      await disableTwoFactorForUser(
-        {
-          userId: claims.userId,
-          code,
-          credentialEpoch: claims.tokenVersion,
-          config,
-          orgId: claims.active?.orgId,
-        },
-        { prisma: request.adminDb },
+      await checkCredential(request, 'verify', claims.userId, () =>
+        disableTwoFactorForUser(
+          {
+            userId: claims.userId,
+            code,
+            credentialEpoch: claims.tokenVersion,
+            config,
+            orgId: claims.active?.orgId,
+          },
+          { prisma: request.adminDb },
+        ),
       );
 
       reply.status(200).send({ ok: true });

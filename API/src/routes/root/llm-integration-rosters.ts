@@ -98,7 +98,10 @@ provenance and does not silently narrow the target. A present but invalid,
 blank or ambiguous credential fails closed. Omitting both credentials selects
 backend mode only with \`backend_org_management=true\` and only for an
 organisation created on the verified product domain. Resending still refuses
-revoked, accepted, declined, denied or unapproved invitations.
+revoked, accepted, declined, denied or unapproved invitations. For member-initiated
+\`POST .../teams/:teamId/invitations\`, managers replace an existing actionable invite for the same
+email; non-manager members may only replace their own pending-approval invite for the same role and
+otherwise receive the generic \`{ "status": "ok" }\` without modifying the existing invite.
 
 Organisation roster permissions also include \`transferOwnership\`: true only for the ACTIVE
 canonical owner (or an explicitly authorized backend). Owner and Admin have the same default
@@ -106,4 +109,36 @@ management capabilities, including changing non-owner org roles. Do not offer Ow
 ordinary role picker, and do not offer removal, deactivation or demotion for an owner row.
 Use \`POST /org/organisations/:orgId/transfer-ownership\` for handover to another ACTIVE member;
 it atomically changes the canonical owner, promotes the recipient and demotes the outgoing owner.
+
+### 4.7d Guests
+
+A guest is an external person admitted to chosen teams of one organisation and to nothing else
+in it. Opt in by naming \`guest\` in BOTH \`org_features.org_roles\` and \`team_roles\` (and keep
+\`member\` in \`org_roles\`); it may not appear in \`role_grants\` or
+\`member_invitable_team_roles\`.
+
+- **Inviting.** Only a \`members.manage\` holder, only through the single, named
+  \`POST /org/organisations/:orgId/teams/:teamId/invitations\` with \`teamRole: "guest"\`. Pass a
+  \`clientReference\` of your own to recognise the membership later; a repeat create with the
+  same reference is a safe no-op. Bulk invitations, invite links, role editors, add-member calls,
+  access requests and automatic joins never grant \`guest\`.
+- **Standing.** Accepting gives a new organisation member the org role \`guest\`. An existing
+  member keeps their org role and is a guest only in that team. Any full team membership —
+  a full invitation, a role change, an invite link — lifts an org guest to \`member\`.
+- **Reach.** A guest holds no capability at any scope. An org guest is refused by every
+  \`/org/organisations/:orgId\` route (rosters, team lists, self-join) except the two named reads
+  below, may not invite others,
+  and is hidden from every product on another domain, including \`all_active_memberships\` ones.
+- **Recognising the standing.** In \`GET /org/me\`, a guest team's \`team_directory[]\` entry has
+  \`role: "guest"\` and \`guestInvitation: { inviteId, clientReference }\` — the newest invitation
+  the person accepted into that team. \`inviteId\` changes whenever the standing does, so apply
+  your product-side setup once per \`inviteId\`.
+- **Rosters.** Guests are listed in the team roster with \`role: "guest"\`. What a guest may see
+  inside your product is your product's decision, made on that role; never treat it as \`member\`.
+- **Names for a guest.** To show a guest the people your product already lets them see, call
+  \`GET /org/organisations/:orgId/teams/:teamId/members?subject_ids=...\` with the guest's own
+  user credential. It answers for the team you invited them to, returns the named people without
+  email or telephone number, and counts only them. Without \`subject_ids\` it is a 403.
+  \`GET .../teams/:teamId/people/:userId/avatar\` answers the same guest with one picture. Do not use
+  backend mode for this: it is a 404 for an organisation another product created.
 `;

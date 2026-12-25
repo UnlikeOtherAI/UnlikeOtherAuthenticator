@@ -229,6 +229,16 @@ export async function updateDraftAgreementVersion(
   );
   const prisma = prismaClient(deps);
   return runInTransaction(prisma as unknown as PrismaClient, async (tx) => {
+    const agreement = await findAgreementOrThrow(
+      tx as unknown as SignatureLifecyclePrisma,
+      domain,
+      params.agreementId,
+    );
+    // Serialize with publishAgreementVersion on the parent agreement row.
+    await tx.agreement.update({
+      where: { id: agreement.id },
+      data: { updatedAt: currentTime(deps) },
+    });
     const existing = await findVersionOrThrow(
       tx as unknown as SignatureLifecyclePrisma,
       domain,
@@ -238,10 +248,19 @@ export async function updateDraftAgreementVersion(
     if (existing.status !== 'DRAFT') {
       throw new AppError('BAD_REQUEST', 409, 'PUBLISHED_VERSION_IMMUTABLE');
     }
-    const version = await tx.agreementVersion.update({
-      where: { id: existing.id },
+    const updatedCount = await tx.agreementVersion.updateMany({
+      where: { id: existing.id, status: 'DRAFT' },
       data: { title, signingMethod: params.signingMethod, acceptanceStatement },
     });
+    if (updatedCount.count !== 1) {
+      throw new AppError('BAD_REQUEST', 409, 'PUBLISHED_VERSION_IMMUTABLE');
+    }
+    const version = await findVersionOrThrow(
+      tx as unknown as SignatureLifecyclePrisma,
+      domain,
+      params.agreementId,
+      params.versionId,
+    );
     await writeSignatureAdminAudit(
       {
         domain,
@@ -274,11 +293,28 @@ export async function replaceDraftAgreementVersionPdf(
   const prisma = prismaClient(deps);
   const storage = objectStorage(deps);
   const replacementId = newId(deps);
-  let replacementKey: string | undefined;
+  const initial = await findVersionOrThrow(prisma, domain, params.agreementId, params.versionId);
+  if (initial.status !== 'DRAFT') {
+    throw new AppError('BAD_REQUEST', 409, 'PUBLISHED_VERSION_IMMUTABLE');
+  }
+  const replacementKey = validateSignatureStorageKey(
+    `sources/${domain}/${initial.agreementId}/${initial.id}/${replacementId}.pdf`,
+  );
+  await storage.putImmutable(replacementKey, params.sourcePdf, 'application/pdf');
   let oldKey: string | undefined;
   let version;
   try {
     version = await runInTransaction(prisma as unknown as PrismaClient, async (tx) => {
+      const agreement = await findAgreementOrThrow(
+        tx as unknown as SignatureLifecyclePrisma,
+        domain,
+        initial.agreementId,
+      );
+      // Serialize with publishAgreementVersion on the parent agreement row.
+      await tx.agreement.update({
+        where: { id: agreement.id },
+        data: { updatedAt: currentTime(deps) },
+      });
       const existing = await findVersionOrThrow(
         tx as unknown as SignatureLifecyclePrisma,
         domain,
@@ -289,18 +325,23 @@ export async function replaceDraftAgreementVersionPdf(
         throw new AppError('BAD_REQUEST', 409, 'PUBLISHED_VERSION_IMMUTABLE');
       }
       oldKey = existing.sourceStorageKey;
-      replacementKey = validateSignatureStorageKey(
-        `sources/${domain}/${existing.agreementId}/${existing.id}/${replacementId}.pdf`,
-      );
-      await storage.putImmutable(replacementKey, params.sourcePdf, 'application/pdf');
-      const updated = await tx.agreementVersion.update({
-        where: { id: existing.id },
+      const updatedCount = await tx.agreementVersion.updateMany({
+        where: { id: existing.id, status: 'DRAFT' },
         data: {
           originalFilename,
           sourceStorageKey: replacementKey,
           sourcePdfSha256: validation.sha256,
         },
       });
+      if (updatedCount.count !== 1) {
+        throw new AppError('BAD_REQUEST', 409, 'PUBLISHED_VERSION_IMMUTABLE');
+      }
+      const updated = await findVersionOrThrow(
+        tx as unknown as SignatureLifecyclePrisma,
+        domain,
+        params.agreementId,
+        params.versionId,
+      );
       await writeSignatureAdminAudit(
         {
           domain,
@@ -320,16 +361,14 @@ export async function replaceDraftAgreementVersionPdf(
       return updated;
     });
   } catch (err) {
-    if (replacementKey) {
-      try {
-        await storage.deleteDraft(replacementKey);
-      } catch {
-        // Preserve the original error; the replacement key is not referenced on rollback.
-      }
+    try {
+      await storage.deleteDraft(replacementKey);
+    } catch {
+      // Preserve the original error; the replacement key is not referenced on rollback.
     }
     throw err;
   }
-  if (oldKey) await storage.deleteDraft(oldKey);
+  if (oldKey && oldKey !== replacementKey) await storage.deleteDraft(oldKey);
   return version;
 }
 
@@ -341,6 +380,16 @@ export async function deleteDraftAgreementVersion(
   const prisma = prismaClient(deps);
   const storage = objectStorage(deps);
   const storageKey = await runInTransaction(prisma as unknown as PrismaClient, async (tx) => {
+    const agreement = await findAgreementOrThrow(
+      tx as unknown as SignatureLifecyclePrisma,
+      domain,
+      params.agreementId,
+    );
+    // Serialize with publishAgreementVersion on the parent agreement row.
+    await tx.agreement.update({
+      where: { id: agreement.id },
+      data: { updatedAt: currentTime(deps) },
+    });
     const existing = await findVersionOrThrow(
       tx as unknown as SignatureLifecyclePrisma,
       domain,
@@ -350,7 +399,12 @@ export async function deleteDraftAgreementVersion(
     if (existing.status !== 'DRAFT') {
       throw new AppError('BAD_REQUEST', 409, 'PUBLISHED_VERSION_IMMUTABLE');
     }
-    await tx.agreementVersion.delete({ where: { id: existing.id } });
+    const deleted = await tx.agreementVersion.deleteMany({
+      where: { id: existing.id, status: 'DRAFT' },
+    });
+    if (deleted.count !== 1) {
+      throw new AppError('BAD_REQUEST', 409, 'PUBLISHED_VERSION_IMMUTABLE');
+    }
     await writeSignatureAdminAudit(
       {
         domain,

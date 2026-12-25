@@ -1,6 +1,7 @@
 import type { ClientConfig } from './config.service.js';
 
 import { getPrisma } from '../db/prisma.js';
+import { normalizeDomain } from '../utils/domain.js';
 import { AppError } from '../utils/errors.js';
 import { assertDatabaseEnabled } from './organisation.service.base.js';
 import { buildUserIdentity } from './user-scope.service.js';
@@ -8,6 +9,7 @@ import { extractEmailTheme } from './email-theme.service.js';
 import { sendTeamInviteEmail } from './email.service.js';
 import { resolveInviterName } from './invite-inviter-label.service.js';
 import { selectRedirectUrl } from './authorization-code.service.js';
+import { GUEST_ROLE } from './role-grants.js';
 import {
   ACTIONABLE_TEAM_INVITE_WHERE,
   TEAM_INVITE_SELECT,
@@ -81,10 +83,10 @@ export async function createTeamInvites(
   const invitedByName = normalizeInviteName(params.invitedBy?.name);
   const invitedByEmail = params.invitedBy?.email ? normalizeEmail(params.invitedBy.email) : null;
   const invitedByUserId = params.invitedBy?.userId?.trim() || null;
-  // One inviter for the whole batch, so one lookup rather than one per address.
-  const inviterName =
-    (await resolveInviterName({ invitedByName, invitedByUserId }, { prisma: deps?.inviterPrisma }))
-    ?? undefined;
+  const inviterRow = { invitedByName, invitedByUserId };
+  // Defer admin inviter lookup outside `withTenantTx` when `afterCommit` handles delivery (§10.16).
+  let directInviterName: string | undefined;
+  let directInviterResolved = false;
   const results: TeamInviteCreateResult[] = [];
 
   for (const input of params.invites) {
@@ -122,14 +124,20 @@ export async function createTeamInvites(
       throw new AppError('BAD_REQUEST', 409, 'ONBOARDING_CHANGED');
     }
     if (existingUser) {
+      // A REMOVED row is a tombstone, re-added on acceptance; an ACTIVE guest may be invited to a
+      // full role (bulk invitations never grant `guest` — `normalizeInviteGrantRole` refuses it).
       const existingTeamMembership = await prisma.teamMember.findFirst({
         where: {
           teamId: team.id,
           userId: existingUser.id,
+          status: { not: 'REMOVED' },
         },
-        select: { id: true },
+        select: { status: true, teamRole: true },
       });
-      if (existingTeamMembership) {
+      if (
+        existingTeamMembership &&
+        !(existingTeamMembership.status === 'ACTIVE' && existingTeamMembership.teamRole === GUEST_ROLE)
+      ) {
         results.push({ email, status: 'already_member' });
         continue;
       }
@@ -183,17 +191,30 @@ export async function createTeamInvites(
         teamRole,
         orgRole,
         expectedUserKey: orgRole === 'admin' ? identity.userKey : null,
+        issuerDomain: normalizeDomain(params.config.domain),
         redirectUrl: redirectUrl ?? null,
         invitedByUserId,
         invitedByName,
         invitedByEmail,
+        ...(hadExistingUnresolvedInvite && existingInvite ? { resendOfId: existingInvite.id } : {}),
         lastSentAt: now,
         expiresAt: computeInviteExpiresAt(now),
       },
       select: TEAM_INVITE_SELECT,
     });
 
-    const deliver = async (prisma: InvitePrisma) => {
+    const deliver = async (prisma: InvitePrisma, context?: { inviterName?: string | null }) => {
+      let inviterName: string | undefined;
+      if (context && 'inviterName' in context) {
+        inviterName = context.inviterName ?? undefined;
+      } else {
+        if (!directInviterResolved) {
+          directInviterName =
+            (await resolveInviterName(inviterRow, { prisma: deps?.inviterPrisma })) ?? undefined;
+          directInviterResolved = true;
+        }
+        inviterName = directInviterName;
+      }
       const token = await issueInviteToken({
         prisma,
         inviteId: invite.id,
@@ -228,7 +249,7 @@ export async function createTeamInvites(
         theme,
       });
     };
-    if (deps?.afterCommit) deps.afterCommit(invite.id, deliver);
+    if (deps?.afterCommit) deps.afterCommit(invite.id, deliver, inviterRow);
     else await deliver(prisma);
 
     results.push({
@@ -263,6 +284,7 @@ export async function listTeamInvites(
     where: {
       orgId: org.id,
       teamId: team.id,
+      identityErasedAt: null,
     },
     orderBy: { createdAt: 'desc' },
     select: TEAM_INVITE_SELECT,
@@ -308,6 +330,7 @@ export async function getTeamInvite(
       id: params.inviteId,
       orgId: org.id,
       teamId: team.id,
+      identityErasedAt: null,
     },
     select: TEAM_INVITE_SELECT,
   });

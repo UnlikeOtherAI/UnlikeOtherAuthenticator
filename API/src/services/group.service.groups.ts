@@ -2,7 +2,7 @@ import type { ClientConfig } from './config.service.js';
 import { getEnv } from '../config/env.js';
 import { getPrisma } from '../db/prisma.js';
 
-import { toTeamRecord } from './team.service.base.js';
+import { toTeamRecord, visibleTeamWhere } from './team.service.base.js';
 import {
   assertDatabaseEnabled,
   assertGroupFeaturesEnabled,
@@ -121,6 +121,7 @@ export async function getGroup(
     orgId: string;
     groupId: string;
     domain: string;
+    actorUserId?: string;
     config: ClientConfig;
   },
   deps?: OrgServiceDeps,
@@ -145,6 +146,7 @@ export async function getGroup(
       createdAt: true,
       updatedAt: true,
       teams: {
+        where: { lifecycleStatus: 'ACTIVE', ...visibleTeamWhere(params.actorUserId) },
         orderBy: { createdAt: 'desc' },
         select: {
           id: true,

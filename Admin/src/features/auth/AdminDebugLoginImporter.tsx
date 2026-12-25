@@ -19,10 +19,15 @@ export function AdminDebugLoginImporter() {
     } catch { setError('Unable to use this debug code. Check the destination and request a new code.'); }
     finally { setPending(false); }
   }
+  function close() {
+    setOpen(false);
+    setInput('');
+    setError('');
+  }
   return <>
     <DebugLoginButton onClick={() => setOpen(true)} />
-    <Modal isOpen={open} onClose={() => { setOpen(false); setInput(''); setError(''); }} title="Debug login" isPending={pending}
-      footer={<><Button variant="secondary" onClick={() => setOpen(false)} disabled={pending}>Cancel</Button>
+    <Modal isOpen={open} onClose={close} title="Debug login" isPending={pending}
+      footer={<><Button variant="secondary" onClick={close} disabled={pending}>Cancel</Button>
         <Button variant="primary" onClick={() => void redeem()} disabled={pending || !input.trim()}>Sign in</Button></>}>
       <div className="space-y-3">
         <p className="text-sm text-gray-600">Paste the JSON or one-use code from an authenticated UOA administrator.</p>

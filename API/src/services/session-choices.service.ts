@@ -1,4 +1,5 @@
 import { requireIdentityEmail } from './entity-lifecycle.service.js';
+import { productTeamMemberWhere } from './guest-membership.js';
 import type { PrismaClient } from '@prisma/client';
 import { requireAuthenticationEvidence } from './authentication-evidence.service.js';
 import { activeAuthorityUserWhere,organisationManagedTeams } from './organisation-team-authority.service.js';
@@ -201,6 +202,7 @@ export async function buildSessionChoices(
       where: {
         userId: params.userId,
         status: 'ACTIVE',
+        AND: [productTeamMemberWhere(domain)],
         team: { lifecycleStatus:'ACTIVE',...(chooserOrgId ? { orgId: chooserOrgId } : {}), org: { domain,
           lifecycleStatus:'ACTIVE',members:{some:{userId:params.userId,status:'ACTIVE'}} } },
       },
@@ -253,6 +255,7 @@ export async function buildSessionChoices(
       where: {
         userId: params.userId,
         status: 'ACTIVE',
+        AND: [productTeamMemberWhere(domain)],
         team: {
           lifecycleStatus:'ACTIVE',
           ...(chooserOrgId ? { orgId: chooserOrgId } : {}),

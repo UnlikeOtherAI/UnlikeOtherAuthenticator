@@ -2,6 +2,17 @@ import { PrismaClient } from '@prisma/client';
 
 import { getEnv, requireEnv } from '../config/env.js';
 import { guardPoolCheckouts } from './pool-checkout-guard.js';
+import {
+  DEFAULT_TX_MAX_WAIT_MS,
+  DEFAULT_TX_TIMEOUT_MS,
+} from './transaction-timeouts.js';
+
+export { DEFAULT_TX_MAX_WAIT_MS, DEFAULT_TX_TIMEOUT_MS };
+
+const DEFAULT_TRANSACTION_OPTIONS = {
+  maxWait: DEFAULT_TX_MAX_WAIT_MS,
+  timeout: DEFAULT_TX_TIMEOUT_MS,
+} as const;
 
 // Both global clients are wrapped by `guardPoolCheckouts`: inside an interactive transaction,
 // code must use the transaction client it was handed, never the global client of the same pool
@@ -14,7 +25,10 @@ export function getPrisma(): PrismaClient {
 
   const { DATABASE_URL } = requireEnv('DATABASE_URL');
   prisma = guardPoolCheckouts(
-    new PrismaClient({ datasources: { db: { url: DATABASE_URL } } }),
+    new PrismaClient({
+      datasources: { db: { url: DATABASE_URL } },
+      transactionOptions: DEFAULT_TRANSACTION_OPTIONS,
+    }),
     'app',
   );
   return prisma;
@@ -36,7 +50,13 @@ export function getAdminPrisma(): PrismaClient {
     throw new Error('getAdminPrisma(): neither DATABASE_ADMIN_URL nor DATABASE_URL is set');
   }
 
-  adminPrisma = guardPoolCheckouts(new PrismaClient({ datasources: { db: { url } } }), 'admin');
+  adminPrisma = guardPoolCheckouts(
+    new PrismaClient({
+      datasources: { db: { url } },
+      transactionOptions: DEFAULT_TRANSACTION_OPTIONS,
+    }),
+    'admin',
+  );
   return adminPrisma;
 }
 

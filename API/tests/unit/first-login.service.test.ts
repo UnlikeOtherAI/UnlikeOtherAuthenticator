@@ -157,24 +157,48 @@ describe('first-login.service', () => {
     });
 
     expect(prisma.orgMember.findMany).toHaveBeenCalledWith({
-      where: { userId: 'user-1', status: 'ACTIVE', org: { domain: 'client.example.com' } },
+      where: {
+        userId: 'user-1',
+        status: 'ACTIVE',
+        org: { domain: 'client.example.com', lifecycleStatus: 'ACTIVE' },
+        AND: [{ OR: [{ role: { not: 'guest' } }, { org: { teams: { some: { members: { some: {
+          userId: 'user-1', status: 'ACTIVE', teamRole: 'guest', guestDomain: 'client.example.com' } } } } } }] }],
+      },
       select: { orgId: true, role: true },
+    });
+    expect(prisma.teamMember.findMany).toHaveBeenCalledWith({
+      where: {
+        userId: 'user-1',
+        status: 'ACTIVE',
+        AND: [{ OR: [{ teamRole: { not: 'guest' } }, { guestDomain: 'client.example.com' }] }],
+        team: {
+          lifecycleStatus: 'ACTIVE',
+          org: {
+            domain: 'client.example.com',
+            lifecycleStatus: 'ACTIVE',
+            members: { some: { userId: 'user-1', status: 'ACTIVE' } },
+          },
+        },
+      },
+      select: {
+        teamId: true,
+        teamRole: true,
+        team: { select: { orgId: true, iconUrl: true } },
+      },
     });
     expect(prisma.teamInvite.findMany).toHaveBeenCalledWith({
       where: {
+        email: 'jane@solo.com',
+        acceptedAt: null,
+        declinedAt: null,
+        revokedAt: null,
+        team: { lifecycleStatus: 'ACTIVE' },
+        approvalStatus: { in: ['NOT_REQUIRED', 'APPROVED'] },
+        OR: [{ expiresAt: null }, { expiresAt: { gt: expect.any(Date) } }],
+        org: { domain: 'client.example.com', lifecycleStatus: 'ACTIVE' },
         AND: [
-          { email: 'jane@solo.com' },
-          {
-            OR: [{ expectedUserKey: null }, { expectedUserKey: 'jane@solo.com' }],
-          },
-          { org: { domain: 'client.example.com' } },
-          {
-            acceptedAt: null,
-            declinedAt: null,
-            revokedAt: null,
-            approvalStatus: { in: ['NOT_REQUIRED', 'APPROVED'] },
-            OR: [{ expiresAt: null }, { expiresAt: { gt: expect.any(Date) } }],
-          },
+          { OR: [{ teamRole: { not: 'guest' } }, { issuerDomain: 'client.example.com' }] },
+          { OR: [{ expectedUserKey: null }, { expectedUserKey: 'jane@solo.com' }] },
         ],
       },
       select: {
@@ -237,15 +261,30 @@ describe('first-login.service', () => {
         },
       ],
     });
+    expect(crossProductPrisma.orgMember.findMany).toHaveBeenCalledWith({
+      where: {
+        userId: 'user-1',
+        status: 'ACTIVE',
+        org: { lifecycleStatus: 'ACTIVE' },
+        // Guest memberships stay with the product that issued them.
+        AND: [{ OR: [{ role: { not: 'guest' } }, { org: { teams: { some: { members: { some: {
+          userId: 'user-1', status: 'ACTIVE', teamRole: 'guest', guestDomain: 'api.deepsignal.live' } } } } } }] }],
+      },
+      select: { orgId: true, role: true },
+    });
     expect(crossProductPrisma.teamMember.findMany).toHaveBeenCalledWith({
       where: {
         userId: 'user-1',
         status: 'ACTIVE',
         team: {
+          lifecycleStatus: 'ACTIVE',
           org: {
+            lifecycleStatus: 'ACTIVE',
             members: { some: { userId: 'user-1', status: 'ACTIVE' } },
           },
         },
+        // Guest memberships stay with the product that issued them.
+        AND: [{ OR: [{ teamRole: { not: 'guest' } }, { guestDomain: 'api.deepsignal.live' }] }],
       },
       select: {
         teamId: true,

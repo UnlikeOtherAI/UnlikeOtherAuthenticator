@@ -85,6 +85,7 @@ describe('requireOrgRole — subject assertion user mode', () => {
       configJwt: 'verified-nessie-config.jwt',
       sourceDomain: 'api.nessie.works',
       audience: 'https://authentication.unlikeotherai.com/org',
+      twoFaEnabled: false,
     });
     expect(lockEpochShared).toHaveBeenCalledWith(
       { userId: 'user_1', domain: 'api.nessie.works', credentialEpoch: 7 },

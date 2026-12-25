@@ -66,6 +66,8 @@ export const oauthEndpoints: EndpointSchema[] = [
       state: 'string (optional)',
       scope: 'string (optional; preserved through signing and bound to the authorization code)',
       resource: 'string (optional; RFC 8707 — becomes the token aud)',
+      flow: 'string (optional; only "signatures" is accepted, paired with signing_token for server-issued agreement-signing continuation)',
+      signing_token: 'string (optional; opaque one-time signing continuation token paired with flow=signatures)',
     },
     response: { 200: 'Login UI HTML' },
   },

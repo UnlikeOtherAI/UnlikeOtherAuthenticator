@@ -5,11 +5,14 @@ import { AppError } from '../utils/errors.js';
 import type { ManagementDb, managementSession } from './org-sso-management.service.js';
 import { hashAssuranceReference } from './session-assurance.service.js';
 import { lockRefreshSessionUserDomain } from './refresh-session-lock.service.js';
+import { isActiveUser } from './entity-lifecycle.service.js';
+import { activeAuthorityUserWhere } from './organisation-team-authority.service.js';
+import { assertProductParticipation } from './product-participation.service.js';
 
 type Session = Awaited<ReturnType<typeof managementSession>>;
 export async function ownerRecoveryView(session: Session, db: ManagementDb, cursor?: string) {
   const members = await db.orgMember.findMany({ where: { orgId: session.orgId, status: 'ACTIVE',
-    user: { lifecycleStatus: 'ACTIVE' }, ...(cursor ? { userId: { gt: cursor } } : {}) }, orderBy: { userId: 'asc' }, take: 101,
+    user: activeAuthorityUserWhere(), ...(cursor ? { userId: { gt: cursor } } : {}) }, orderBy: { userId: 'asc' }, take: 101,
   select: { user: { select: { id: true, name: true, email: true, twoFaEnabled: true, twoFaSecret: true } } } });
   return { ...await recoveryReadiness(session.clientDomain, session.orgId, db), candidates: members.slice(0, 100).map(({ user }) => ({
     user_id: user.id, display_name: user.name, email: user.email, eligible: Boolean(user.twoFaEnabled && user.twoFaSecret),
@@ -19,10 +22,20 @@ export async function recoveryReadiness(clientDomain: string, orgId: string, db:
   const policy = await db.orgSsoPolicy.findUnique({ where: { clientDomain_orgId: { clientDomain, orgId } } });
   const contacts = await db.enterpriseRecoveryContact.findMany({ where: { clientDomain, orgId, revokedAt: null,
     policyRevision: policy?.recoveryRevision ?? 0 }, orderBy: { id: 'asc' } });
-  const people = await db.user.findMany({ where: { id: { in: contacts.map((contact) => contact.userId) }, lifecycleStatus: 'ACTIVE' },
-    select: { id: true, tokenVersion: true, twoFaEnabled: true, twoFaSecret: true } });
+  const people = await db.user.findMany({ where: { id: { in: contacts.map((contact) => contact.userId) }, ...activeAuthorityUserWhere() },
+    select: { id: true, lifecycleStatus: true, accountExpiresAt: true, tokenVersion: true, twoFaEnabled: true, twoFaSecret: true } });
   const members = await db.orgMember.findMany({ where: { orgId, userId: { in: contacts.map((contact) => contact.userId) }, status: 'ACTIVE' }, select: { userId: true } });
-  const suitable = contacts.filter((contact) => people.some((person) => person.id === contact.userId && person.twoFaEnabled && person.twoFaSecret &&
+  const participating = new Set<string>();
+  for (const person of people) {
+    if (!isActiveUser(person)) continue;
+    try {
+      await assertProductParticipation(db, person.id, clientDomain);
+      participating.add(person.id);
+    } catch (error) {
+      if (!(error instanceof AppError && error.message === 'PRODUCT_ACCOUNT_DELETED')) throw error;
+    }
+  }
+  const suitable = contacts.filter((contact) => participating.has(contact.userId) && people.some((person) => person.id === contact.userId && person.twoFaEnabled && person.twoFaSecret &&
     person.tokenVersion === contact.credentialEpoch && hashAssuranceReference(person.twoFaSecret) === contact.factorHash) &&
     members.some((member) => member.userId === contact.userId));
   const setup = contacts.length === 2 && suitable.length === 2 && suitable.every((contact) => contact.confirmedAt);
@@ -41,11 +54,21 @@ export async function setRecoveryContacts(session: Session, revision: number, id
   if (revision !== policy.recoveryRevision) throw new AppError('BAD_REQUEST', 409, 'SSO_REVISION_CONFLICT');
   if (policy.enforcement !== 'off') throw new AppError('FORBIDDEN', 403, 'RECOVERY_DISABLE_ENFORCEMENT_FIRST');
   for (const userId of [...ids].sort()) await lockRefreshSessionUserDomain({ userId, domain: session.clientDomain }, { prisma: tx });
-  const people = await tx.user.findMany({ where: { id: { in: ids }, lifecycleStatus: 'ACTIVE', twoFaEnabled: true },
+  const people = await tx.user.findMany({ where: { id: { in: ids }, ...activeAuthorityUserWhere(), twoFaEnabled: true },
     select: { id: true, tokenVersion: true, twoFaSecret: true } });
   const members = await tx.orgMember.findMany({ where: { orgId: session.orgId, userId: { in: ids }, status: 'ACTIVE' } });
   if (people.length !== 2 || people.some((person) => !person.twoFaSecret) || members.length !== 2) {
     throw new AppError('BAD_REQUEST', 400, 'RECOVERY_EXISTING_FACTOR_REQUIRED');
+  }
+  for (const person of people) {
+    try {
+      await assertProductParticipation(tx, person.id, session.clientDomain);
+    } catch (error) {
+      if (error instanceof AppError && error.message === 'PRODUCT_ACCOUNT_DELETED') {
+        throw new AppError('BAD_REQUEST', 400, 'RECOVERY_EXISTING_FACTOR_REQUIRED');
+      }
+      throw error;
+    }
   }
   await tx.enterpriseRecoveryContact.updateMany({ where: { ...scope, revokedAt: null }, data: { revokedAt: new Date() } });
   const updated = await tx.orgSsoPolicy.update({ where: { clientDomain_orgId: scope }, data: { recoveryRevision: { increment: 1 } } });

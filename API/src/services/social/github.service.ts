@@ -51,6 +51,7 @@ async function exchangeCodeForAccessToken(params: {
         'content-type': 'application/x-www-form-urlencoded',
       },
       body,
+      signal: AbortSignal.timeout(15_000),
     });
   } catch {
     throw new AppError('UNAUTHORIZED', 401, 'GITHUB_TOKEN_EXCHANGE_FAILED');
@@ -86,6 +87,7 @@ async function fetchGitHubUser(params: { accessToken: string }): Promise<Record<
         // Some deployments enforce a user-agent for API calls; include a stable one.
         'user-agent': 'uoa-auth-service',
       },
+      signal: AbortSignal.timeout(15_000),
     });
   } catch {
     throw new AppError('UNAUTHORIZED', 401, 'GITHUB_USERINFO_FAILED');
@@ -143,6 +145,7 @@ async function fetchGitHubVerifiedEmail(params: { accessToken: string }): Promis
         authorization: `Bearer ${params.accessToken}`,
         'user-agent': 'uoa-auth-service',
       },
+      signal: AbortSignal.timeout(15_000),
     });
   } catch {
     throw new AppError('UNAUTHORIZED', 401, 'GITHUB_EMAILS_FAILED');

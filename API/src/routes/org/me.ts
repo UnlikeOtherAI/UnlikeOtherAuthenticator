@@ -19,6 +19,7 @@ import { resolveProductTeamPolicy } from '../../services/product-team-policy.ser
 import { AppError } from '../../utils/errors.js';
 import { configVerifier } from '../../middleware/config-verifier.js';
 import { memberAvatarImageUrl } from '../../services/organisation.service.base.js';
+import { admitAgentGrantAssertion } from '../../services/agent-connection-grant-policy.service.js';
 import { assuranceValidationAnswer } from '../../services/confidential-assurance-validation.service.js';
 import { validateSessionAssurance } from '../../services/session-assurance.service.js';
 import { assertTenantEffectAuthority } from '../../services/tenant-effect-authority.service.js';
@@ -69,12 +70,24 @@ export function registerOrgMeRoute(app: FastifyInstance): void {
           const context = request.tenantContext;
           if (!context) throw new Error('Organisation authority read requires tenantContext');
           await assertTenantEffectAuthority(request, context, prisma, prisma, { userEpochLock: 'shared' });
-          // A proof checked before acquiring this connection may have been revoked while queued.
+          // A proof or agent grant checked before acquiring this connection may have been revoked while queued.
           if (claims.assuranceId) proof = await validateSessionAssurance({
             id: claims.assuranceId, userId: claims.userId, credentialEpoch: claims.tokenVersion,
             clientDomain: normalizedDomain, orgId: claims.active?.orgId ?? claims.org?.org_id,
             teamId: claims.active?.teamId,
           }, prisma);
+          if (claims.agentGrant?.id && claims.active) {
+            await admitAgentGrantAssertion({
+              handle: claims.agentGrant.id,
+              sourceDomain: normalizedDomain,
+              subjectId: claims.userId,
+              orgId: claims.active.orgId,
+              teamId: claims.active.teamId,
+              tokenVersion: claims.tokenVersion,
+              twoFaEnabled: config['2fa_enabled'] === true,
+              lock: true,
+            }, prisma);
+          }
         }
         // The proof this read just validated, in the words `POST /org/assurance/validate` uses,
         // so a product that needs both answers asks once. That route also requires the person's

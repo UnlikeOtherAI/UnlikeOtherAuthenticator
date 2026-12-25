@@ -1219,6 +1219,59 @@ default gives org `admin` all three capabilities, and the owner-only invariants 
 is pinned exhaustively — every role × scope × capability in `API/tests/unit/role-grants.test.ts`, and
 every role × gate in `API/tests/unit/organisation.service.capabilities.test.ts`.
 
+#### 24.1d Guests (2026-12-17)
+
+A **guest** is an external person admitted to chosen teams of one organisation and to nothing else
+in it. It is the second fixed role beside `owner` (`role-grants.ts` `GUEST_ROLE`), and a domain opts
+in by naming `guest` in **both** `org_roles` and `team_roles`. Config load refuses `guest` on one side
+only, without `member` in `org_roles`, in `role_grants` or in `member_invitable_team_roles`.
+
+- **Granted by a manager's named invitation only.** `teamRole: "guest"` is accepted on the single
+  member-initiated `POST .../teams/{teamId}/invitations` from a `members.manage` holder. Bulk
+  invitations, invite links, role editors, add-member calls, access requests and automatic joins
+  are refused it (`normalizeTeamRole` / `ensureOrgRole`).
+- **Org standing.** Accepting gives a new or re-admitted org membership the org role `guest`; an
+  ACTIVE org membership keeps its role. Any full team membership lifts an org guest to `member`,
+  held once in the database by trigger `team_member_lifts_org_guest` rather than restated on the
+  ~15 paths that write team memberships. A full invitation accepted by an ACTIVE guest of that team
+  upgrades the team role. Nothing lowers anyone to guest. Removing a person's last full team
+  membership leaves their org role unchanged; dropping it to `guest` is deliberately not automatic
+  (open follow-up).
+- **Reach.** A guest holds no capability at any scope, whatever the table says. An org guest is
+  refused by every `/org/organisations/{orgId}` route (`org-role-guard.ts`) and every team service
+  (`resolveAndAuthorizeTeamOrg`), and may not invite others. Org owners and admins keep their
+  org-derived role in a team where they also hold a guest row.
+- **What it may read: named people.** A guest works with people, so its product has to be able to
+  show who they are. `GET .../teams/{teamId}/members?subject_ids=` answers an org guest for a team
+  the calling product invited it to, while that membership is ACTIVE, with the named people only: no
+  email, no telephone number, and a `total` of the named ones (`requireOrgRoleOrNamedRosterGuest`,
+  `assertNamedGuestRosterRead`). `GET .../teams/{teamId}/people/{userId}/avatar` answers it with one
+  such person's picture on the same terms. Which people it names is the product's decision. Without
+  `subject_ids` it stays a 403, so a guest never learns who else is in the team. Backend mode is no
+  substitute: it stops at organisations the calling product created.
+- **Issuing product only.** Every invitation records the product that created it
+  (`team_invites.issuer_domain`), and acceptance copies it onto a guest membership
+  (`team_members.guest_domain`). Guest memberships and guest invitations are visible only to that
+  product, same-domain or `all_active_memberships`, and to no other, the organisation's own product
+  included: org context, first login, the hosted chooser, the team directory, team-scope checks and
+  pending invitations (`guest-membership.ts`). The issuing product need not own the organisation; a
+  resend keeps the original issuer. A product that never asked for guests never sees one. (Until
+  2026-12-20 the anchor was the organisation's own domain, so a guest invited by a product serving
+  another product's organisation could accept but never sign in. Migration
+  `20261220230000_guest_issuing_product` adds the columns without a backfill, so a guest row from
+  before it is visible to no product until the person is invited again.)
+- **Recognising the standing.** Invitations take an optional `clientReference` (unique per team
+  among actionable invitations; a repeat create with it is a no-op; carried onto a resend). `GET
+  /org/me` reports `guestInvitation: { inviteId, clientReference }` on a guest's `team_directory`
+  entry: the newest invitation the person accepted into that team.
+- **Supersedes §4.8 of `Docs/plans/2026-07-07-slack-style-login-and-membership.md`.** That design
+  reserved `TeamMember.isGuest`. A flag on the team row alone would leave the org row saying
+  `member`, so every product reading only the org role would treat the guest as a full member; the
+  role carries the standing at both scopes instead, and the column stays unused.
+
+Also fixed on the way: both invitation create paths treated a REMOVED team membership as "already a
+member" and silently created no invitation, contradicting acceptance, which re-admits REMOVED rows.
+
 ---
 
 ### 24.2 Database Schema
@@ -1601,7 +1654,10 @@ account (`ACCOUNT_EXPIRED`).
 - When a user is added to an org, they are auto-added to the default team.
 - The default team **cannot be deleted**.
 - The default team can be renamed but `isDefault` cannot be changed.
-- A user cannot be removed from their last team — remove them from the org instead.
+- A user cannot be removed from their last team — remove them from the org instead. The exception
+  is an org guest (§24.1d): removing a guest from the last team it was invited to also removes
+  its organisation membership and revokes its sessions for the organisation, because a guest has
+  no standing in the organisation apart from those teams.
 - Removing a user from a non-final team tombstones that exact team membership and, in the same
   transaction, revokes every scoped refresh-token family for `(userId, teamId)` across all issuing
   product domains. Other-team sessions remain valid, and re-adding the membership does not restore
@@ -1947,7 +2003,7 @@ All errors use `AppError` from `utils/errors.ts`. The global error handler retur
 | DELETE | `/org/organisations/:orgId/teams/:teamId`                 | Delete team (not default)        | Owner, Admin   |
 | POST   | `/org/organisations/:orgId/teams/:teamId/members`         | Add user to team                 | Owner, Admin   |
 | PUT    | `/org/organisations/:orgId/teams/:teamId/members/:userId` | Change team role                 | Owner, Admin   |
-| DELETE | `/org/organisations/:orgId/teams/:teamId/members/:userId` | Remove from team (not last team) | Owner, Admin   |
+| DELETE | `/org/organisations/:orgId/teams/:teamId/members/:userId` | Remove from team (not last team, except a guest's) | Owner, Admin   |
 
 #### Group Management (Read-Only)
 

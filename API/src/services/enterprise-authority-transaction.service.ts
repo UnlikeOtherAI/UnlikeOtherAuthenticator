@@ -1,5 +1,8 @@
 import type { PrismaClient } from '@prisma/client';
-import { runInTransaction } from '../db/tenant-context.js';
+import {
+  runInTransaction,
+  type InteractiveTransactionOptions,
+} from '../db/tenant-context.js';
 import { lockEnterpriseOutbox } from './org-sso-revocation.service.js';
 
 /** Authority writers acquire the committed-feed fence before policy, identity or row locks.
@@ -7,9 +10,14 @@ import { lockEnterpriseOutbox } from './org-sso-revocation.service.js';
 export function runEnterpriseAuthorityTransaction<T>(
   prisma: PrismaClient,
   body: (tx: PrismaClient) => Promise<T>,
+  options?: InteractiveTransactionOptions,
 ): Promise<T> {
-  return runInTransaction(prisma, async (tx) => {
-    await lockEnterpriseOutbox(tx);
-    return body(tx);
-  });
+  return runInTransaction(
+    prisma,
+    async (tx) => {
+      await lockEnterpriseOutbox(tx);
+      return body(tx);
+    },
+    options,
+  );
 }

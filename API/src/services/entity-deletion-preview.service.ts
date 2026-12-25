@@ -27,14 +27,169 @@ export async function activeBillingBlockers(tx: PrismaClient, scope: LifecycleSc
   if (await tx.billingCreditAccount.count({ where: { ...where, autoTopUpState: { not: 'DISABLED' } } })) blockers.push('Disable automatic top-up before deletion.');
   return blockers;
 }
+export type ProtectedTeamInviteRow = {
+  id: string;
+  teamId?: string;
+  resendOfId: string | null;
+  billingSeatSourceInviteId: string | null;
+  billingSeatSubscriptionId?: string | null;
+  billingSeatFundedAt?: Date | null;
+  acceptedAt: Date | null;
+  declinedAt: Date | null;
+  revokedAt: Date | null;
+};
+
+/** Shared `team_invites` scope for user erasure and retained-evidence preview. */
+export function buildUserTeamInviteWhere(
+  userId: string,
+  email: string | null,
+  domain: string | null,
+): Prisma.TeamInviteWhereInput {
+  return {
+    OR: [
+      { acceptedUserId: userId },
+      ...(email
+        ? [{
+            email: { equals: email, mode: 'insensitive' as const },
+            team: { org: { ...(domain ? { domain } : {}) } },
+          }]
+        : []),
+    ],
+  };
+}
+
+/**
+ * Resolve every invitation in `where` that cannot be physically deleted (initial/additional
+ * billing-funded seat, `billing_automatic_seat_changes` reference, external self-FK reference,
+ * or any transitive ancestor along `resendOfId` / `billingSeatSourceInviteId`). Shared by both
+ * `retainedEvidence` and `deleteTeamInvitesLeafFirst` so preview and sweep never diverge.
+ */
+export async function resolveProtectedTeamInvites(
+  tx: PrismaClient,
+  where: Prisma.TeamInviteWhereInput,
+): Promise<{ rows: ProtectedTeamInviteRow[]; protectedIds: Set<string> }> {
+  if (typeof tx.teamInvite?.findMany !== 'function') {
+    return { rows: [], protectedIds: new Set() };
+  }
+  const rows = (await tx.teamInvite.findMany({
+    where,
+    select: {
+      id: true,
+      teamId: true,
+      resendOfId: true,
+      billingSeatSourceInviteId: true,
+      billingSeatSubscriptionId: true,
+      billingSeatFundedAt: true,
+      acceptedAt: true,
+      declinedAt: true,
+      revokedAt: true,
+    },
+  })) as ProtectedTeamInviteRow[];
+  if (rows.length === 0) return { rows, protectedIds: new Set() };
+
+  const byId = new Map(rows.map((row) => [row.id, row]));
+  const rowIds = [...byId.keys()];
+  const protectedIds = new Set<string>();
+  const seatTrackedRowIds = new Set(
+    rows
+      .filter((row) => Boolean(row.billingSeatFundedAt || row.billingSeatSubscriptionId))
+      .map((row) => row.id),
+  );
+  if (typeof tx.billingAutomaticSeatChange?.findMany === 'function') {
+    const refs = await tx.billingAutomaticSeatChange.findMany({
+      where: { inviteId: { in: rowIds } },
+      select: { inviteId: true },
+    });
+    for (const ref of refs) {
+      if (ref.inviteId && byId.has(ref.inviteId)) {
+        protectedIds.add(ref.inviteId);
+        seatTrackedRowIds.add(ref.inviteId);
+      }
+    }
+  }
+  const externalSourceIds = [
+    ...new Set(
+      rows
+        .map((row) => row.billingSeatSourceInviteId)
+        .filter((sourceId): sourceId is string => Boolean(sourceId && !byId.has(sourceId))),
+    ),
+  ];
+  const seatTrackedExternalSourceIds = new Set<string>();
+  if (externalSourceIds.length > 0) {
+    const trackedSources = await tx.teamInvite.findMany({
+      where: {
+        id: { in: externalSourceIds },
+        OR: [
+          { billingSeatFundedAt: { not: null } },
+          { billingSeatSubscriptionId: { not: null } },
+          { billingSeatChanges: { some: {} } },
+        ],
+      },
+      select: { id: true },
+    });
+    for (const source of trackedSources) seatTrackedExternalSourceIds.add(source.id);
+  }
+  for (const row of rows) {
+    // Initially/additionally funded roots, roots with queued `+1` seat additions, AND any
+    // replacement referencing such a root via `billingSeatSourceInviteId` must close via
+    // `UPDATE` (trigger `billing_invitation_seat_closed`) rather than physical DELETE.
+    if (
+      seatTrackedRowIds.has(row.id) ||
+      (row.billingSeatSourceInviteId &&
+        (seatTrackedRowIds.has(row.billingSeatSourceInviteId) ||
+          seatTrackedExternalSourceIds.has(row.billingSeatSourceInviteId)))
+    ) {
+      protectedIds.add(row.id);
+    }
+  }
+  const externalRefs = await tx.teamInvite.findMany({
+    where: {
+      id: { notIn: rowIds },
+      OR: [
+        { resendOfId: { in: rowIds } },
+        { billingSeatSourceInviteId: { in: rowIds } },
+      ],
+    },
+    select: { resendOfId: true, billingSeatSourceInviteId: true },
+  });
+  for (const ref of externalRefs) {
+    if (ref.resendOfId && byId.has(ref.resendOfId)) protectedIds.add(ref.resendOfId);
+    if (ref.billingSeatSourceInviteId && byId.has(ref.billingSeatSourceInviteId)) {
+      protectedIds.add(ref.billingSeatSourceInviteId);
+    }
+  }
+  // Transitive closure upward along self-referencing RESTRICT edges.
+  const queue = [...protectedIds];
+  while (queue.length > 0) {
+    const nextId = queue.pop();
+    if (!nextId) continue;
+    const row = byId.get(nextId);
+    if (!row) continue;
+    for (const parentId of [row.resendOfId, row.billingSeatSourceInviteId]) {
+      if (parentId && byId.has(parentId) && !protectedIds.has(parentId)) {
+        protectedIds.add(parentId);
+        queue.push(parentId);
+      }
+    }
+  }
+  return { rows, protectedIds };
+}
+
 export type RetainedEvidence = { model: string; count: number; reason: string; scope?: LifecycleScope; targetId?: string };
-export async function retainedEvidence(tx: PrismaClient, scope: LifecycleScope, id: string): Promise<RetainedEvidence[]> {
+export async function retainedEvidence(
+  tx: PrismaClient,
+  scope: LifecycleScope,
+  id: string,
+  deletingTeamIds?: string[],
+): Promise<RetainedEvidence[]> {
   const referencedModel = scope === 'USER' ? 'User' : scope === 'TEAM' ? 'Team' : 'Organisation';
   const models = Prisma.dmmf.datamodel.models.filter(model => model.name.startsWith('Billing') ||
     ['AgreementSignature', 'SignatureClaimIntent'].includes(model.name));
   const evidence: RetainedEvidence[] = [];
   const queries: Prisma.Sql[] = [];
-  const identity = scope === 'USER' ? await tx.user.findUnique({ where: { id }, select: { email: true } }) : null;
+  const identity = scope === 'USER'
+    ? await tx.user.findUnique({ where: { id }, select: { email: true, domain: true } })
+    : null;
   for (const model of models) {
     const keys = model.fields.filter(f => f.kind === 'object' && f.type === referencedModel && f.relationOnDelete === 'Restrict')
       .flatMap(f => f.relationFromFields ?? []);
@@ -59,6 +214,35 @@ export async function retainedEvidence(tx: PrismaClient, scope: LifecycleScope, 
     scope === 'TEAM' ? { teamId: id } : { orgId: id } });
   if (machines) evidence.push({ model: 'MachineEnrollment', count: machines, scope, targetId: id,
     reason: 'Restricted immutable device consent and revocation history; connection authority ends with lifecycle removal.' });
+  // When evaluating a team as part of a combined organisation deletion (`deletingTeamIds`),
+  // derive its retained invites from the combined protected set across all deleting teams so
+  // sibling-team chains that are actually retained still protect their ancestor teams while
+  // sibling-team chains that are fully deletable are not overstated as retained evidence.
+  const combinedTeamScope = scope === 'TEAM' && Boolean(deletingTeamIds?.length);
+  const inviteWhere: Prisma.TeamInviteWhereInput =
+    scope === 'USER'
+      ? buildUserTeamInviteWhere(id, identity?.email ?? null, identity?.domain ?? null)
+      : combinedTeamScope
+        ? { teamId: { in: deletingTeamIds } }
+        : scope === 'TEAM'
+          ? { teamId: id }
+          : { orgId: id };
+  const { rows: inviteRows, protectedIds: retainedInviteIds } = await resolveProtectedTeamInvites(
+    tx,
+    inviteWhere,
+  );
+  const retainedInviteCount = combinedTeamScope
+    ? inviteRows.filter((row) => row.teamId === id && retainedInviteIds.has(row.id)).length
+    : retainedInviteIds.size;
+  if (retainedInviteCount > 0) {
+    evidence.push({
+      model: 'BillingAutomaticSeatChange',
+      count: retainedInviteCount,
+      scope,
+      targetId: id,
+      reason: 'Restricted commercial history; active collection must be settled separately.',
+    });
+  }
   for (const { model, count } of counts) {
     if (count) evidence.push({ model, count, scope, targetId: id, reason: model.startsWith('Billing')
       ? 'Restricted commercial history; active collection must be settled separately.'
@@ -143,7 +327,11 @@ export async function previewEntityDeletion(tx: PrismaClient, scope: LifecycleSc
     blockers.push('Finish pending product account erasure before removing its subject.');
   }
   const evidence = await retainedEvidence(tx, effectiveScope, effectiveTargetId);
-  for (const teamId of teamIds.filter(teamId => effectiveScope !== 'TEAM' || teamId !== effectiveTargetId)) evidence.push(...await retainedEvidence(tx, 'TEAM', teamId));
+  for (const teamId of teamIds.filter(teamId => effectiveScope !== 'TEAM' || teamId !== effectiveTargetId)) {
+    evidence.push(
+      ...await retainedEvidence(tx, 'TEAM', teamId, effectiveScope === 'ORGANISATION' ? teamIds : undefined),
+    );
+  }
   for (const userId of candidateIds.filter(userId => effectiveScope !== 'USER' || userId !== effectiveTargetId)) evidence.push(...await retainedEvidence(tx, 'USER', userId));
   // Live financial capabilities are not inert history. They must be closed before the job can finish.
   const billingWhere = orgId ? { orgId, ...(effectiveScope === 'TEAM' ? { teamId: id } : {}) } : { userId: id };
