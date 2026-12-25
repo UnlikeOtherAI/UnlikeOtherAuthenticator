@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { addTeamMember, removeTeamMember } from '../../src/services/team.service.js';
+import { addTeamMember, changeTeamMemberRole, removeTeamMember } from '../../src/services/team.service.js';
 import { makeConfig, makePrismaMock, now, useTeamServiceTestEnv } from './helpers/team-service-test-helpers.js';
 
 // CLAUDE.md 500-line split of team.service.test.ts: team membership add/remove. See
@@ -262,8 +262,97 @@ describe('Team service: members', () => {
     expect(prisma.teamMember.create).not.toHaveBeenCalled();
     expect(prisma.teamMember.update).toHaveBeenCalledWith({
       where: { id: 'tm-old' },
-      data: { teamRole: 'member', status: 'ACTIVE', statusChangedAt: expect.any(Date) },
+      data: { teamRole: 'member', guestDomain: null, status: 'ACTIVE', statusChangedAt: expect.any(Date) },
       select: expect.any(Object),
     });
+  });
+
+  it('rejects assigning reserved owner role or mutating/removing an existing team owner', async () => {
+    const prisma = makePrismaMock();
+    prisma.organisation.findFirst.mockResolvedValue({
+      id: 'org-1',
+      domain: 'acme.example.com',
+      name: 'Acme',
+      slug: 'acme',
+      ownerId: 'u-owner',
+      createdAt: now,
+      updatedAt: now,
+    });
+    prisma.orgMember.findFirst.mockResolvedValue({
+      id: 'm-admin',
+      orgId: 'org-1',
+      userId: 'u-admin',
+      role: 'admin',
+      createdAt: now,
+      updatedAt: now,
+    });
+    prisma.team.findFirst.mockResolvedValue({ id: 'team-1' });
+    prisma.teamMember.findFirst.mockResolvedValue({
+      id: 'tm-owner',
+      teamId: 'team-1',
+      userId: 'u-team-owner',
+      teamRole: 'owner',
+      createdAt: now,
+      updatedAt: now,
+    });
+
+    await expect(
+      addTeamMember(
+        {
+          orgId: 'org-1',
+          teamId: 'team-1',
+          domain: 'acme.example.com',
+          actorUserId: 'u-admin',
+          userId: 'u-target',
+          teamRole: 'owner',
+          config: makeConfig(),
+        },
+        { prisma },
+      ),
+    ).rejects.toMatchObject({ statusCode: 400, message: 'OWNER_ROLE_RESERVED' });
+
+    await expect(
+      changeTeamMemberRole(
+        {
+          orgId: 'org-1',
+          teamId: 'team-1',
+          domain: 'acme.example.com',
+          actorUserId: 'u-admin',
+          userId: 'u-admin',
+          teamRole: 'owner',
+          config: makeConfig(),
+        },
+        { prisma },
+      ),
+    ).rejects.toMatchObject({ statusCode: 400, message: 'OWNER_ROLE_RESERVED' });
+
+    await expect(
+      changeTeamMemberRole(
+        {
+          orgId: 'org-1',
+          teamId: 'team-1',
+          domain: 'acme.example.com',
+          actorUserId: 'u-admin',
+          userId: 'u-team-owner',
+          teamRole: 'member',
+          config: makeConfig(),
+        },
+        { prisma },
+      ),
+    ).rejects.toMatchObject({ statusCode: 400, message: 'OWNER_PROTECTED' });
+
+    await expect(
+      removeTeamMember(
+        {
+          orgId: 'org-1',
+          teamId: 'team-1',
+          domain: 'acme.example.com',
+          actorUserId: 'u-admin',
+          userId: 'u-team-owner',
+          config: makeConfig(),
+        },
+        { prisma },
+      ),
+    ).rejects.toMatchObject({ statusCode: 400, message: 'OWNER_PROTECTED' });
   });
 });

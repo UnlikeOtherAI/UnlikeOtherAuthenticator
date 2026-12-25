@@ -83,12 +83,12 @@ describe('Team service: self-join & visibility', () => {
       expect(prisma.teamMember.create).not.toHaveBeenCalled();
     });
 
-    it('reactivates a previously REMOVED membership instead of duplicating it', async () => {
+    it('reactivates a previously REMOVED membership and resets privileged roles to member', async () => {
       const prisma = makePrismaMock();
       mockOrgAndActor(prisma);
       prisma.team.findFirst.mockResolvedValue({ id: 'team-1', joinPolicy: 'OPEN_TO_ORG' });
       prisma.teamMember.count.mockResolvedValueOnce(0).mockResolvedValueOnce(0);
-      prisma.teamMember.findFirst.mockResolvedValue({ id: 'tm-old', status: 'REMOVED' });
+      prisma.teamMember.findFirst.mockResolvedValue({ id: 'tm-old', status: 'REMOVED', teamRole: 'owner' });
       prisma.teamMember.update.mockResolvedValue({
         id: 'tm-old',
         teamId: 'team-1',
@@ -109,13 +109,36 @@ describe('Team service: self-join & visibility', () => {
         { prisma },
       );
 
-      expect(member).toMatchObject({ id: 'tm-old', userId: 'u-actor' });
+      expect(member).toMatchObject({ id: 'tm-old', userId: 'u-actor', teamRole: 'member' });
       expect(prisma.teamMember.create).not.toHaveBeenCalled();
       expect(prisma.teamMember.update).toHaveBeenCalledWith({
         where: { id: 'tm-old' },
-        data: { status: 'ACTIVE', statusChangedAt: expect.any(Date) },
+        data: { teamRole: 'member', guestDomain: null, status: 'ACTIVE', statusChangedAt: expect.any(Date) },
         select: expect.any(Object),
       });
+    });
+
+    it('rejects self-join when joinPolicy changes to INVITE_ONLY before the transaction lock', async () => {
+      const prisma = makePrismaMock();
+      mockOrgAndActor(prisma);
+      prisma.team.findFirst
+        .mockResolvedValueOnce({ id: 'team-1', joinPolicy: 'OPEN_TO_ORG' })
+        .mockResolvedValueOnce({ id: 'team-1', joinPolicy: 'INVITE_ONLY' });
+
+      const promise = selfJoinTeam(
+        {
+          orgId: 'org-1',
+          teamId: 'team-1',
+          domain: 'acme.example.com',
+          actorUserId: 'u-actor',
+          config: makeConfig(),
+        },
+        { prisma },
+      );
+
+      await expect(promise).rejects.toMatchObject({ code: 'BAD_REQUEST', statusCode: 400 });
+      expect(prisma.teamMember.create).not.toHaveBeenCalled();
+      expect(prisma.teamMember.update).not.toHaveBeenCalled();
     });
 
     it('rejects self-join when the caller already has an ACTIVE membership', async () => {

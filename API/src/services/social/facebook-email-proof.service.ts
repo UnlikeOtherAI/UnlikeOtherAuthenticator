@@ -114,7 +114,7 @@ async function loadProof(params: {
   if (!params.cookie) throw failed();
   const proof = await params.prisma.facebookEmailProof.findUnique({ where: { id: params.cookie.id } });
   if (!proof || proof.usedAt || proof.expiresAt.getTime() <= Date.now() ||
-      proof.attempts >= LOGIN_CODE_MAX_ATTEMPTS ||
+      (!params.requireVerified && proof.attempts >= LOGIN_CODE_MAX_ATTEMPTS) ||
       (params.requireVerified && !proof.verifiedAt) ||
       (params.completionStateJwt !== undefined && proof.completionStateJwt !== params.completionStateJwt) ||
       !equalHash(proof.browserHash, hashScoped(`${params.cookie.id}:${params.cookie.nonce}`))) {
