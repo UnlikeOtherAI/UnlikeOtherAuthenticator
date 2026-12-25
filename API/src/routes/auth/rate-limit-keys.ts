@@ -63,10 +63,10 @@ function ipRateLimiter(prefix: string, limit: number, windowMs: number): RateLim
 // work. The global number is deliberately sized so that tripping it (~1,000 req/s per instance)
 // costs the attacker more than the cheap service-wide 429 costs us — below that volume the flood
 // must exhaust CPU or the database before it can deny service through this limiter.
-function globalRateLimiter(prefix: string, limit: number): RateLimiter {
+function globalRateLimiter(prefix: string, limit: number, windowMs = MINUTE_MS): RateLimiter {
   return createRateLimiter({
     limit,
-    windowMs: MINUTE_MS,
+    windowMs,
     scope: 'global',
     keyBuilder: () => `${prefix}:global`,
   });

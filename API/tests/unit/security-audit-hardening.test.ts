@@ -31,6 +31,12 @@ const TINY_PNG = Buffer.from(
   'base64',
 );
 
+function toArrayBuffer(buf: Buffer): ArrayBuffer {
+  const copy = new Uint8Array(buf.byteLength);
+  copy.set(buf);
+  return copy.buffer;
+}
+
 describe('Security audit hardening: prototype safety, crypto, SSRF, QR, i18n, rate-limiter, PDF', () => {
   const savedNodeEnv = process.env.NODE_ENV;
   const savedCustody = process.env.ENTERPRISE_SSO_CUSTODY_PROVIDER;
@@ -140,7 +146,7 @@ describe('Security audit hardening: prototype safety, crypto, SSRF, QR, i18n, ra
     const svgFetch = vi.fn().mockResolvedValue({
       ok: true,
       headers: new Headers({ 'content-type': 'image/png" onload="alert(1)' }),
-      arrayBuffer: async () => Buffer.from('<svg onload="alert(1)"/>'),
+      arrayBuffer: async () => toArrayBuffer(Buffer.from('<svg onload="alert(1)"/>')),
       body: null,
     });
     const qrWithHostileRemote = await renderTotpQrSvg(
@@ -153,7 +159,7 @@ describe('Security audit hardening: prototype safety, crypto, SSRF, QR, i18n, ra
     const pngFetch = vi.fn().mockResolvedValue({
       ok: true,
       headers: new Headers({ 'content-type': 'image/jpeg" x="y' }),
-      arrayBuffer: async () => TINY_PNG,
+      arrayBuffer: async () => toArrayBuffer(TINY_PNG),
       body: null,
     });
     const qrWithPng = await renderTotpQrSvg(

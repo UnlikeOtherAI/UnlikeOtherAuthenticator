@@ -52,17 +52,17 @@ describe('Security audit hardening: RBAC, billing, signatures, facebook proof, H
     } as never;
 
     await expect(
-      getOrgContractStatus({ orgId: 'org-1', contractKey: 'deeptest_active_testing', callerUserId: 'u-guest' }, { prisma: guestPrisma }),
+      getOrgContractStatus({ orgId: 'org-1', contractKey: 'deeptest_authorization', callerUserId: 'u-guest' }, { prisma: guestPrisma }),
     ).rejects.toMatchObject({ statusCode: 403, message: 'ACCESS_DENIED' });
 
     await expect(
       signOrgContract(
         {
           orgId: 'org-1',
-          contractKey: 'deeptest_active_testing',
+          contractKey: 'deeptest_authorization',
           callerUserId: 'u-guest',
           signerRole: 'Contractor',
-          contractVersion: '2026-10-16-v1',
+          contractVersion: '1.0',
           authorityDeclared: true,
           scopeDeclared: true,
         },
@@ -94,7 +94,7 @@ describe('Security audit hardening: RBAC, billing, signatures, facebook proof, H
     } as never;
     await expect(
       askOrgContractSigner(
-        { orgId: 'org-1', contractKey: 'deeptest_active_testing', callerUserId: 'u-member', targetUserId: 'u-guest' },
+        { orgId: 'org-1', contractKey: 'deeptest_authorization', callerUserId: 'u-member', targetUserId: 'u-guest' },
         { prisma: askGuestPrisma },
       ),
     ).rejects.toMatchObject({ statusCode: 404, message: 'USER_NOT_FOUND' });
@@ -137,7 +137,7 @@ describe('Security audit hardening: RBAC, billing, signatures, facebook proof, H
 
     await expect(
       transferOrganisationOwnership(
-        { orgId: 'org-1', domain: 'app.example.com', actorUserId: 'u-owner', newOwnerUserId: 'u-guest', config: { domain: 'app.example.com', org_features: { enabled: true } } as never },
+        { orgId: 'org-1', domain: 'app.example.com', actorUserId: 'u-owner', newOwnerId: 'u-guest', config: { domain: 'app.example.com', org_features: { enabled: true } } as never },
         { env: { DATABASE_URL: 'postgres://test' } as never, prisma },
       ),
     ).rejects.toMatchObject({ statusCode: 400 });
