@@ -22,6 +22,11 @@ export const PRODUCTION_PUBLIC_ERROR_CODES = new Set([
   // Authenticated billing display bindings require a new deliberate action, never a new login.
   'BILLING_CONTEXT_REQUIRED',
   'BILLING_CONTEXT_STALE',
+  // Authenticated platform-admin step-up requirements (>5 min session) on sensitive billing actions.
+  // Emitted only after requireAdminSuperuser succeeds so Admin can prompt for fresh auth without
+  // mistakenly signing out a still-valid admin session.
+  'BILLING_CREDIT_GRANT_FRESH_SESSION_REQUIRED',
+  'PAID_EXCEPTION_FRESH_SESSION_REQUIRED',
   // Exact financial-manager invoice LIST needs a read-only recovery state, not an empty list.
   'BILLING_ADDON_HISTORY_RECONCILIATION_REQUIRED',
   'BILLING_ORGANISATION_OVERVIEW_REQUIRED',

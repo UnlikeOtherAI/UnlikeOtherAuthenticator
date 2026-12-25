@@ -78,6 +78,11 @@ export function UserDetailPage() {
             <StatusBadge status={user.status} />
             <Badge variant={user.twofa ? 'green' : 'slate'}>{user.twofa ? '2FA enabled' : '2FA not enrolled'}</Badge>
             <MethodBadge method={user.method} />
+            {user.userDomain ? (
+              <Badge variant="amber">{`Scoped: ${user.userDomain}`}</Badge>
+            ) : (
+              <Badge variant="slate">Global identity</Badge>
+            )}
             {user.avatarSource ? <Badge variant="slate">{`Avatar: ${avatarSourceLabels[user.avatarSource]}`}</Badge> : null}
           </>
         }
@@ -115,8 +120,16 @@ export function UserDetailPage() {
             </Button>
       </Card> : null}
       {tab === 'profile' ?
-      <div className="mb-5">
-        <div className="mb-4 flex flex-wrap gap-3">{user.domains.map((domain) => <Link state={recordState} key={domain} className="text-sm text-indigo-600" to={`/domains/${encodeURIComponent(domain)}`}>{domain}</Link>)}</div>
+      <div className="mb-5 space-y-4">
+        <Card className="p-4">
+          <p className="text-xs font-semibold uppercase tracking-wide text-gray-400">Identity scope</p>
+          <p className="mt-1 text-sm text-gray-800">
+            {user.userDomain
+              ? `This account is scoped exclusively to ${user.userDomain}. Accounts on other services or global product domains with the same email are distinct identities with separate credentials and 2FA.`
+              : 'This account is a global identity shared across registered website services that use global user scope. Platform admin accounts scoped to the auth domain remain separate.'}
+          </p>
+        </Card>
+        <div className="flex flex-wrap gap-3">{user.domains.map((domain) => <Link state={recordState} key={domain} className="text-sm text-indigo-600" to={`/domains/${encodeURIComponent(domain)}`}>{domain}</Link>)}</div>
         <UserAvatarSection userId={user.id} userName={user.name ?? user.email ?? 'Deleted user'} />
       </div> : null}
       {tab === 'memberships' ? <>
@@ -124,7 +137,12 @@ export function UserDetailPage() {
       <Card className="mb-4">
         <CardHeader>Organisations</CardHeader>
         <div className="divide-y divide-gray-100">
-          {organisations.filter((org) => org.members.some((member) => member.id === user.id)).map((org) => <div className="px-5 py-3" key={org.id}><Link state={recordState} className="text-sm text-indigo-600" to={`/organisations/${org.id}`}>{org.name}</Link></div>)}
+          {organisations.filter((org) => org.members.some((member) => member.id === user.id)).map((org) => (
+            <div className="flex flex-wrap items-center justify-between gap-2 px-5 py-3" key={org.id}>
+              <Link state={recordState} className="text-sm text-indigo-600" to={`/organisations/${org.id}`}>{org.name}</Link>
+              {org.domain ? <span className="font-mono text-xs text-gray-500">{org.domain}</span> : null}
+            </div>
+          ))}
         </div>
       </Card>
       <Card>

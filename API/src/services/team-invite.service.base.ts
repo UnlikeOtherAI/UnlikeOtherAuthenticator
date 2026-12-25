@@ -81,6 +81,8 @@ export const TEAM_INVITE_SELECT = {
   email: true,
   inviteName: true,
   teamRole: true,
+  orgRole: true,
+  expectedUserKey: true,
   clientReference: true,
   redirectUrl: true,
   invitedByUserId: true,
@@ -224,11 +226,13 @@ function toApprovalStatusValue(value: string | null | undefined): InviteApproval
  * fetchable with the same credential the caller used.
  */
 export function toInviteRecord(
-  row: PendingInviteRow,
+  row: PendingInviteRow & { orgRole?: string | null; expectedUserKey?: string | null },
   now: Date,
   domain: string,
 ): TeamInviteRecord {
-  const { approvalStatus, ...rest } = row;
+  const { approvalStatus, orgRole: _orgRole, expectedUserKey: _expectedUserKey, ...rest } = row;
+  void _orgRole;
+  void _expectedUserKey;
 
   return {
     ...rest,

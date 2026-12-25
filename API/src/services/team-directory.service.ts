@@ -286,7 +286,7 @@ export async function buildSidebarPendingInvites(
 
   const user = await prisma.user.findUnique({
     where: { lifecycleStatus: 'ACTIVE', id: params.userId },
-    select: { email: true },
+    select: { email: true, userKey: true },
   });
   if (!user || !user.email) return [];
 
@@ -297,6 +297,7 @@ export async function buildSidebarPendingInvites(
     where: pendingInviteWhereForCaller({
       email: requireIdentityEmail(user.email),
       userId: params.userId,
+      userKey: user.userKey,
       domain: params.domain,
       policy,
       now,

@@ -77,7 +77,7 @@ export async function buildFirstLoginBlock(
 
   const user = await prisma.user.findUnique({
     where: { lifecycleStatus: 'ACTIVE', id: params.userId },
-    select: { email: true },
+    select: { email: true, userKey: true },
   });
   if (!user || !user.email) {
     return null;
@@ -127,7 +127,16 @@ export async function buildFirstLoginBlock(
         // not yet real pending invites for the invitee — excluded from every pending-invite surface.
         ...pendingInviteStatusWhere({ now }),
         org: { domain, lifecycleStatus: 'ACTIVE' },
-        AND: [productTeamInviteWhere(domain)],
+        AND: [
+          productTeamInviteWhere(domain),
+          // A privileged invitation is bound to one identity; nobody else is told it exists.
+          {
+            OR: [
+              { expectedUserKey: null },
+              ...(user.userKey ? [{ expectedUserKey: user.userKey }] : []),
+            ],
+          },
+        ],
       },
       select: {
         id: true,

@@ -104,7 +104,7 @@ describe('first-login.service', () => {
 
   it('maps orgMember, teamMember, and pending invite rows and sets can_accept_invite', async () => {
     const prisma = {
-      user: { findUnique: vi.fn(async () => ({ email: 'jane@solo.com' })) },
+      user: { findUnique: vi.fn(async () => ({ email: 'jane@solo.com', userKey: 'jane@solo.com' })) },
       orgMember: {
         findMany: vi.fn(async () => [
           { orgId: 'org-1', role: 'owner' },
@@ -196,7 +196,10 @@ describe('first-login.service', () => {
         approvalStatus: { in: ['NOT_REQUIRED', 'APPROVED'] },
         OR: [{ expiresAt: null }, { expiresAt: { gt: expect.any(Date) } }],
         org: { domain: 'client.example.com', lifecycleStatus: 'ACTIVE' },
-        AND: [{ OR: [{ teamRole: { not: 'guest' } }, { issuerDomain: 'client.example.com' }] }],
+        AND: [
+          { OR: [{ teamRole: { not: 'guest' } }, { issuerDomain: 'client.example.com' }] },
+          { OR: [{ expectedUserKey: null }, { expectedUserKey: 'jane@solo.com' }] },
+        ],
       },
       select: {
         id: true,

@@ -45,11 +45,19 @@ export function DomainOverviewTab({ counts, domain, section = 'overview' }: Doma
     onError: (err) => setRotateError(err instanceof Error ? err.message : 'Rotation failed. Please try again.'),
   });
 
-  const labelDirty = label.trim() !== domain.label;
+  const isRegistered = domain.registered !== false;
+  const labelDirty = isRegistered && label.trim() !== domain.label;
   const isActive = domain.status === 'active';
 
   return (
     <div className="space-y-5">
+      {!isRegistered ? (
+        <Card className="border-amber-200 bg-amber-50/70 p-4 text-sm text-amber-950">
+          {domain.isInternalPlatform
+            ? 'This is the internal platform admin service domain. Platform admin accounts are domain-scoped here and managed separately from registered website services.'
+            : 'This hostname is not registered as an active website service, but still has organisations or records attached to it. Register the domain before configuring client credentials or policies.'}
+        </Card>
+      ) : null}
       {section === 'overview' ? <>
       <div className="grid gap-3 md:grid-cols-3">
         <MetricCard label="Organisations" value={counts.organisations} href="?tab=organisations" />
@@ -80,7 +88,7 @@ export function DomainOverviewTab({ counts, domain, section = 'overview' }: Doma
             <TextField disabled value={domain.name} />
           </FieldShell>
           <FieldShell label="Friendly name">
-            <TextField value={label} placeholder="Acme Inc." onChange={(event) => setLabel(event.target.value)} />
+            <TextField disabled={!isRegistered} value={label} placeholder="Acme Inc." onChange={(event) => setLabel(event.target.value)} />
           </FieldShell>
         </div>
         <p className="mt-3 text-xs text-gray-400">Added {domain.created}</p>
@@ -122,6 +130,7 @@ export function DomainOverviewTab({ counts, domain, section = 'overview' }: Doma
         </dl>
         <div className="mt-4 flex flex-wrap gap-2">
           <Button
+            disabled={!isRegistered}
             onClick={() =>
               confirm(
                 `Email claim link for ${domain.name}?`,
@@ -135,6 +144,7 @@ export function DomainOverviewTab({ counts, domain, section = 'overview' }: Doma
             Rotate and email claim link
           </Button>
           <Button
+            disabled={!isRegistered}
             onClick={() =>
               confirm(
                 `Rotate ${domain.name} and reveal the new secret?`,
@@ -148,6 +158,7 @@ export function DomainOverviewTab({ counts, domain, section = 'overview' }: Doma
             Rotate and reveal once
           </Button>
           <Button
+            disabled={!isRegistered}
             variant={isActive ? 'danger' : 'secondary'}
             onClick={() =>
               confirm(

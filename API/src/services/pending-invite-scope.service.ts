@@ -77,6 +77,7 @@ export function inviteOrgReach(params: {
 export function pendingInviteWhereForCaller(params: {
   email: string;
   userId: string;
+  userKey?: string | null;
   domain: string;
   policy: ProductTeamPolicy;
   now: Date;
@@ -84,6 +85,12 @@ export function pendingInviteWhereForCaller(params: {
   return {
     AND: [
       { email: params.email },
+      {
+        OR: [
+          { expectedUserKey: null },
+          ...(params.userKey ? [{ expectedUserKey: params.userKey }] : []),
+        ],
+      },
       pendingInviteStatusWhere({ now: params.now }),
       inviteOrgReach({ userId: params.userId, domain: params.domain, policy: params.policy }),
       // A guest invitation is the issuing product's to show; no other product offers it.

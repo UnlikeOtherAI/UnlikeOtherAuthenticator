@@ -55,6 +55,8 @@ export async function acceptTeamInviteWithinTransaction(params: {
       email: true,
       inviteName: true,
       teamRole: true,
+      orgRole: true,
+      expectedUserKey: true,
       issuerDomain: true,
       acceptedUserId: true,
       acceptedAt: true,
@@ -122,13 +124,16 @@ export async function acceptTeamInviteWithinTransaction(params: {
 
   const user = await params.prisma.user.findUnique({
     where: { id: params.userId },
-    select: { id: true, email: true, name: true, lifecycleStatus: true, accountExpiresAt: true },
+    select: { id: true, email: true, name: true, userKey: true, lifecycleStatus: true, accountExpiresAt: true },
   });
   if (!user || !isActiveUser(user, params.now)) {
     throw new AppError('BAD_REQUEST', 400);
   }
 
   if (requireIdentityEmail(user.email).toLowerCase() !== invite.email.toLowerCase()) {
+    throw new AppError('BAD_REQUEST', 400);
+  }
+  if (invite.orgRole === 'admin' && invite.expectedUserKey && user.userKey !== invite.expectedUserKey) {
     throw new AppError('BAD_REQUEST', 400);
   }
 
@@ -151,6 +156,8 @@ export async function acceptTeamInviteWithinTransaction(params: {
   // a full team membership lifts an org guest to `member` in the database
   // (migration 20261220190000_team_guest_role), and a guest invitation never lowers anyone.
   const joiningOrgRole = isGuestInvite ? GUEST_ROLE : 'member';
+  // Only a brand-new organisation membership can start as admin. A guest invitation never can.
+  const newMemberOrgRole = !isGuestInvite && invite.orgRole === 'admin' ? 'admin' : joiningOrgRole;
   // A guest membership belongs to the product that issued the invitation, which need not be the
   // organisation's own product (guest-membership.ts); every other role carries none.
   const guestDomain = isGuestInvite ? invite.issuerDomain : null;
@@ -206,11 +213,12 @@ export async function acceptTeamInviteWithinTransaction(params: {
   }
 
   if (!existingMembershipInOrganisation) {
+    if (newMemberOrgRole === 'admin') ensureOrgRole('admin', parseOrgFeatureRoles(params.config));
     await params.prisma.orgMember.create({
       data: {
         orgId: invite.orgId,
         userId: params.userId,
-        role: joiningOrgRole,
+        role: newMemberOrgRole,
       },
       select: { id: true },
     });
@@ -367,6 +375,7 @@ export async function declineTeamInviteForUser(params: {
   const inviteSelect = {
     id: true,
     email: true,
+    expectedUserKey: true,
     acceptedAt: true,
     declinedAt: true,
     revokedAt: true,
@@ -398,9 +407,12 @@ export async function declineTeamInviteForUser(params: {
 
   const user = await params.prisma.user.findUnique({
     where: { id: params.userId },
-    select: { email: true, lifecycleStatus: true, accountExpiresAt: true },
+    select: { email: true, userKey: true, lifecycleStatus: true, accountExpiresAt: true },
   });
   if (!user || !isActiveUser(user, params.now) || requireIdentityEmail(user.email).toLowerCase() !== invite.email.toLowerCase()) {
+    throw new AppError('BAD_REQUEST', 400);
+  }
+  if (invite.expectedUserKey && user.userKey !== invite.expectedUserKey) {
     throw new AppError('BAD_REQUEST', 400);
   }
 

@@ -42,22 +42,34 @@ export function DomainAccessTab({ domain }: { domain: Domain }) {
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ['admin'] }),
   });
 
+  const isRegistered = domain.registered !== false;
   const dirty =
-    !sameList(form.allowedEmailDomains, domain.allowedEmailDomains) ||
-    !sameList(form.allowedEmails, domain.allowedEmails) ||
-    !sameList(form.allowedRedirectUrls, domain.allowedRedirectUrls);
+    isRegistered &&
+    (!sameList(form.allowedEmailDomains, domain.allowedEmailDomains) ||
+      !sameList(form.allowedEmails, domain.allowedEmails) ||
+      !sameList(form.allowedRedirectUrls, domain.allowedRedirectUrls));
 
   function submit() {
+    if (!isRegistered) return;
     setError(false);
     save.mutate(form);
   }
 
   return (
     <div className="space-y-5">
-      <TwoFactorPolicySelect title="Two-factor authentication" description="The strongest service and organisation policy applies at sign-in." value={domain.twoFaPolicy} options={DOMAIN_TWOFA_POLICY_OPTIONS} saving={policy.isPending} onSave={(next) => isDomainTwoFaPolicy(next) ? policy.mutateAsync(next) : Promise.resolve()} />
+      {!isRegistered ? (
+        <Card className="border-amber-200 bg-amber-50/70 p-4 text-sm text-amber-950">
+          {domain.isInternalPlatform
+            ? 'Access policies for the internal platform admin service domain are enforced by server configuration and cannot be edited here.'
+            : 'Register this hostname as a website service before configuring 2FA policies, login allow-lists, or redirect URLs.'}
+        </Card>
+      ) : null}
+      {isRegistered ? (
+        <TwoFactorPolicySelect title="Two-factor authentication" description="The strongest service and organisation policy applies at sign-in." value={domain.twoFaPolicy} options={DOMAIN_TWOFA_POLICY_OPTIONS} saving={policy.isPending} onSave={(next) => isDomainTwoFaPolicy(next) ? policy.mutateAsync(next) : Promise.resolve()} />
+      ) : null}
       <div className="flex items-center justify-between gap-3">
         <p className="text-xs text-gray-500">Changes to login access and redirect URLs apply on the next sign-in.</p>
-        <Button icon="check" variant="primary" size="sm" disabled={!dirty || save.isPending} onClick={submit}>
+        <Button icon="check" variant="primary" size="sm" disabled={!isRegistered || !dirty || save.isPending} onClick={submit}>
           {save.isPending ? 'Saving…' : 'Save changes'}
         </Button>
       </div>

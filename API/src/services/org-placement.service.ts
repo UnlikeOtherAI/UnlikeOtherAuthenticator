@@ -12,6 +12,7 @@ import {
 } from './organisation.service.base.js';
 import { deriveUniqueTeamSlug } from './team.service.base.js';
 import { withAutomaticOrganisationSlug } from './organisation-slug-admission.service.js';
+import { buildUserIdentity } from './user-scope.service.js';
 
 type OrgPlacementPrisma = Pick<PrismaClient, '$transaction'> & {
   organisation: Pick<PrismaClient['organisation'], 'findUnique' | 'create' | 'findFirst'>;
@@ -94,13 +95,21 @@ function deriveOrgNameFromUser(params: { name?: string | null; email: string }):
 async function hasPendingInviteForEmail(params: {
   prisma: OrgPlacementPrisma;
   email: string;
+  userKey: string;
 }): Promise<boolean> {
   const invite = await params.prisma.teamInvite.findFirst({
     where: {
-      email: params.email,
-      acceptedAt: null,
-      declinedAt: null,
-      revokedAt: null,
+      AND: [
+        { email: params.email },
+        {
+          OR: [{ expectedUserKey: null }, { expectedUserKey: params.userKey }],
+        },
+        {
+          acceptedAt: null,
+          declinedAt: null,
+          revokedAt: null,
+        },
+      ],
     },
     select: { id: true },
   });
@@ -408,7 +417,12 @@ export async function placeUserInConfiguredOrganisation(
   }
 
   if (orgFeatures.pending_invites_block_auto_create) {
-    const blocked = await hasPendingInviteForEmail({ prisma, email: params.email });
+    const { userKey } = buildUserIdentity({
+      email: params.email,
+      domain,
+      userScope: params.config.user_scope,
+    });
+    const blocked = await hasPendingInviteForEmail({ prisma, email: params.email, userKey });
     if (blocked) {
       return { status: 'skipped', reason: 'pending_invite_blocks_auto_create' };
     }

@@ -183,7 +183,7 @@ export function ConfidentialDelegationFormDialog({ mapping, onClose, open }: Pro
               >
                 <option value="">Select an active domain</option>
                 {domains
-                  .filter((domain) => domain.status === 'active')
+                  .filter((domain) => domain.status === 'active' && domain.registered !== false)
                   .map((domain) => (
                     <option key={domain.id} value={domain.name}>
                       {domain.name}

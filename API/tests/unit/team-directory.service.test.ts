@@ -272,10 +272,11 @@ describe('team-directory service: buildSidebarPendingInvites', () => {
       AND: Record<string, unknown>[];
     };
     expect(where.AND[0]).toEqual({ email: 'jane@acme.com' });
+    expect(where.AND[1]).toEqual({ OR: [{ expectedUserKey: null }] });
     // The eligibility predicate keeps its own top-level OR (the expiry pair). Composing the
     // organisation reach as a sibling AND clause rather than a spread is what stops that OR
     // being overwritten — an expired invitation would otherwise come back.
-    expect(where.AND[1]).toMatchObject({
+    expect(where.AND[2]).toMatchObject({
       acceptedAt: null,
       declinedAt: null,
       revokedAt: null,
@@ -284,7 +285,7 @@ describe('team-directory service: buildSidebarPendingInvites', () => {
     });
     // Domain-scoped product: every organisation on this domain, and nothing else. Crucially NOT
     // narrowed to the organisation the caller's access token is scoped to.
-    expect(where.AND[2]).toEqual({ OR: [{ org: { domain: 'acme.example.com' } }] });
+    expect(where.AND[3]).toEqual({ OR: [{ org: { domain: 'acme.example.com' } }] });
   });
 
   // The invitee is never told the sender's address — the invitation e-mail does not carry it
@@ -345,7 +346,7 @@ describe('team-directory service: buildSidebarPendingInvites', () => {
     };
     // Same reach as `buildSidebarTeams` under this policy: the domain's organisations plus the
     // ones the caller is already an ACTIVE member of, whichever domain founded them.
-    expect(where.AND[2]).toEqual({
+    expect(where.AND[3]).toEqual({
       OR: [
         { org: { domain: 'acme.example.com' } },
         { org: { members: { some: { userId: 'user-1', status: 'ACTIVE' } } } },

@@ -71,7 +71,7 @@ export async function applyDraft(input: Apply, actor: LifecycleActor) {
       if (
         plan.revision !== revision ||
         plan.rows.some((r) => r.action === 'blocked') ||
-        (!input.confirmAdmins && plan.rows.some((r) => r.role === 'admin' && r.action !== 'skip'))
+        (!input.confirmAdmins && plan.rows.some((r) => (r.role === 'admin' || r.orgRole === 'admin') && r.action !== 'skip'))
       )
         changed();
       const org =
@@ -119,6 +119,7 @@ export async function applyDraft(input: Apply, actor: LifecycleActor) {
               orgId,
               teamId,
               teamRole: row.role,
+              orgRole: row.orgRole,
               actor: { ...provenance, tokenVersion: actor.tokenVersion },
             },
             { prisma: tx },
@@ -134,7 +135,7 @@ export async function applyDraft(input: Apply, actor: LifecycleActor) {
             {
               ...params,
               invitedBy: { userId: actor.userId, email },
-              invites: [{ email: row.email, teamRole: row.role }],
+              invites: [{ email: row.email, teamRole: row.role, orgRole: row.orgRole }],
             },
             { prisma: tx, inviterPrisma: db, afterCommit, requireNewRecipient: true },
           );
@@ -142,7 +143,7 @@ export async function applyDraft(input: Apply, actor: LifecycleActor) {
         } else if (row.action === 'resend') {
           const resent = await resendTeamInvite(
             { ...params, inviteId: row.inviteId },
-            { prisma: tx, inviterPrisma: db, afterCommit },
+            { prisma: tx, inviterPrisma: db, afterCommit, allowPrivilegedOrgRoleResend: true },
           );
           if (resent.email !== row.email || resent.teamRole !== row.role) changed();
         }

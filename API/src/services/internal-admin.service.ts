@@ -1,6 +1,7 @@
+import { getAdminPrisma } from '../db/prisma.js';
 import { adminAvatarImageUrl, avatarImageBaseUrl } from '../utils/avatar-url.js';
 import { listHandshakeErrorLogs } from './handshake-error-log.service.js';
-import { emptyData, getAdminStats } from './internal-admin.service.base.js';
+import { emptyData, getAdminStats, isDatabaseEnabled } from './internal-admin.service.base.js';
 import { listAdminBans } from './internal-admin-bans.service.js';
 import { getAdminApps } from './internal-admin.service.apps.js';
 import { getAdminDomains } from './internal-admin.service.domains.js';
@@ -25,6 +26,7 @@ export {
   getAdminTeam,
   getAdminTeams,
   updateAdminOrganisation,
+  updateAdminOrganisationMemberRole,
   updateAdminTeam,
 } from './internal-admin.service.organisations.js';
 export {
@@ -80,21 +82,43 @@ export async function getAdminSettings() {
 
 export async function searchAdmin(query: string) {
   const normalized = query.trim().toLowerCase();
-  if (!normalized) return [];
+  if (!normalized || !isDatabaseEnabled()) return [];
 
-  const [organisations, users] = await Promise.all([getAdminOrganisations(), getAdminUsers()]);
-  const orgMatches = organisations
-    .filter((org) => org.name.toLowerCase().includes(normalized) || org.slug.toLowerCase().includes(normalized))
-    .slice(0, 4)
-    .map((organisation) => ({ type: 'organisation', organisation }));
-  const teamMatches = organisations
-    .flatMap((organisation) => organisation.teams.map((team) => ({ type: 'team', organisation, team })))
-    .filter(({ team }) => team.name.toLowerCase().includes(normalized))
-    .slice(0, 4);
-  const userMatches = users
-    .filter((user) => (user.name ?? '').toLowerCase().includes(normalized) || (user.email ?? "").toLowerCase().includes(normalized))
-    .slice(0, 5)
-    .map((user) => ({ type: 'user', user }));
+  const match = { contains: query.trim(), mode: 'insensitive' as const };
+  const [organisations, users, directTeams] = await Promise.all([
+    getAdminOrganisations(50, { q: query }),
+    getAdminUsers(50, false, { q: query }),
+    getAdminPrisma().team.findMany({
+      where: {
+        OR: [{ name: match }, { slug: match }, { description: match }],
+      },
+      include: {
+        org: { select: { id: true, name: true, slug: true, domain: true } },
+        _count: { select: { members: { where: { status: 'ACTIVE' } } } },
+      },
+      orderBy: { createdAt: 'desc' },
+      take: 4,
+    }),
+  ]);
+  const orgMatches = organisations.slice(0, 4).map((organisation) => ({ type: 'organisation', organisation }));
+  const teamMatches = directTeams.map((team) => ({
+    type: 'team',
+    organisation: {
+      id: team.org.id,
+      name: team.org.name,
+      slug: team.org.slug,
+      domain: team.org.domain,
+    },
+    team: {
+      id: team.id,
+      orgId: team.orgId,
+      name: team.name,
+      description: team.description,
+      isDefault: team.isDefault,
+      members: team._count.members,
+    },
+  }));
+  const userMatches = users.slice(0, 5).map((user) => ({ type: 'user', user }));
 
   return [...orgMatches, ...teamMatches, ...userMatches];
 }

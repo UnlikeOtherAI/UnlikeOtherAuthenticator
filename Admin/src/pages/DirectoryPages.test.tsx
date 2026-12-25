@@ -10,24 +10,47 @@ import { UsersPage } from './UsersPage';
 import { TeamsPage } from './TeamsPage';
 import { TeamTable } from '../features/admin/TeamTable';
 
-const mocks = vi.hoisted(() => ({ create: vi.fn(), createUser: vi.fn(), refetch: vi.fn(), isError: false, createError: false }));
+const mocks = vi.hoisted(() => ({ create: vi.fn(), createUser: vi.fn(), refetch: vi.fn(), updateMemberRole: vi.fn(), isError: false, createError: false }));
 const organisation = {
-  id: 'org-1', name: 'Acme', slug: 'acme', created: '2026-01-01',
+  id: 'org-1', name: 'Acme', slug: 'acme', domain: 'app.example.com', domainLabel: 'Example App',
+  allowedRedirectUrls: ['https://app.example.com/callback'],
+  domainTwoFaPolicy: 'optional' as const,
+  effectiveTwoFaPolicy: 'optional' as const,
+  created: '2026-01-01',
   owner: { id: 'user-1', name: null, email: 'owner@example.com' },
   twoFaPolicy: 'inherit' as const, allowedEmails: [], allowedEmailDomains: [],
   teams: [{ id: 'team-1', orgId: 'org-1', name: 'Engineering', description: 'Build', members: 1, isDefault: true, allowedEmails: [], allowedEmailDomains: [] }],
-  members: [], preapprovedMembers: [],
+  members: [
+    { id: 'user-1', name: null, email: 'owner@example.com', role: 'owner' as const, teams: ['Engineering'], teamRoles: { Engineering: 'admin' as const }, lastLogin: '2026-10-03' },
+    { id: 'user-2', name: 'Sam', email: 'sam@example.com', role: 'member' as const, teams: ['Engineering'], teamRoles: { Engineering: 'member' as const }, lastLogin: 'Never' },
+  ], preapprovedMembers: [],
 };
 vi.mock('../features/admin/admin-queries', () => ({
   useOrganisationsQuery: () => ({ data: [organisation], isLoading: false, isError: mocks.isError, refetch: mocks.refetch }),
   useOrganisationQuery: () => ({ data: organisation, isLoading: false, isError: false }),
   useCreateOrganisationMutation: () => ({ mutateAsync: mocks.create, isPending: false, isError: mocks.createError }),
-  useUsersQuery: () => ({ data: [{ id: 'user-1', name: 'Alex', email: 'alex@example.com', domains: ['example.com'], method: 'email', twofa: true, lastLogin: '2026-10-03', status: 'active' }], isLoading: false }),
+  useUpdateOrganisationMemberRoleMutation: () => ({ mutateAsync: mocks.updateMemberRole, isPending: false, isError: false }),
+  useUsersQuery: (_deletionRequested?: boolean, search?: string, domain?: string) => {
+    const all = [{ id: 'user-1', name: 'Alex', email: 'alex@example.com', userDomain: null, domains: ['example.com'], method: 'email', twofa: true, lastLogin: '2026-10-03', status: 'active' }];
+    const q = (search ?? '').trim().toLowerCase();
+    const dom = domain && domain !== 'all' ? domain.trim().toLowerCase() : '';
+    const data = all.filter((u) => {
+      const okQ = !q || [u.name, u.email, ...u.domains].some((v) => v.toLowerCase().includes(q));
+      const okD = !dom || u.domains.includes(dom);
+      return okQ && okD;
+    });
+    return { data, isLoading: false, isError: false, refetch: vi.fn() };
+  },
   useCreateUserMutation: () => ({ mutateAsync: mocks.createUser, isPending: false, isError: false }),
   useDomainsQuery: () => ({ data: [{ name: 'example.com', label: 'Example' }] }),
   useUserAvatarQuery: () => ({ data: undefined }),
   useTeamsQuery: () => ({ data: [{ ...organisation.teams[0], orgName: 'Acme' }], isLoading: false }),
   useTeamAvatarQuery: () => ({ data: undefined }),
+}));
+vi.mock('../services/admin-directory-service', () => ({
+  adminDirectoryService: {
+    updateOrganisationMemberRole: (...args: unknown[]) => mocks.updateMemberRole(...args),
+  },
 }));
 vi.mock('../features/shell/admin-ui', () => ({ useAdminUi: () => ({ confirm: vi.fn() }) }));
 
@@ -45,7 +68,7 @@ function mount(path = '/organisations') {
 }
 
 afterEach(cleanup);
-beforeEach(() => { mocks.create.mockReset(); mocks.createUser.mockReset(); mocks.refetch.mockReset(); mocks.isError = false; mocks.createError = false; });
+beforeEach(() => { mocks.create.mockReset(); mocks.createUser.mockReset(); mocks.refetch.mockReset(); mocks.updateMemberRole.mockReset(); mocks.isError = false; mocks.createError = false; });
 
 describe('Directory navigation and truthful controls', () => {
   it('filters organisations and preserves the search when returning from a canonical record', async () => {
@@ -150,6 +173,20 @@ describe('Directory navigation and truthful controls', () => {
       accountExpiresAt: tomorrow.toISOString(),
     });
     await waitFor(() => expect(router.state.location.pathname).toBe('/users/user-new'));
+  });
+
+  it('shows service domain, effective 2FA policy, and allows promoting a member to organisation admin', async () => {
+    const user = userEvent.setup();
+    mocks.updateMemberRole.mockResolvedValue({ ok: true, role: 'admin' });
+    mount('/organisations/org-1');
+    expect(screen.getByText('app.example.com')).toBeTruthy();
+    const roleSelect = screen.getByLabelText('Organisation role for sam@example.com');
+    await user.selectOptions(roleSelect, 'admin');
+    await waitFor(() =>
+      expect(mocks.updateMemberRole).toHaveBeenCalledWith('org-1', 'user-2', 'admin'),
+    );
+    await user.click(screen.getByRole('button', { name: 'Access' }));
+    expect(screen.getByText(/Configured policy:/)).toBeTruthy();
   });
 
 });

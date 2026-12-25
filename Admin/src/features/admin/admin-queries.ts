@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
 import { adminService } from '../../services/admin-service';
+import { adminDirectoryService } from '../../services/admin-directory-service';
 import type { AgreementSignatureSearchInput } from '../../services/admin-service';
 import type { AppFlagSummary, AppPlatformKind, IntegrationRequestStatus } from './types';
 import type { KillSwitchInput } from '../../services/admin-service';
@@ -41,8 +42,12 @@ export function useDomainAgreementSignaturesQuery(
   });
 }
 
-export function useOrganisationsQuery() {
-  return useQuery({ queryKey: ['admin', 'organisations'], queryFn: adminService.getOrganisations });
+export function useOrganisationsQuery(search?: string) {
+  const q = search?.trim() || '';
+  return useQuery({
+    queryKey: q ? ['admin', 'organisations', q] : ['admin', 'organisations'],
+    queryFn: () => (q ? adminDirectoryService.getOrganisations({ q }) : adminService.getOrganisations()),
+  });
 }
 
 export function useCreateOrganisationMutation() {
@@ -116,9 +121,27 @@ export function useDeleteTeamAvatarMutation(teamId: string) {
   });
 }
 
-export function useUsersQuery(deletionRequested = false) {
-  return useQuery({ queryKey: deletionRequested ? ['admin', 'users', 'deletion-requested'] : ['admin', 'users'],
-    queryFn: () => adminService.getUsers(deletionRequested) });
+export function useUsersQuery(
+  deletionRequested = false,
+  search?: string,
+  domain?: string,
+  status?: string,
+) {
+  const q = search?.trim() || '';
+  const dom = domain && domain !== 'all' ? domain.trim() : '';
+  const st = status && ['active', 'expired', 'banned', 'disabled'].includes(status) ? status : '';
+  const hasFilter = Boolean(q || dom || st);
+  return useQuery({
+    queryKey: hasFilter
+      ? ['admin', 'users', { deletionRequested, q, domain: dom, status: st }]
+      : deletionRequested
+        ? ['admin', 'users', 'deletion-requested']
+        : ['admin', 'users'],
+    queryFn: () =>
+      hasFilter
+        ? adminDirectoryService.getUsers({ deletionRequested, q, domain: dom, status: st || undefined })
+        : adminService.getUsers(deletionRequested),
+  });
 }
 
 export function useCreateUserMutation() {

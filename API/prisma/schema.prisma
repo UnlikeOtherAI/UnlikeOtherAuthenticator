@@ -1773,6 +1773,8 @@ model TeamInvite {
   email             String
   inviteName        String?              @map("invite_name") @db.VarChar(120)
   teamRole          String               @default("member") @map("team_role")
+  orgRole           String?              @map("org_role")
+  expectedUserKey   String?              @map("expected_user_key")
   // Opaque reference from the inviting product (migration 20261220190000_team_guest_role).
   clientReference   String?              @map("client_reference")
   // The product (client domain) that created the invitation. Only that product offers a guest

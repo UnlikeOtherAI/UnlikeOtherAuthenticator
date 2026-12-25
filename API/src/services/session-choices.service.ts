@@ -173,7 +173,7 @@ export async function buildSessionChoices(
 
   const user = await prisma.user.findUnique({
     where: { ...activeAuthorityUserWhere(now), id: params.userId },
-    select: { email: true },
+    select: { email: true, userKey: true },
   });
   if (!user || !user.email) {
     return emptyChoices;
@@ -223,6 +223,7 @@ export async function buildSessionChoices(
       where: { ...(requestedOrgId ? { orgId: requestedOrgId } : {}), ...pendingInviteWhereForCaller({
         email: requireIdentityEmail(user.email),
         userId: params.userId,
+        userKey: user.userKey,
         domain,
         policy,
         now,

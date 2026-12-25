@@ -21,6 +21,7 @@ export type AdminAuditAction =
   | 'domain.secret_rotated'
   | 'domain.twofa_policy_updated'
   | 'organisation.twofa_policy_updated'
+  | 'organisation.member_role_updated'
   | 'signature.agreement_created'
   | 'signature.agreement_updated'
   | 'signature.receipt_accessed'
