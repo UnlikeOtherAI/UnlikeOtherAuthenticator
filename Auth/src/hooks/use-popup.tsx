@@ -139,7 +139,14 @@ const PopupContext = createContext<PopupContextValue | null>(null);
 
 function readClientSearch(): string {
   if (typeof window === 'undefined') return '';
-  return window.location?.search ?? '';
+  const raw = window.location?.search ?? '';
+  if (!raw || !raw.includes('handoff_target')) return raw;
+  // `handoff_target` is strictly server-synthesized via SSR bootstrap or set in-memory by
+  // `redirectTo`, never trusted from the external browser URL.
+  const params = new URLSearchParams(raw);
+  params.delete('handoff_target');
+  const rest = params.toString();
+  return rest ? `?${rest}` : '';
 }
 
 function deriveInitialView(parsed: PopupQueryParams): AuthView {

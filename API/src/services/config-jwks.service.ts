@@ -33,6 +33,22 @@ const PublicConfigJwkSchema = z.record(z.string(), z.unknown()).superRefine((key
       });
     }
   }
+
+  if (key.alg !== undefined && key.alg !== 'RS256') {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      message: 'config JWK alg must be RS256',
+      path: ['alg'],
+    });
+  }
+
+  if (key.use !== undefined && key.use !== 'sig') {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      message: 'config JWK use must be sig',
+      path: ['use'],
+    });
+  }
 });
 
 const PublicConfigJwksSchema = z

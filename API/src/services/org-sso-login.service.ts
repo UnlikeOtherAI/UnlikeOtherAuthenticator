@@ -2,7 +2,7 @@ import { finalizeEnterpriseAdmission } from './org-sso-login-finalize.service.js
 import { getPublicBaseUrl } from '../config/env.js';
 import { getAdminPrisma } from '../db/prisma.js';
 import { AppError } from '../utils/errors.js';
-import { hashAssuranceReference } from './session-assurance.service.js';
+import { equalAssuranceHash, hashAssuranceReference } from './session-assurance.service.js';
 import { requireLiveConnection, effectiveEnterpriseConnection } from './org-sso-entry.service.js';
 import { EnterpriseAuthorization, reloadEnterpriseAuthorization } from './enterprise-authorization-context.service.js';
 import { validateEnterpriseOidcCallback } from './org-sso-oidc.service.js';
@@ -18,7 +18,7 @@ export async function finishEnterpriseLogin(connectionId: string, flowId: string
   const db = getAdminPrisma();
   const flow = await db.orgSsoFlow.findUnique({ where: { id: flowId } });
   if (!flow || flow.connectionId !== connectionId || flow.mode !== 'login' || flow.consumedAt ||
-    flow.expiresAt <= new Date() || flow.browserHash !== hashAssuranceReference(browser)) {
+    flow.expiresAt <= new Date() || !equalAssuranceHash(flow.browserHash, hashAssuranceReference(browser))) {
     throw new AppError('UNAUTHORIZED', 401, 'SSO_FLOW_INVALID');
   }
   const context = EnterpriseAuthorization.parse(flow.context);

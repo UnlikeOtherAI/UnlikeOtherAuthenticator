@@ -9,7 +9,7 @@ import { enterpriseTileRedirect } from '../../services/org-sso-entry.service.js'
 import { enterpriseSamlMetadata } from '../../services/org-sso-saml.service.js';
 import { AppError } from '../../utils/errors.js';
 import { getPublicBaseUrl } from '../../config/env.js';
-import { hashAssuranceReference } from '../../services/session-assurance.service.js';
+import { equalAssuranceHash, hashAssuranceReference } from '../../services/session-assurance.service.js';
 
 export function registerEnterpriseSsoRoutes(app: FastifyInstance): void {
   registerEnterpriseAccountLinkRoutes(app);
@@ -20,7 +20,7 @@ export function registerEnterpriseSsoRoutes(app: FastifyInstance): void {
     const flow = await getAdminPrisma().orgSsoFlow.findUnique({ where: { id: flowId } });
     const browser = request.cookies[`uoa_sso_${flowId}`];
     if (!flow || flow.connectionId !== id || flow.mode !== 'test' || !browser ||
-      flow.browserHash !== hashAssuranceReference(browser) || flow.expiresAt <= new Date() || flow.consumedAt) {
+      !equalAssuranceHash(flow.browserHash, hashAssuranceReference(browser)) || flow.expiresAt <= new Date() || flow.consumedAt) {
       throw new AppError('UNAUTHORIZED', 401, 'SSO_FLOW_INVALID');
     }
     const target = z.object({ authorize_url: z.string().url() }).parse(flow.context).authorize_url;

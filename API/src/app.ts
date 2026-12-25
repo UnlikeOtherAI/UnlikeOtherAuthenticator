@@ -1,5 +1,5 @@
 import { startDirectoryWebhookDelivery } from './services/directory-webhook.service.js';
-import { randomBytes } from 'node:crypto';
+import { hkdfSync, randomBytes } from 'node:crypto';
 
 import cookie from '@fastify/cookie';
 import helmet from '@fastify/helmet';
@@ -38,6 +38,7 @@ import { preloadBillingAssertionSigningKey } from './services/billing-ledger-col
 import { sweepExpiredClaims } from './services/integration-claim.service.js';
 import { pruneExpiredSecurityData } from './services/retention-pruning.service.js';
 import { setAppLogger } from './utils/app-logger.js';
+import { AppError } from './utils/errors.js';
 import { startMachineEventDelivery } from './services/machine-delivery.service.js';
 import { pruneMachineBrowsers } from './services/machine-retention.service.js';
 import { startEnterpriseRevocationDelivery } from './services/org-sso-delivery.service.js';
@@ -91,6 +92,8 @@ export async function createApp(options?: CreateAppOptions): Promise<FastifyInst
                 'req.headers["x-uoa-app-key"]',
                 'req.headers["x-ledger-app-key"]',
                 'req.headers["x-uoa-service-assertion"]',
+                'req.headers["x-uoa-config-jwt"]',
+                'req.headers["x-uoa-delegation"]',
                 'req.headers["stripe-signature"]',
                 'req.headers["x-auth-token"]',
                 // Redact common token-like keys if we ever log structured objects containing them.
@@ -103,6 +106,8 @@ export async function createApp(options?: CreateAppOptions): Promise<FastifyInst
                 'headers["x-uoa-app-key"]',
                 'headers["x-ledger-app-key"]',
                 'headers["x-uoa-service-assertion"]',
+                'headers["x-uoa-config-jwt"]',
+                'headers["x-uoa-delegation"]',
                 'headers["stripe-signature"]',
                 'headers["x-auth-token"]',
                 'token',
@@ -146,10 +151,16 @@ export async function createApp(options?: CreateAppOptions): Promise<FastifyInst
                 'SHARED_SECRET',
                 'STRIPE_SECRET_KEY',
                 'STRIPE_WEBHOOK_SECRET',
+                'STRIPE_LIVE_SECRET_KEY',
+                'STRIPE_LIVE_WEBHOOK_SECRET',
+                'STRIPE_SANDBOX_SECRET_KEY',
+                'STRIPE_SANDBOX_WEBHOOK_SECRET',
+                'STRIPE_IDENTITY_SECRET_KEY',
                 'LEDGER_BILLING_APP_KEY',
                 'UOA_BILLING_ASSERTION_SIGNING_PRIVATE_JWK',
                 'SCW_SECRET_ACCESS_KEY',
                 'SCW_ACCESS_KEY_ID',
+                'AWS_SECRET_ACCESS_KEY',
                 'ENTERPRISE_SSO_KEYRING',
                 'ADMIN_ACCESS_TOKEN_SECRET',
                 'USER_ACCESS_TOKEN_PRIVATE_JWK',
@@ -157,6 +168,18 @@ export async function createApp(options?: CreateAppOptions): Promise<FastifyInst
                 'SIGNATURE_EVIDENCE_PRIVATE_JWK',
                 'MCP_OAUTH_ACCESS_TOKEN_PRIVATE_JWK',
                 'BILLING_SMS_TWILIO_API_KEY_SECRET',
+                'BILLING_SMS_TWILIO_IE1_API_KEY_SECRET',
+                'DATABASE_URL',
+                'DATABASE_ADMIN_URL',
+                'SMTP_PASSWORD',
+                'SENDGRID_API_KEY',
+                'APPLE_PRIVATE_KEY',
+                'GOOGLE_CLIENT_SECRET',
+                'FACEBOOK_CLIENT_SECRET',
+                'GITHUB_CLIENT_SECRET',
+                'LINKEDIN_CLIENT_SECRET',
+                'X_CLIENT_SECRET',
+                'DIRECTORY_WEBHOOK_TARGETS_JSON',
                 'OPENAI_API_KEY',
                 'req.body.password',
                 'req.body.passwordHash',
@@ -207,9 +230,11 @@ export async function createApp(options?: CreateAppOptions): Promise<FastifyInst
     (request, body, done) => {
       if (request.url.startsWith('/sso/saml/') || request.url.startsWith('/auth/callback/apple')) {
         const values = new URLSearchParams(String(body));
-        const parsed: Record<string, string> = {};
+        const parsed = Object.create(null) as Record<string, string>;
         for (const [key, value] of values) {
-          if (Object.hasOwn(parsed, key)) return done(new Error('duplicate form field'));
+          if (Object.hasOwn(parsed, key)) {
+            return done(new AppError('BAD_REQUEST', 400, 'DUPLICATE_FORM_FIELD'));
+          }
           parsed[key] = value;
         }
         done(null, parsed);
@@ -372,10 +397,13 @@ export async function createApp(options?: CreateAppOptions): Promise<FastifyInst
   }
 
   // Signed cookies are used to bind the social-login OAuth `state` to the browser
-  // that initiated the flow (login-CSRF protection). The signing key is derived from
-  // SHARED_SECRET so the cookie is tamper-evident without introducing a new secret.
+  // that initiated the flow (login-CSRF protection). Derive a domain-separated key via
+  // HKDF and keep raw SHARED_SECRET as a secondary verification fallback for in-flight cookies.
   const { SHARED_SECRET } = requireEnv('SHARED_SECRET');
-  await app.register(cookie, { secret: SHARED_SECRET });
+  const cookieSigningKey = Buffer.from(
+    hkdfSync('sha256', SHARED_SECRET, 'uoa-cookie-salt-v1', 'uoa-cookie-signing-v1', 32),
+  ).toString('base64url');
+  await app.register(cookie, { secret: [cookieSigningKey, SHARED_SECRET] });
   await app.register(websocket, { options: { maxPayload: 1024, perMessageDeflate: false } });
   await app.register(multipart, {
     limits: {

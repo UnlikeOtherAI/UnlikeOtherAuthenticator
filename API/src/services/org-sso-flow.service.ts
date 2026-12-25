@@ -2,7 +2,7 @@ import type { Prisma } from '@prisma/client';
 import { getPublicBaseUrl } from '../config/env.js';
 import { getAdminPrisma } from '../db/prisma.js';
 import { AppError } from '../utils/errors.js';
-import { hashAssuranceReference } from './session-assurance.service.js';
+import { equalAssuranceHash, hashAssuranceReference } from './session-assurance.service.js';
 import { sealEnterpriseSecret } from './enterprise-secret.service.js';
 import { validateEnterpriseConfiguration } from './org-sso-configuration.service.js';
 import { enterpriseOidcAuthorize, randomEnterpriseValue, validateEnterpriseOidcCallback } from './org-sso-oidc.service.js';
@@ -34,7 +34,7 @@ export async function finishEnterpriseTest(connectionId: string, flowId: string,
   const db = getAdminPrisma();
   const flow = await db.orgSsoFlow.findUnique({ where: { id: flowId } });
   if (!flow || flow.connectionId !== connectionId || flow.mode !== 'test' || flow.expiresAt <= new Date() ||
-    flow.consumedAt || flow.browserHash !== hashAssuranceReference(browser)) {
+    flow.consumedAt || !equalAssuranceHash(flow.browserHash, hashAssuranceReference(browser))) {
     throw new AppError('UNAUTHORIZED', 401, 'SSO_FLOW_INVALID');
   }
   const connection = await db.orgSsoConnection.findUniqueOrThrow({ where: { id: connectionId } });

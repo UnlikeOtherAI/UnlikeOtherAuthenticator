@@ -124,7 +124,7 @@ function toNamespaceSettings(
   namespace: string,
   rows: Array<{ key: string; value: Prisma.JsonValue; updatedAt: Date }>,
 ): NamespaceSettings {
-  const settings: SettingsMap = {};
+  const settings: SettingsMap = Object.create(null) as SettingsMap;
   let updatedAt: Date | null = null;
   for (const row of rows) {
     settings[row.key] = row.value;
@@ -146,10 +146,15 @@ export async function listUserSettings(
     orderBy: [{ namespace: 'asc' }, { key: 'asc' }],
   });
 
-  const namespaces: Record<string, SettingsMap> = {};
+  const namespaces: Record<string, SettingsMap> = Object.create(null) as Record<string, SettingsMap>;
   let sizeBytes = 0;
   for (const row of rows) {
-    (namespaces[row.namespace] ??= {})[row.key] = row.value;
+    let bucket = namespaces[row.namespace];
+    if (!bucket) {
+      bucket = Object.create(null) as SettingsMap;
+      namespaces[row.namespace] = bucket;
+    }
+    bucket[row.key] = row.value;
     sizeBytes += row.sizeBytes;
   }
 

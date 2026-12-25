@@ -5,7 +5,7 @@ import { AppError } from '../utils/errors.js';
 import { clientServiceContainsUrl } from '../utils/client-service.js';
 import { enterpriseFetch } from './enterprise-http.service.js';
 import { openEnterpriseSecret, sealEnterpriseSecret } from './enterprise-secret.service.js';
-import { hashAssuranceReference } from './session-assurance.service.js';
+import { equalAssuranceHash, hashAssuranceReference } from './session-assurance.service.js';
 import { publicRevocationEvent, signRevocationDelivery } from './org-sso-revocation.service.js';
 import { EnterpriseRevocationCapabilities } from './enterprise-revocation-readiness.service.js';
 
@@ -47,7 +47,7 @@ export async function acknowledgeRevocationConsumer(domain: string, input: { key
     await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`revocation-consumer:${domain}`}, 0))`;
     const row = await tx.orgRevocationConsumer.findUnique({ where: { clientDomain: domain } });
     if (!row || row.keyId !== input.key_id || !row.readyChallengeHash || !row.readyChallengeExpiresAt ||
-      row.readyChallengeExpiresAt <= new Date() || row.readyChallengeHash !== hashAssuranceReference(input.challenge)) {
+      row.readyChallengeExpiresAt <= new Date() || !equalAssuranceHash(row.readyChallengeHash, hashAssuranceReference(input.challenge))) {
       throw new AppError('FORBIDDEN', 403, 'REVOCATION_READINESS_INVALID');
     }
     const secret = await openEnterpriseSecret(row.encryptedSecret, `revocations:${domain}:${row.keyId}`);

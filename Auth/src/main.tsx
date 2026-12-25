@@ -24,15 +24,17 @@ const initialSearch = readInitialSearch(w.__UOA_INITIAL_SEARCH__);
 function readInitialSearch(value: unknown): string | undefined {
   if (typeof value !== 'string') return undefined;
   if (value === '') return '';
-  if (value.length > MAX_INITIAL_SEARCH_LENGTH) return undefined;
-  if (!value.startsWith('?')) return undefined;
-  if (value.includes('#') || hasControlChar(value)) return undefined;
+  // When SSR injected `__UOA_INITIAL_SEARCH__`, fail closed to '' rather than returning
+  // undefined (which would fall back to the unstripped `window.location.search`).
+  if (value.length > MAX_INITIAL_SEARCH_LENGTH) return '';
+  if (!value.startsWith('?')) return '';
+  if (value.includes('#') || hasControlChar(value)) return '';
 
   try {
     new URLSearchParams(value);
     return value;
   } catch {
-    return undefined;
+    return '';
   }
 }
 
