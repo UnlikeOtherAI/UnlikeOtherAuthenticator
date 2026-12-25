@@ -6,6 +6,7 @@ import { AppError } from '../utils/errors.js';
 import { activeTeamAuthorityWhere } from './organisation-team-authority.service.js';
 import {
   GUEST_ROLE,
+  OWNER_ROLE,
   resolveRoleGrants,
   resolveTeamRoleVocabulary,
   roleHoldsCapability,
@@ -229,6 +230,18 @@ export function normalizeTeamRole(
   // other writer — add member, change role, invite links, access requests — is refused it here.
   if (role === GUEST_ROLE && !options.allowGuest) throw new AppError('BAD_REQUEST', 400);
   return role;
+}
+
+export function assertAssignableTeamRole(teamRole: string): void {
+  if (teamRole === OWNER_ROLE) {
+    throw new AppError('BAD_REQUEST', 400, 'OWNER_ROLE_RESERVED');
+  }
+}
+
+export function assertMutableTeamMember(existingTeamRole: string): void {
+  if (existingTeamRole === OWNER_ROLE) {
+    throw new AppError('BAD_REQUEST', 400, 'OWNER_PROTECTED');
+  }
 }
 
 export function parseMaxTeamsPerOrg(config: ClientConfig): number {

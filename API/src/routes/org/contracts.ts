@@ -13,6 +13,7 @@ import {
   signOrgContract,
 } from '../../services/org-contract.service.js';
 import { assertTenantEffectAuthority } from '../../services/tenant-effect-authority.service.js';
+import { GUEST_ROLE } from '../../services/role-grants.js';
 import { AppError } from '../../utils/errors.js';
 import { assertVerifiedDomainMatchesQuery, normalizeDomain } from './domain-context.js';
 
@@ -50,7 +51,8 @@ const contractWriteRateLimit = createRateLimiter({
   windowMs: 5 * 60 * 1000,
 });
 
-async function resolveContractCaller(request: FastifyRequest, orgId: string): Promise<string> {
+async function resolveContractCallerHook(request: FastifyRequest): Promise<void> {
+  const { orgId } = ParamsSchema.parse(request.params);
   const { domain } = QuerySchema.parse(request.query);
   const normalizedDomain = normalizeDomain(domain);
   assertVerifiedDomainMatchesQuery(request, normalizedDomain);
@@ -58,17 +60,30 @@ async function resolveContractCaller(request: FastifyRequest, orgId: string): Pr
   if (normalizeDomain(claims.domain) !== normalizedDomain) {
     throw new AppError('FORBIDDEN', 403, 'ACCESS_TOKEN_DOMAIN_MISMATCH');
   }
+  if (!claims.org || claims.org.org_id !== orgId || claims.org.org_role === GUEST_ROLE) {
+    throw new AppError('FORBIDDEN', 403, 'ACCESS_DENIED');
+  }
   request.accessTokenClaims = claims;
   setTenantContextFromRequest(request, { orgId, userId: claims.userId });
-  return claims.userId;
+}
+
+function requireContractCallerUserId(request: FastifyRequest): string {
+  const userId = request.accessTokenClaims?.userId;
+  if (!userId) throw new AppError('UNAUTHORIZED', 401, 'MISSING_ACCESS_TOKEN');
+  return userId;
 }
 
 export function registerOrgContractRoutes(app: FastifyInstance): void {
-  const preHandler = [requireDomainHashAuthForDomainQuery, configVerifier, requireOrgFeaturesEnabled];
+  const preHandler = [
+    requireDomainHashAuthForDomainQuery,
+    configVerifier,
+    requireOrgFeaturesEnabled,
+    resolveContractCallerHook,
+  ];
 
   app.get('/org/organisations/:orgId/contracts/:contractKey', { preHandler }, async (request, reply) => {
     const { orgId, contractKey } = ParamsSchema.parse(request.params);
-    const callerUserId = await resolveContractCaller(request, orgId);
+    const callerUserId = requireContractCallerUserId(request);
 
     const status = await runWithRequestAdminTransaction(request, async (prisma) => {
       if (request.tenantContext) {
@@ -89,7 +104,7 @@ export function registerOrgContractRoutes(app: FastifyInstance): void {
     { preHandler: [...preHandler, contractWriteRateLimit] },
     async (request, reply) => {
       const { orgId, contractKey } = ParamsSchema.parse(request.params);
-      const callerUserId = await resolveContractCaller(request, orgId);
+      const callerUserId = requireContractCallerUserId(request);
       const body = SignBodySchema.parse(request.body);
 
       const status = await runWithRequestAdminTransaction(request, async (prisma) => {
@@ -123,7 +138,7 @@ export function registerOrgContractRoutes(app: FastifyInstance): void {
     { preHandler: [...preHandler, contractWriteRateLimit] },
     async (request, reply) => {
       const { orgId, contractKey } = ParamsSchema.parse(request.params);
-      const callerUserId = await resolveContractCaller(request, orgId);
+      const callerUserId = requireContractCallerUserId(request);
       const body = AskBodySchema.parse(request.body);
 
       const status = await runWithRequestAdminTransaction(request, async (prisma) => {

@@ -5,6 +5,7 @@ import { getAdminPrisma } from '../db/prisma.js';
 import { AppError } from '../utils/errors.js';
 import { formatSelfKycStatus, type SelfKycStatus } from './kyc-verification.service.js';
 import { writeOrgAuditLog } from './org-audit-log.service.js';
+import { GUEST_ROLE } from './role-grants.js';
 
 export type OrgContractSection = {
   id: string;
@@ -134,13 +135,22 @@ async function requireActiveOrgMembership(
   userId: string,
 ): Promise<{ orgName: string; role: string }> {
   const [org, membership] = await Promise.all([
-    prisma.organisation.findUnique({ where: { id: orgId }, select: { id: true, name: true } }),
+    prisma.organisation.findUnique({
+      where: { id: orgId },
+      select: { id: true, name: true, lifecycleStatus: true },
+    }),
     prisma.orgMember.findUnique({
       where: { orgId_userId: { orgId, userId } },
       select: { status: true, role: true },
     }),
   ]);
-  if (!org || !membership || membership.status !== 'ACTIVE') {
+  if (
+    !org ||
+    org.lifecycleStatus !== 'ACTIVE' ||
+    !membership ||
+    membership.status !== 'ACTIVE' ||
+    membership.role === GUEST_ROLE
+  ) {
     throw new AppError('FORBIDDEN', 403, 'ACCESS_DENIED');
   }
   return { orgName: org.name, role: membership.role };
@@ -232,6 +242,10 @@ export async function signOrgContract(
   if (!params.authorityDeclared || !params.scopeDeclared) {
     throw new AppError('BAD_REQUEST', 400, 'VALIDATION_ERROR');
   }
+  const rawClient = prisma as unknown as { $queryRaw?: PrismaClient['$queryRaw'] };
+  if (typeof rawClient.$queryRaw === 'function') {
+    await rawClient.$queryRaw`SELECT id FROM organisations WHERE id = ${params.orgId} FOR UPDATE`;
+  }
   await requireActiveOrgMembership(prisma, params.orgId, params.callerUserId);
 
   const kyc = await prisma.userIdentityVerification.findUnique({
@@ -309,13 +323,17 @@ export async function askOrgContractSigner(
 ): Promise<OrgContractStatusResponse> {
   const prisma = deps?.prisma ?? getAdminPrisma();
   const document = getPublishedOrgContractDocument(params.contractKey);
+  const rawClient = prisma as unknown as { $queryRaw?: PrismaClient['$queryRaw'] };
+  if (typeof rawClient.$queryRaw === 'function') {
+    await rawClient.$queryRaw`SELECT id FROM organisations WHERE id = ${params.orgId} FOR UPDATE`;
+  }
   await requireActiveOrgMembership(prisma, params.orgId, params.callerUserId);
 
   const targetMembership = await prisma.orgMember.findUnique({
     where: { orgId_userId: { orgId: params.orgId, userId: params.targetUserId } },
-    select: { status: true },
+    select: { status: true, role: true },
   });
-  if (!targetMembership || targetMembership.status !== 'ACTIVE') {
+  if (!targetMembership || targetMembership.status !== 'ACTIVE' || targetMembership.role === GUEST_ROLE) {
     throw new AppError('NOT_FOUND', 404, 'USER_NOT_FOUND');
   }
 

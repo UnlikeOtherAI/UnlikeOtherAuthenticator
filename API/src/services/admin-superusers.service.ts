@@ -121,5 +121,12 @@ export async function revokeAdminSuperuser(params: {
     await tx.domainRole.delete({
       where: { domain_userId: { domain, userId: params.userId } },
     });
+    // Bump tokenVersion so existing product access tokens carrying stale `role: 'superuser'`
+    // claims are rejected immediately rather than surviving until access-token expiry.
+    await tx.user.update({
+      where: { id: params.userId },
+      data: { tokenVersion: { increment: 1 } },
+      select: { id: true },
+    });
   });
 }

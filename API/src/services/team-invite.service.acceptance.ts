@@ -46,6 +46,9 @@ export async function acceptTeamInviteWithinTransaction(params: {
   config: ClientConfig;
   now: Date;
 }): Promise<{ orgId: string; teamId: string }> {
+  if (typeof (params.prisma as { $queryRaw?: unknown }).$queryRaw === 'function') {
+    await params.prisma.$queryRaw`SELECT id FROM team_invites WHERE id = ${params.teamInviteId} FOR UPDATE`;
+  }
   const invite = await params.prisma.teamInvite.findUnique({
     where: { id: params.teamInviteId },
     select: {
@@ -346,14 +349,32 @@ export async function acceptTeamInviteWithinTransaction(params: {
     { prisma: params.prisma },
   );
 
-  await params.prisma.teamInvite.update({
-    where: { id: invite.id },
-    data: {
-      acceptedAt: params.now,
-      acceptedUserId: params.userId,
-    },
-    select: { id: true },
-  });
+  if (typeof (params.prisma.teamInvite as { updateMany?: unknown }).updateMany === 'function') {
+    const claimed = await params.prisma.teamInvite.updateMany({
+      where: {
+        id: invite.id,
+        acceptedAt: null,
+        declinedAt: null,
+        revokedAt: null,
+      },
+      data: {
+        acceptedAt: params.now,
+        acceptedUserId: params.userId,
+      },
+    });
+    if (claimed.count !== 1) {
+      throw new AppError('BAD_REQUEST', 400, 'INVITE_INVALID');
+    }
+  } else {
+    await params.prisma.teamInvite.update({
+      where: { id: invite.id },
+      data: {
+        acceptedAt: params.now,
+        acceptedUserId: params.userId,
+      },
+      select: { id: true },
+    });
+  }
 
   return { orgId: invite.orgId, teamId: invite.teamId };
 }

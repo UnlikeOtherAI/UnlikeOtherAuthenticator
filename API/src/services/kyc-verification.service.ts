@@ -1,10 +1,13 @@
 import type { Prisma, PrismaClient } from '@prisma/client';
 import Stripe from 'stripe';
+import { getDomain } from 'tldts';
 
 import { getEnv } from '../config/env.js';
 import { getAdminPrisma } from '../db/prisma.js';
+import { clientService } from '../utils/client-service.js';
 import { AppError } from '../utils/errors.js';
 import { STRIPE_BILLING_API_VERSION, stripeSecretKeyLivemode } from './billing-stripe-client.service.js';
+import { GUEST_ROLE } from './role-grants.js';
 
 export type KycState = 'none' | 'checking' | 'verified' | 'refused';
 export type KycRefusalReason = 'cancelled' | 'expired' | 'mismatch' | 'unreadable';
@@ -192,19 +195,22 @@ export function validateKycReturnUrl(returnUrl: string, verifiedDomain: string):
     throw new AppError('BAD_REQUEST', 400, 'KYC_RETURN_URL_INVALID');
   }
   const host = parsed.hostname.toLowerCase();
-  const domain = verifiedDomain.toLowerCase();
+  const serviceHostname = (clientService(verifiedDomain)?.hostname ?? verifiedDomain).toLowerCase();
   const isLoopback = isLoopbackHost(host);
-  if (parsed.protocol !== 'https:' && !(parsed.protocol === 'http:' && isLoopback)) {
+  const loopbackAllowed =
+    isLoopback && (getEnv().NODE_ENV !== 'production' || isLoopbackHost(serviceHostname));
+  if (parsed.protocol !== 'https:' && !(parsed.protocol === 'http:' && loopbackAllowed)) {
     throw new AppError('BAD_REQUEST', 400, 'KYC_RETURN_URL_INVALID');
   }
-  if (!isLoopback) {
-    const baseLabels = domain.split('.');
-    const baseDomain = baseLabels.length >= 2 ? baseLabels.slice(-2).join('.') : domain;
+  if (!loopbackAllowed) {
+    if (isLoopback) {
+      throw new AppError('BAD_REQUEST', 400, 'KYC_RETURN_URL_INVALID');
+    }
+    const registrable = getDomain(serviceHostname, { allowPrivateDomains: true });
     const matchesDomain =
-      host === domain ||
-      host.endsWith(`.${domain}`) ||
-      host === baseDomain ||
-      host.endsWith(`.${baseDomain}`);
+      host === serviceHostname ||
+      host.endsWith(`.${serviceHostname}`) ||
+      (registrable !== null && (host === registrable || host.endsWith(`.${registrable}`)));
     if (!matchesDomain) {
       throw new AppError('BAD_REQUEST', 400, 'KYC_RETURN_URL_INVALID');
     }
@@ -212,7 +218,7 @@ export function validateKycReturnUrl(returnUrl: string, verifiedDomain: string):
   return parsed.toString();
 }
 
-type KycDb = Pick<PrismaClient, 'user' | 'userIdentityVerification' | 'orgMember'>;
+type KycDb = Pick<PrismaClient, 'user' | 'userIdentityVerification' | 'orgMember' | 'organisation'>;
 
 export async function getSelfKycStatus(
   userId: string,
@@ -231,17 +237,34 @@ export async function getOrgMembersKycStatus(
   deps?: { prisma?: KycDb },
 ): Promise<Record<string, MemberKycStatus>> {
   const prisma = deps?.prisma ?? getAdminPrisma();
-  const caller = await prisma.orgMember.findUnique({
-    where: { orgId_userId: { orgId: params.orgId, userId: params.callerUserId } },
-    select: { status: true },
-  });
-  if (!caller || caller.status !== 'ACTIVE') {
+  const [org, caller] = await Promise.all([
+    prisma.organisation.findUnique({
+      where: { id: params.orgId },
+      select: { lifecycleStatus: true },
+    }),
+    prisma.orgMember.findUnique({
+      where: { orgId_userId: { orgId: params.orgId, userId: params.callerUserId } },
+      select: { status: true, role: true },
+    }),
+  ]);
+  if (
+    !org ||
+    org.lifecycleStatus !== 'ACTIVE' ||
+    !caller ||
+    caller.status !== 'ACTIVE' ||
+    caller.role === GUEST_ROLE
+  ) {
     throw new AppError('FORBIDDEN', 403, 'ACCESS_DENIED');
   }
   const uniqueIds = [...new Set(params.userIds.filter(Boolean))].slice(0, 200);
   if (uniqueIds.length === 0) return {};
   const activeMembers = await prisma.orgMember.findMany({
-    where: { orgId: params.orgId, userId: { in: uniqueIds }, status: 'ACTIVE' },
+    where: {
+      orgId: params.orgId,
+      userId: { in: uniqueIds },
+      status: 'ACTIVE',
+      role: { not: GUEST_ROLE },
+    },
     select: { userId: true },
   });
   const allowedIds = activeMembers.map((member) => member.userId);

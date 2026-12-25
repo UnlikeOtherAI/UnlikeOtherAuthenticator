@@ -5,7 +5,7 @@ import { getEnv } from '../config/env.js';
 import { getAdminPrisma } from '../db/prisma.js';
 import { runEnterpriseAuthorityTransaction } from './enterprise-authority-transaction.service.js';
 import { AppError } from '../utils/errors.js';
-import { OWNER_ROLE, resolveDemotedOwnerRole } from './role-grants.js';
+import { GUEST_ROLE, OWNER_ROLE, resolveDemotedOwnerRole } from './role-grants.js';
 import { lockOrganisationMemberships } from './organisation-membership-lock.service.js';
 
 import {
@@ -105,6 +105,7 @@ export async function transferOrganisationOwnership(
       tx, { orgId: org.id, userId: newOwnerId }, { activeOnly: true },
     );
     if (!newOwnerMembership) throw new AppError('NOT_FOUND', 404);
+    if (newOwnerMembership.role === GUEST_ROLE) throw new AppError('BAD_REQUEST', 400);
     const moved = await tx.organisation.updateMany({
       where: { id: org.id, ownerId: outgoingOwnerId }, data: { ownerId: newOwnerId },
     });

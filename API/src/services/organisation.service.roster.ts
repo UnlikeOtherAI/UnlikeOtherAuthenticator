@@ -12,7 +12,8 @@ import {
   type RosterDirection,
   type RosterPaginationMeta,
 } from './roster-pagination.service.js';
-import { OWNER_ROLE, configRoleHoldsCapability, resolveOrgRoleVocabulary } from './role-grants.js';
+import { GUEST_ROLE, OWNER_ROLE, configRoleHoldsCapability, resolveOrgRoleVocabulary } from './role-grants.js';
+import { normalizeDomain } from '../utils/domain.js';
 import {
   assertDatabaseEnabled,
   getOrganisationMember,
@@ -195,14 +196,39 @@ export async function listOrganisationMembers(
     ? decodeRosterCursor(params.cursor, env.SHARED_SECRET, binding)
     : undefined;
   const statusWhere = status === 'all' ? {} : { status };
+  const productDomain = normalizeDomain(params.domain);
+  const guestVisibilityWhere = {
+    OR: [
+      { role: { not: GUEST_ROLE } },
+      {
+        user: {
+          teamMembers: {
+            some: {
+              team: { orgId: org.id },
+              status: 'ACTIVE' as const,
+              teamRole: GUEST_ROLE,
+              guestDomain: productDomain,
+            },
+          },
+        },
+      },
+    ],
+  };
   const [rows, total] = await Promise.all([
     prisma.orgMember.findMany({
-      where: { orgId: org.id, ...statusWhere, ...rosterKeysetWhere(cursor, direction) },
+      where: {
+        orgId: org.id,
+        ...statusWhere,
+        AND: [guestVisibilityWhere],
+        ...rosterKeysetWhere(cursor, direction),
+      },
       orderBy: rosterOrder(direction),
       take: limit + 1,
       select: ROSTER_MEMBER_SELECT,
     }),
-    prisma.orgMember.count({ where: { orgId: org.id, ...statusWhere } }),
+    prisma.orgMember.count({
+      where: { orgId: org.id, ...statusWhere, AND: [guestVisibilityWhere] },
+    }),
   ]);
 
   const hasMore = rows.length > limit;

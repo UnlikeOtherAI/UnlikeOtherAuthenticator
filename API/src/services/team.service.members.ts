@@ -14,7 +14,9 @@ import { GUEST_ROLE } from './role-grants.js';
 import { lockRefreshSessionUser } from './refresh-session-lock.service.js';
 import { lockTeamMembershipRows } from './team-scope.service.js';
 import {
+  assertAssignableTeamRole,
   assertDatabaseEnabled,
+  assertMutableTeamMember,
   getOrganisationMember,
   normalizeTeamRole,
   parseMaxMembersPerTeam,
@@ -28,11 +30,6 @@ import {
   type TeamMemberRecord,
   isP2002Error,
 } from './team.service.base.js';
-/**
- * Manager-driven team mutations (`addTeamMember` / `changeTeamMemberRole` / `removeTeamMember`) each
- * write an org audit row tagged with this `via`, so the audit stream distinguishes an owner/admin
- * acting on somebody else's membership from the self-service paths (`self_join`, `invite_link`).
- */
 const AUDIT_VIA_MANAGER = 'manager';
 export async function addTeamMember(
   params: {
@@ -52,6 +49,7 @@ export async function addTeamMember(
   const actorUserId = resolveOrgActor(params);
   const userId = params.userId.trim();
   const teamRole = normalizeTeamRole(params.teamRole, params.config);
+  assertAssignableTeamRole(teamRole);
   const maxMembersPerTeam = parseMaxMembersPerTeam(params.config);
   const maxTeamMembershipsPerUser = parseMaxTeamMembershipsPerUser(params.config);
   if (!userId) {
@@ -109,7 +107,7 @@ export async function addTeamMember(
       const record = existing
         ? await tx.teamMember.update({
             where: { id: existing.id },
-            data: { teamRole, status: 'ACTIVE', statusChangedAt: new Date() },
+            data: { teamRole, guestDomain: null, status: 'ACTIVE', statusChangedAt: new Date() },
             select: {
               id: true,
               teamId: true,
@@ -182,6 +180,7 @@ export async function changeTeamMemberRole(
   const actorUserId = resolveOrgActor(params);
   const userId = params.userId.trim();
   const teamRole = normalizeTeamRole(params.teamRole, params.config);
+  assertAssignableTeamRole(teamRole);
 
   if (!userId) {
     throw new AppError('BAD_REQUEST', 400);
@@ -217,6 +216,7 @@ export async function changeTeamMemberRole(
       teamId: team.id, userId, status: 'ACTIVE',
     }, select: { id: true, teamRole: true } });
     if (!member) throw new AppError('NOT_FOUND', 404);
+    assertMutableTeamMember(member.teamRole);
     const updated = await tx.teamMember.update({ where: { id: member.id }, data: { teamRole },
       select: { id: true, teamId: true, userId: true, teamRole: true, createdAt: true, updatedAt: true } });
     if (member.teamRole !== teamRole) await revokeEnterpriseTeam(tx, team.id, userId);
@@ -292,22 +292,18 @@ export async function removeTeamMember(
 
   const removedMember = await runEnterpriseAuthorityTransaction(prisma, async (tx) => {
     await lockRefreshSessionUser(userId, { prisma: tx });
-    await lockTeamMembershipRows(
-      { userId, orgId: org.id },
-      { prisma: tx },
-    );
+    await lockTeamMembershipRows({ userId, orgId: org.id }, { prisma: tx });
+    await requireTeamCapability(tx, 'members.manage', {
+      orgId: org.id, teamId: team.id, actorUserId, config: params.config,
+    });
     const lockedMembership = await tx.teamMember.findFirst({
-      where: {
-        teamId: team.id,
-        userId,
-        status: 'ACTIVE',
-      },
-      // `teamRole` is read for the audit row, mirroring `removeOrganisationMember`'s `role`.
+      where: { teamId: team.id, userId, status: 'ACTIVE' },
       select: { id: true, teamRole: true },
     });
     if (!lockedMembership) {
       throw new AppError('NOT_FOUND', 404);
     }
+    assertMutableTeamMember(lockedMembership.teamRole);
 
     // "Cannot leave your last team" counts ACTIVE team memberships in ACTIVE teams only (design §4.5).
     const userTeamCount = await tx.teamMember.count({
@@ -384,14 +380,6 @@ export async function removeTeamMember(
   return { removed: true };
 }
 
-/**
- * Self-join (Phase 4, design §4.6): `POST /org/organisations/:orgId/teams/:teamId/join`. Allowed
- * only when the team's `joinPolicy` is `OPEN_TO_ORG` and the caller is an ACTIVE member of the
- * team's org (`resolveAndAuthorizeTeamOrg` already enforces the latter). Reactivates a prior
- * REMOVED/DEACTIVATED row instead of rejecting it as a duplicate (design §4.1), same as the
- * owner/admin `addTeamMember` path. Every rejection is the same generic error — no oracle on why
- * self-join failed (team not found vs. wrong policy vs. already a member all look identical).
- */
 export async function selfJoinTeam(
   params: {
     orgId: string;
@@ -433,6 +421,14 @@ export async function selfJoinTeam(
       { userId: actorUserId, orgId: org.id, teamId: team.id },
       { prisma: tx },
     );
+    // Re-check policy under the team lock so concurrent policy changes cannot race self-join.
+    const lockedTeam = await tx.team.findFirst({
+      where: { id: team.id, orgId: org.id, lifecycleStatus: 'ACTIVE' },
+      select: { id: true, joinPolicy: true },
+    });
+    if (!lockedTeam || lockedTeam.joinPolicy !== 'OPEN_TO_ORG') {
+      throw new AppError('BAD_REQUEST', 400);
+    }
     const memberCount = await tx.teamMember.count({
       where: { teamId: team.id, status: 'ACTIVE' },
     });
@@ -459,25 +455,16 @@ export async function selfJoinTeam(
       return existing
         ? await tx.teamMember.update({
             where: { id: existing.id },
-            data: { status: 'ACTIVE', statusChangedAt: new Date() },
+            // Reset role to 'member' on reactivation so a removed owner/admin cannot resurrect privileges.
+            data: { teamRole: 'member', guestDomain: null, status: 'ACTIVE', statusChangedAt: new Date() },
             select: {
-              id: true,
-              teamId: true,
-              userId: true,
-              teamRole: true,
-              createdAt: true,
-              updatedAt: true,
+              id: true, teamId: true, userId: true, teamRole: true, createdAt: true, updatedAt: true,
             },
           })
         : await tx.teamMember.create({
             data: { teamId: team.id, userId: actorUserId },
             select: {
-              id: true,
-              teamId: true,
-              userId: true,
-              teamRole: true,
-              createdAt: true,
-              updatedAt: true,
+              id: true, teamId: true, userId: true, teamRole: true, createdAt: true, updatedAt: true,
             },
           });
     } catch (err) {
