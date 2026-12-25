@@ -22,5 +22,7 @@ export async function authorizeOrganisationBilling(context: OrganisationBillingC
     endpoint: context.endpoint, request: context.request }, { prisma });
   const current=await prisma.user.findFirst({where:{...activeAuthorityUserWhere(),id:actor.sub,tokenVersion:actor.tv},select:{id:true}});
   if(!current)throw new AppError('FORBIDDEN',403,'BILLING_SUBJECT_NOT_ENTITLED');
-  return resolveBillingFundingViewer(context.request, { prisma });
+  const viewer = await resolveBillingFundingViewer(context.request, { prisma });
+  // An agent connection grant checks member-safe access only and never receives billing-manager diagnoses.
+  return actor.agent_grant ? { ...viewer, billingManager: false } : viewer;
 }

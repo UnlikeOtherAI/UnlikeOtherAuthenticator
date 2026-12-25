@@ -106,7 +106,7 @@ export type AdmittedAgentGrant = { id: string; connectionId: string; expiresAt: 
  */
 export async function admitAgentGrantAssertion(
   input: { handle: string; sourceDomain: string; subjectId: string; orgId: string; teamId: string;
-    tokenVersion: number; twoFaEnabled?: boolean; lock?: boolean },
+    tokenVersion: number; product?: string; twoFaEnabled?: boolean; lock?: boolean },
   db: PrismaClient | Prisma.TransactionClient,
   now = new Date(),
 ): Promise<AdmittedAgentGrant> {
@@ -116,6 +116,7 @@ export async function admitAgentGrantAssertion(
   }
   const row = await db.agentConnectionGrant.findUnique({ where: { id: input.handle } });
   if (!row || row.revokedAt || row.sourceDomain !== input.sourceDomain || row.subjectId !== input.subjectId
+    || (input.product !== undefined && row.product !== input.product)
     || (!row.allTeams && (row.orgId !== input.orgId || row.teamId !== input.teamId))
     || (row.method !== 'independent' && row.orgId !== input.orgId)
     || row.tokenVersion !== input.tokenVersion) {
