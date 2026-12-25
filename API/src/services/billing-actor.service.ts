@@ -71,7 +71,11 @@ export async function verifyBillingActor(
   }
 
   if (actor.team_id === null) {
-    if (actor.financial_scope !== 'organisation' || !ORGANISATION_FINANCIAL_ENDPOINTS.has(params.endpoint)) {
+    if (
+      actor.agent_grant !== undefined ||
+      actor.financial_scope !== 'organisation' ||
+      !ORGANISATION_FINANCIAL_ENDPOINTS.has(params.endpoint)
+    ) {
       throw new AppError('UNAUTHORIZED',401,'INVALID_BILLING_ACTOR');
     }
     await requireBillingManager(params.request, deps?.prisma as PrismaClient | undefined);
@@ -108,7 +112,6 @@ export async function verifyBillingActor(
       if (
         !AGENT_GRANT_BILLING_ENDPOINTS.has(params.endpoint) ||
         actor.team_id === null ||
-        actor.financial_scope !== undefined ||
         actor.product !== 'nessie' ||
         params.credential.service.identifier !== 'nessie' ||
         actor.assurance_ref !== undefined ||
