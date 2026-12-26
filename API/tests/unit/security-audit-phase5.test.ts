@@ -209,11 +209,11 @@ describe('Phase 5 adversarial review hardening', () => {
     });
     expect(parsed.language_config).toBe('de-CH-x-phonebk');
 
-    const translations = await getAuthUiTranslationsWithDeps('de-CH-x-phonebk', {
-      env: { NODE_ENV: 'test', DATABASE_URL: undefined } as never,
-      prisma: null,
-    });
-    expect(translations.language).toBe('de-ch-x-phonebk');
+    const translations = await getAuthUiTranslationsWithDeps(
+      { language: 'de-CH-x-phonebk' },
+      { env: { NODE_ENV: 'test', DATABASE_URL: undefined } as never, prisma: null, source: { hello: 'Hello' } },
+    );
+    expect(translations).toEqual({ hello: 'Hello' });
 
     const putTeamMember = orgTeamEndpoints.find(
       (ep) =>
