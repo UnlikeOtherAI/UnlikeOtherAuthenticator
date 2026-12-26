@@ -58,29 +58,40 @@ function checksOutConnection(prop: string): boolean {
 }
 
 export function guardPoolCheckouts(client: PrismaClient, pool: PoolName): PrismaClient {
-  const cachedTransaction = trackedTransaction(client, pool);
-  const boundMethods = new Map<string, unknown>();
+  let cachedTxRaw: unknown;
+  let cachedTxWrapped: PrismaClient['$transaction'] | undefined;
+  const boundMethods = new Map<string, { raw: unknown; resolved: unknown }>();
   return new Proxy(client, {
     get(target, prop) {
-      if (typeof prop === 'string' && checksOutConnection(prop)) {
-        reportNestedCheckout(pool, prop);
-        if (prop === '$transaction') return cachedTransaction;
-        const cached = boundMethods.get(prop);
-        if (cached !== undefined) return cached;
-        const value = Reflect.get(target, prop);
-        const resolved = typeof value === 'function' ? value.bind(target) : value;
-        boundMethods.set(prop, resolved);
-        return resolved;
+      const value = Reflect.get(target, prop);
+      if (typeof prop !== 'string' || !checksOutConnection(prop)) return value;
+
+      reportNestedCheckout(pool, prop);
+
+      if (prop === '$transaction') {
+        if (value !== cachedTxRaw || !cachedTxWrapped) {
+          cachedTxRaw = value;
+          cachedTxWrapped = trackedTransaction(target, value as AnyTransaction, pool);
+        }
+        return cachedTxWrapped;
       }
-      return Reflect.get(target, prop);
+
+      const cached = boundMethods.get(prop);
+      if (cached && cached.raw === value) return cached.resolved;
+      const resolved = typeof value === 'function' ? value.bind(target) : value;
+      boundMethods.set(prop, { raw: value, resolved });
+      return resolved;
     },
   });
 }
 
 type AnyTransaction = (...args: unknown[]) => Promise<unknown>;
 
-function trackedTransaction(client: PrismaClient, pool: PoolName): PrismaClient['$transaction'] {
-  const raw = client.$transaction as AnyTransaction;
+function trackedTransaction(
+  client: PrismaClient,
+  raw: AnyTransaction,
+  pool: PoolName,
+): PrismaClient['$transaction'] {
 
   const transaction: AnyTransaction = (first, ...rest) => {
     // Batch form `$transaction([...])` runs no caller code while it holds the connection.
