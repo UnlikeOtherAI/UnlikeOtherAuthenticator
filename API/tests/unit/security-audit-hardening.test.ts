@@ -13,7 +13,7 @@ import {
   openEnterpriseSecret,
   sealEnterpriseSecret,
 } from '../../src/services/enterprise-secret.service.js';
-import { buildHandshakeLogContext } from '../../src/services/handshake-log-context.service.js';
+import { buildHandshakeRequestJson } from '../../src/services/handshake-log-context.service.js';
 import { validateKycReturnUrl } from '../../src/services/kyc-verification.service.js';
 import { validateEnterpriseOidcClaims } from '../../src/services/org-sso-oidc.service.js';
 import { equalAssuranceHash, hashAssuranceReference } from '../../src/services/session-assurance.service.js';
@@ -250,16 +250,25 @@ describe('Security audit hardening: prototype safety, crypto, SSRF, QR, i18n, ra
     expect(isBlockedIpAddress('2606:2800:220:1:248:1893:25c8:1946')).toBe(false);
     expect(() => parseHttpsUrl('https://user:secret@example.com/cfg')).toThrow();
 
-    const ctx = buildHandshakeLogContext({
+    const redactions: string[] = [];
+    const ctx = buildHandshakeRequestJson({
+      configUrl: 'https://alice:supersecret@client.example.com/cfg?foo=1',
+      redactions,
       request: {
+        id: 'req-1',
         method: 'GET',
         url: '/auth?config_url=https%3A%2F%2Falice%3Asupersecret%40client.example.com%2Fcfg%3Ffoo%3D1',
+        raw: {
+          url: '/auth?config_url=https%3A%2F%2Falice%3Asupersecret%40client.example.com%2Fcfg%3Ffoo%3D1',
+        },
+        ip: '127.0.0.1',
         headers: { referer: 'https://bob:topsecret@app.example.com/login?x=1' },
       } as unknown as FastifyRequest,
     });
     const serialized = JSON.stringify(ctx);
     expect(serialized).not.toContain('supersecret');
     expect(serialized).not.toContain('topsecret');
+    expect(redactions.length).toBeGreaterThanOrEqual(2);
   });
 
   it('DOS-3 & INFRA-2: rate-limiter isolates stores across limiters and hashes access tokens in keys', async () => {
@@ -291,6 +300,7 @@ describe('Security audit hardening: prototype safety, crypto, SSRF, QR, i18n, ra
   it('ENT-2: validateEnterpriseOidcClaims normalizes mixed-case email and rejects multi-@ email spoofing', () => {
     const connection = {
       id: 'conn-1',
+      preset: 'other_oidc',
       configuration: {
         issuer: 'https://idp.example.com',
         client_id: 'cid-1',
@@ -301,10 +311,8 @@ describe('Security audit hardening: prototype safety, crypto, SSRF, QR, i18n, ra
         tenant: { claim: 'tid', value: 'tenant-1' },
         subject_claim: 'sub',
         client_auth_method: 'client_secret_basic',
-        scopes: ['openid', 'email'],
       },
     } as never;
-    const flow = { nonce: 'nonce-1' } as never;
     const now = new Date('2026-12-25T12:00:00.000Z');
     const exp = Math.floor(now.getTime() / 1000) + 300;
     const basePayload = {
@@ -319,8 +327,8 @@ describe('Security audit hardening: prototype safety, crypto, SSRF, QR, i18n, ra
 
     const normalized = validateEnterpriseOidcClaims(
       connection,
-      flow,
       { ...basePayload, email: '  Alice@Corp.Example.COM ' },
+      'nonce-1',
       undefined,
       now,
     );
@@ -329,8 +337,8 @@ describe('Security audit hardening: prototype safety, crypto, SSRF, QR, i18n, ra
     expect(() =>
       validateEnterpriseOidcClaims(
         connection,
-        flow,
         { ...basePayload, email: 'attacker@verified.corp@evil.com' },
+        'nonce-1',
         undefined,
         now,
       ),
@@ -355,7 +363,7 @@ describe('Security audit hardening: prototype safety, crypto, SSRF, QR, i18n, ra
       signerEmail: 'jan@example.com',
       signingMethod: 'TYPED_NAME',
       typedName: 'Jan Novák',
-      acceptanceStatement: 'Souhlasím s podmínkami — '.repeat(140),
+      acceptanceStatement: 'Souhlasím s podmínkami — '.repeat(400),
       sourcePdfSha256: 'a'.repeat(64),
       evidenceManifestSha256: 'b'.repeat(64),
       authMethod: 'email_password',
