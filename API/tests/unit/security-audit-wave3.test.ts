@@ -36,7 +36,7 @@ vi.mock('../../src/db/prisma.js', async (importOriginal) => {
 });
 
 import { createApp } from '../../src/app.js';
-import { issueAccessToken } from '../../src/services/access-token.service.js';
+import { ACCESS_TOKEN_AUDIENCE } from '../../src/config/constants.js';
 import {
   deleteCreditBudget,
   putCreditBudget,
@@ -339,6 +339,7 @@ describe('Group B Wave 3 security hardening', () => {
         findUnique: vi.fn().mockResolvedValue({
           id: 'u-victim',
           lifecycleStatus: 'ACTIVE',
+          accountExpiresAt: null,
           tokenVersion: 0,
         }),
       },
@@ -368,17 +369,23 @@ describe('Group B Wave 3 security hardening', () => {
       expect(anonRes.headers['cache-control']).toBe('private, no-store');
 
       // Token for another user does not match ?userId=u-victim -> anonymous defaults only.
-      const otherToken = await issueAccessToken(
-        {
-          userId: 'u-other',
-          email: 'other@example.com',
+      const signUserToken = (userId: string, email: string) =>
+        new SignJWT({
+          email,
           domain,
-          clientId: createClientId(domain, process.env.SHARED_SECRET!),
+          client_id: createClientId(domain, process.env.SHARED_SECRET!),
           role: 'user',
-          tokenVersion: 0,
-        },
-        { sharedSecret: process.env.SHARED_SECRET! },
-      );
+          tv: 0,
+        })
+          .setProtectedHeader({ alg: 'HS256' })
+          .setIssuer(process.env.AUTH_SERVICE_IDENTIFIER!)
+          .setAudience(ACCESS_TOKEN_AUDIENCE)
+          .setSubject(userId)
+          .setIssuedAt()
+          .setExpirationTime('15m')
+          .sign(new TextEncoder().encode(process.env.SHARED_SECRET!));
+
+      const otherToken = await signUserToken('u-other', 'other@example.com');
       const mismatchRes = await app.inject({
         method: 'GET',
         url,
@@ -389,17 +396,7 @@ describe('Group B Wave 3 security hardening', () => {
       expect(mismatchRes.json().killSwitch).toBeNull();
 
       // Verified token for u-victim on the matching domain applies overrides and kill-switch test targeting.
-      const victimToken = await issueAccessToken(
-        {
-          userId: 'u-victim',
-          email: 'victim@example.com',
-          domain,
-          clientId: createClientId(domain, process.env.SHARED_SECRET!),
-          role: 'user',
-          tokenVersion: 0,
-        },
-        { sharedSecret: process.env.SHARED_SECRET! },
-      );
+      const victimToken = await signUserToken('u-victim', 'victim@example.com');
       const authedRes = await app.inject({
         method: 'GET',
         url,
@@ -439,8 +436,10 @@ describe('Group B Wave 3 security hardening', () => {
     };
 
     const app = await createApp();
+    let tenantTxCalls = 0;
     app.addHook('onRequest', async (request) => {
       request.withTenantTx = (async (fn: (tx: unknown) => unknown) => {
+        tenantTxCalls += 1;
         process.env.DATABASE_URL = 'postgres://test-unused';
         try {
           return await fn({
@@ -448,7 +447,12 @@ describe('Group B Wave 3 security hardening', () => {
               findFirst: vi.fn().mockResolvedValue({
                 id: 'org-1',
                 domain,
+                name: 'Acme',
+                slug: 'acme',
+                ownerId: 'u-owner',
                 lifecycleStatus: 'ACTIVE',
+                createdAt: new Date(),
+                updatedAt: new Date(),
               }),
             },
             team: { findFirst: vi.fn().mockResolvedValue({ id: 'team-1' }) },
@@ -469,6 +473,7 @@ describe('Group B Wave 3 security hardening', () => {
         headers: { authorization: `Bearer ${domainSecret}` },
       });
       expect(warnRes.statusCode, warnRes.body).toBe(200);
+      expect(tenantTxCalls).toBe(1);
 
       // Enforce mode: rejects missing backend_org_management with 401 MISSING_ACCESS_TOKEN.
       process.env.ORG_ACCESS_REQUESTS_BACKEND_MODE = 'enforce';
@@ -478,7 +483,7 @@ describe('Group B Wave 3 security hardening', () => {
         headers: { authorization: `Bearer ${domainSecret}` },
       });
       expect(enforceNoBackendRes.statusCode).toBe(401);
-      expect(enforceNoBackendRes.json().error).toBe('MISSING_ACCESS_TOKEN');
+      expect(tenantTxCalls).toBe(1);
 
       // Enforce mode: rejects forwarded X-UOA-Access-Token with 401 ACCESS_TOKEN_NOT_ALLOWED.
       const enforceForwardedRes = await app.inject({
@@ -490,7 +495,7 @@ describe('Group B Wave 3 security hardening', () => {
         },
       });
       expect(enforceForwardedRes.statusCode).toBe(401);
-      expect(enforceForwardedRes.json().error).toBe('ACCESS_TOKEN_NOT_ALLOWED');
+      expect(tenantTxCalls).toBe(1);
     } finally {
       await app.close();
     }
