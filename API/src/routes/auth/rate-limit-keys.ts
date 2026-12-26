@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import type { FastifyRequest } from 'fastify';
 
 import { sharedAttemptLimit } from './credential-attempts.js';
-import { createRateLimiter } from '../../middleware/rate-limiter.js';
+import { createRateLimiter, normalizeRateLimitIp } from '../../middleware/rate-limiter.js';
 import { TOKEN_EXCHANGE_GRANT_TYPE } from '../../services/confidential-token-exchange.service.js';
 
 const MINUTE_MS = 60 * 1000;
@@ -11,11 +11,11 @@ type RateLimiter = ReturnType<typeof createRateLimiter>;
 
 function getRequestIp(request: FastifyRequest): string {
   try {
-    return request.ip || 'unknown';
+    return normalizeRateLimitIp(request.ip);
   } catch {
     // Synthetic WebSocket upgrades (e.g. injectWS) lack a TCP socket remoteAddress,
     // which causes proxy-addr under trustProxy to throw when resolving request.ip.
-    return request.raw?.socket?.remoteAddress || 'unknown';
+    return normalizeRateLimitIp(request.raw?.socket?.remoteAddress);
   }
 }
 
@@ -286,7 +286,7 @@ export const emailSendRateLimiter = composeRateLimiters(
       return authIpDomainKey('email:send', request, domain);
     },
   }),
-  globalRateLimiter('email:send', 10_000, HOUR_MS),
+  globalRateLimiter('email:send', 60_000, HOUR_MS),
 );
 
 export const emailTeamInviteOpenRateLimiter = composeRateLimiters(

@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { isIP } from 'node:net';
 import type { FastifyRequest } from 'fastify';
 
 import { RateLimitError, type LimitScope } from '../utils/errors.js';
@@ -8,6 +9,75 @@ function stripBearerPrefix(raw: unknown): string {
   const trimmed = raw.trim();
   if (!trimmed) return '';
   return /^bearer\s+/i.test(trimmed) ? trimmed.replace(/^bearer\s+/i, '').trim() : trimmed;
+}
+
+function expandIpv6Groups(raw: string): number[] | null {
+  const withoutZone = raw.split('%')[0] ?? raw;
+  let value = withoutZone.toLowerCase();
+  if (value.includes('.')) {
+    const lastColon = value.lastIndexOf(':');
+    if (lastColon === -1) return null;
+    const ipv4Part = value.slice(lastColon + 1);
+    const octets = ipv4Part.split('.');
+    if (octets.length !== 4) return null;
+    const nums = octets.map((o) => Number(o));
+    if (nums.some((n) => !Number.isInteger(n) || n < 0 || n > 255)) return null;
+    const hi = ((nums[0]! << 8) | nums[1]!).toString(16);
+    const lo = ((nums[2]! << 8) | nums[3]!).toString(16);
+    value = `${value.slice(0, lastColon)}:${hi}:${lo}`;
+  }
+  const halves = value.split('::');
+  if (halves.length > 2) return null;
+  const left = halves[0] ? halves[0].split(':') : [];
+  const right = halves.length === 2 && halves[1] ? halves[1].split(':') : [];
+  const missing = 8 - (left.length + right.length);
+  if (halves.length === 1 && missing !== 0) return null;
+  if (halves.length === 2 && missing < 0) return null;
+  const parts = halves.length === 2 ? [...left, ...Array<string>(missing).fill('0'), ...right] : left;
+  if (parts.length !== 8) return null;
+  const groups: number[] = [];
+  for (const part of parts) {
+    if (!/^[0-9a-f]{1,4}$/.test(part)) return null;
+    groups.push(Number.parseInt(part, 16));
+  }
+  return groups;
+}
+
+/**
+ * Normalize client IPs for rate-limit bucketing: unwrap IPv4-mapped IPv6 (`::ffff:a.b.c.d`)
+ * to IPv4 and bucket IPv6 clients by their `/64` prefix so a single IPv6 `/64` allocation
+ * cannot rotate interface IDs to defeat per-IP rate limits.
+ */
+export function normalizeRateLimitIp(rawIp: string | undefined | null): string {
+  const trimmed = (rawIp ?? '').trim().toLowerCase();
+  if (!trimmed) return 'unknown';
+  const unwrapped = trimmed.split('%')[0] ?? trimmed;
+  const version = isIP(unwrapped);
+  if (version === 4) return unwrapped;
+  if (version === 6) {
+    const groups = expandIpv6Groups(unwrapped);
+    if (!groups) return unwrapped;
+    // ::ffff:0:0/96 IPv4-mapped IPv6 -> canonical IPv4
+    if (
+      groups[0] === 0 &&
+      groups[1] === 0 &&
+      groups[2] === 0 &&
+      groups[3] === 0 &&
+      groups[4] === 0 &&
+      groups[5] === 0xffff
+    ) {
+      const a = (groups[6]! >> 8) & 0xff;
+      const b = groups[6]! & 0xff;
+      const c = (groups[7]! >> 8) & 0xff;
+      const d = groups[7]! & 0xff;
+      return `${a}.${b}.${c}.${d}`;
+    }
+    return `${groups
+      .slice(0, 4)
+      .map((g) => g.toString(16).padStart(4, '0'))
+      .join(':')}::/64`;
+  }
+  return unwrapped;
 }
 
 type KeyBuilder = (request: FastifyRequest) => string;
@@ -39,6 +109,8 @@ type RateLimitStore = {
   windows: Map<string, WindowState>;
   maxEntries: number;
   lastSweepAt: number;
+  /** When true, refuse new keys at capacity rather than evicting unexpired entries. */
+  failClosedAtCapacity?: boolean;
 };
 
 // Per-limiter store isolation prevents spraying distinct keys on one route from
@@ -50,21 +122,24 @@ const INLINE_SWEEP_COOLDOWN_MS = 5_000;
 
 const allStores = new Set<RateLimitStore>();
 
-function createStore(maxEntries: number): RateLimitStore {
+function createStore(maxEntries: number, failClosedAtCapacity = false): RateLimitStore {
   const store: RateLimitStore = {
     windows: new Map<string, WindowState>(),
     maxEntries,
     lastSweepAt: 0,
+    failClosedAtCapacity,
   };
   allStores.add(store);
   return store;
 }
 
-const attemptStore = createStore(ATTEMPT_MAX_ENTRIES);
-// Global circuit breakers use a tiny fixed key set (one per route, never attacker-controlled)
-// so keeping them in a dedicated store protects them from IP/body spray eviction while preserving
-// cross-limiter key lookup for global bucket probes.
-const globalStore = createStore(DEFAULT_MAX_ENTRIES);
+// Separate IP and identity attempt stores so distinct-IP floods can never evict
+// active per-identity credential lockout buckets; identity store fails closed at capacity.
+const attemptIpStore = createStore(ATTEMPT_MAX_ENTRIES, false);
+const attemptIdentityStore = createStore(ATTEMPT_MAX_ENTRIES, true);
+// Global circuit breakers use a tiny fixed key set (only `scope: 'global'` limiters),
+// never routable by caller-controlled key suffixes.
+const globalStore = createStore(DEFAULT_MAX_ENTRIES, true);
 
 function sweepStoreExpired(store: RateLimitStore, now: number): void {
   store.lastSweepAt = now;
@@ -88,13 +163,20 @@ const sweepTimer = setInterval(sweepAllExpired, SWEEP_INTERVAL_MS);
 sweepTimer.unref();
 
 // Make room for a new key while respecting maxEntries. Expired sweeps are throttled
-// to avoid O(N) CPU amplification under high-cardinality floods; otherwise O(1) FIFO eviction.
-function ensureCapacity(store: RateLimitStore, now: number): void {
+// to avoid O(N) CPU amplification under high-cardinality floods; LRU eviction otherwise,
+// or fail-closed for lockout/global stores so unexpired lockouts are never evicted.
+function ensureCapacity(store: RateLimitStore, now: number, scope: LimitScope): void {
   if (store.windows.size < store.maxEntries) {
     return;
   }
   if (now - store.lastSweepAt >= INLINE_SWEEP_COOLDOWN_MS) {
     sweepStoreExpired(store, now);
+  }
+  if (store.windows.size < store.maxEntries) {
+    return;
+  }
+  if (store.failClosedAtCapacity) {
+    throw new RateLimitError(60, scope);
   }
   while (store.windows.size >= store.maxEntries) {
     const oldest = store.windows.keys().next().value;
@@ -121,11 +203,15 @@ function consume(
 
   if (!existing || existing.resetAt <= now) {
     if (existing) store.windows.delete(key);
-    ensureCapacity(store, now);
+    ensureCapacity(store, now, scope);
     const created: WindowState = { count: 1, resetAt: now + windowMs };
     store.windows.set(key, created);
     return created;
   }
+
+  // Refresh LRU order while keeping the exact WindowState object identity intact.
+  store.windows.delete(key);
+  store.windows.set(key, existing);
 
   if (existing.count >= limit) {
     throw new RateLimitError(Math.ceil((existing.resetAt - now) / 1000), scope);
@@ -137,18 +223,19 @@ function consume(
 // Used only after committed credential replacement. Pending checks are still
 // counted, and a late settlement cannot clear any newer failure.
 export function clearSettledFailures(key: string): void {
-  const bucket = attemptStore.windows.get(key);
+  const bucket = attemptIdentityStore.windows.get(key);
   if (!bucket?.failed) return;
   bucket.count -= bucket.failed.size;
   bucket.failed.clear();
-  if (!bucket.count) attemptStore.windows.delete(key);
+  if (!bucket.count) attemptIdentityStore.windows.delete(key);
 }
 
 // Reserve before the async check so parallel requests cannot all use the last slot.
 // Only clear failures already settled at admission. A concurrent failure or an
 // entirely new window must survive a late success.
 export function reserveAttempt(key: string, limit: number, windowMs: number, scope: 'identity' | 'ip') {
-  const bucket = consume(attemptStore, key, limit, windowMs, scope);
+  const store = scope === 'identity' ? attemptIdentityStore : attemptIpStore;
+  const bucket = consume(store, key, limit, windowMs, scope);
   if (!bucket) throw new Error('Missing attempt key');
   const previous = scope === 'identity' ? [...(bucket.failed ?? [])] : [];
   let settled = false;
@@ -163,7 +250,7 @@ export function reserveAttempt(key: string, limit: number, windowMs: number, sco
     if (result === 'success') {
       for (const id of previous) if (bucket.failed?.delete(id)) bucket.count -= 1;
     }
-    if (!bucket.count && attemptStore.windows.get(key) === bucket) attemptStore.windows.delete(key);
+    if (!bucket.count && store.windows.get(key) === bucket) store.windows.delete(key);
   };
 }
 
@@ -174,14 +261,37 @@ export function createKeyedRateLimiter({ limit, windowMs, maxEntries }: KeyedRat
   };
 }
 
+function normalizeIpv6InKey(key: string, request: FastifyRequest): string {
+  if (!key) return key;
+  let rawIp = '';
+  try {
+    rawIp = typeof request?.ip === 'string' ? request.ip.trim() : '';
+  } catch {
+    return key;
+  }
+  if (!rawIp) return key;
+  const unwrapped = rawIp.split('%')[0] ?? rawIp;
+  if (isIP(unwrapped) !== 6) return key;
+  const normalized = normalizeRateLimitIp(rawIp);
+  if (normalized === rawIp) return key;
+  if (key === rawIp) return normalized;
+  let updated = key;
+  if (updated.endsWith(`:${rawIp}`)) {
+    updated = `${updated.slice(0, -rawIp.length)}${normalized}`;
+  }
+  if (updated.includes(`:${rawIp}:`)) {
+    updated = updated.replaceAll(`:${rawIp}:`, `:${normalized}:`);
+  }
+  return updated;
+}
+
 export function createRateLimiter({ keyBuilder, limit, windowMs, scope, maxEntries }: RateLimitOptions) {
-  const localStore =
+  const store =
     scope === 'global'
       ? globalStore
       : createStore(maxEntries ?? DEFAULT_MAX_ENTRIES);
   return async function rateLimiter(request: FastifyRequest) {
-    const key = keyBuilder(request);
-    const store = key.endsWith(':global') ? globalStore : localStore;
+    const key = scope === 'global' ? keyBuilder(request) : normalizeIpv6InKey(keyBuilder(request), request);
     consume(store, key, typeof limit === 'function' ? limit(request) : limit, windowMs, scope);
   };
 }

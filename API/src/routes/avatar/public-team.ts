@@ -1,7 +1,7 @@
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 
-import { createRateLimiter } from '../../middleware/rate-limiter.js';
+import { createRateLimiter, normalizeRateLimitIp } from '../../middleware/rate-limiter.js';
 import { resolveSubjectAvatar } from '../../services/avatar-subject.service.js';
 import { resolveTeamAvatar } from '../../services/team-avatar.service.js';
 import type { AvatarStyle } from '../../utils/avatar-svg.js';
@@ -40,12 +40,13 @@ const QuerySchema = z.object({ ...AvatarImageQueryFields, v: z.string().max(64).
 // no request input can move: the handler performs an outbound provider fetch, and this bounds
 // how many of those a header-rotating flood can drive.
 const publicAvatarIpRateLimit = createRateLimiter({
-  keyBuilder: (request: FastifyRequest) => `public:team-avatar:${request.ip ?? 'unknown'}`,
+  keyBuilder: (request: FastifyRequest) => `public:team-avatar:${normalizeRateLimitIp(request.ip)}`,
   limit: 300,
   windowMs: 60 * 60 * 1000,
 });
 const publicAvatarGlobalRateLimit = createRateLimiter({
   keyBuilder: () => 'public:team-avatar:global',
+  scope: 'global',
   limit: 120_000,
   windowMs: 60 * 60 * 1000,
 });

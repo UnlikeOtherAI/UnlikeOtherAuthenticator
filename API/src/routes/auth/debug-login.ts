@@ -17,7 +17,7 @@ const limit = createRateLimiter({ limit: 120, windowMs: 60_000,
 export function registerDebugLoginRoutes(app: FastifyInstance): void {
   for (const action of ['issue', 'redeem'] as const) {
     app.post(`/auth/debug-login/${action}`, {
-      preHandler: [tokenExchangeRateLimiter, configVerifier, requireDomainHashAuth, limit],
+      preHandler: [tokenExchangeRateLimiter, requireDomainHashAuth, configVerifier, requireDomainHashAuth, limit],
     }, async (request, reply) => {
       const { config, configUrl, domainAuthClientId: clientId, domainAuthClientDomainId: clientDomainId } = request;
       if (!config || !configUrl || !clientId || !clientDomainId) throw new AppError('UNAUTHORIZED', 401);

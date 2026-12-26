@@ -2,7 +2,7 @@ import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 
 import { validatePublicScopes } from '../../services/oauth/scopes.service.js';
-import { createRateLimiter } from '../../middleware/rate-limiter.js';
+import { createRateLimiter, normalizeRateLimitIp } from '../../middleware/rate-limiter.js';
 import { registerOAuthClient } from '../../services/oauth/client.service.js';
 import { buildPublicErrorBody } from '../../utils/error-response.js';
 import { requireMcpOAuthPublicProfile } from './public-profile-guard.js';
@@ -26,11 +26,12 @@ export function registerOAuthRegisterRoute(app: FastifyInstance): void {
   const limiter = createRateLimiter({
     limit: 20,
     windowMs: 60 * 60 * 1000,
-    keyBuilder: (request) => `oauth-register:ip:${request.ip || 'unknown'}`,
+    keyBuilder: (request) => `oauth-register:ip:${normalizeRateLimitIp(request.ip)}`,
   });
   const globalLimiter = createRateLimiter({
-    limit: 500,
+    limit: 30_000,
     windowMs: 60 * 60 * 1000,
+    scope: 'global',
     keyBuilder: () => 'oauth-register:global',
   });
 

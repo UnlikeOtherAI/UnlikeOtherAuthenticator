@@ -32,34 +32,50 @@ export function registerRegistrationWebSocket(app: FastifyInstance): void {
     };
   }
 
+  const releasePendingReservation = (request: FastifyRequest): void => {
+    const pending = reservedSlots.get(request);
+    if (!pending) return;
+    reservedSlots.delete(request);
+    pending.release();
+  };
+
   app.get('/auth/registration/events', {
     websocket: true,
     preHandler: [async request => {
       if (request.headers.origin !== new URL(getPublicBaseUrl()).origin) throw new AppError('FORBIDDEN', 403, 'REGISTRATION_UNAVAILABLE');
     }, registrationStatusRateLimiter, configVerifier, async request => {
+      if (request.raw?.socket?.destroyed) {
+        throw new AppError('BAD_REQUEST', 400, 'REGISTRATION_UNAVAILABLE');
+      }
       const { id } = z.object({ id: z.string().uuid() }).parse(request.query);
       await pendingRegistrationState({ ...registrationContext(request), id,
         credential: request.cookies[registrationCookieName(id)] ?? '' }, request.adminDb);
       // Reserve slot atomically in preHandler so concurrent upgrades cannot race past 256 / 2-per-id.
       const release = reserveSlot(id);
       reservedSlots.set(request, { id, release });
-      const closeTarget = request.raw?.socket ?? request.raw;
-      if (typeof closeTarget?.once === 'function') {
-        closeTarget.once('close', () => {
-          const pending = reservedSlots.get(request);
-          if (pending) {
-            reservedSlots.delete(request);
-            pending.release();
-          }
-        });
-      }
     }],
+    onResponse: (request, _reply, done) => {
+      releasePendingReservation(request);
+      done();
+    },
+    onError: (request, _reply, _error, done) => {
+      releasePendingReservation(request);
+      done();
+    },
+    onRequestAbort: (request, done) => {
+      releasePendingReservation(request);
+      done();
+    },
   }, (socket, request) => {
     const { id } = z.object({ id: z.string().uuid() }).parse(request.query);
     const params = { ...registrationContext(request), id, credential: request.cookies[registrationCookieName(id)] ?? '' };
     const reserved = reservedSlots.get(request);
+    if (!reserved) {
+      socket.close(1011);
+      return;
+    }
     reservedSlots.delete(request);
-    const releaseSlot = reserved?.release ?? reserveSlot(id);
+    const releaseSlot = reserved.release;
     let checking = false;
     let recheck = false;
     let closed = false;

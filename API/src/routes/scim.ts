@@ -1,7 +1,7 @@
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { getAdminPrisma } from '../db/prisma.js';
-import { createRateLimiter } from '../middleware/rate-limiter.js';
+import { createRateLimiter, normalizeRateLimitIp } from '../middleware/rate-limiter.js';
 import { authenticateScim, listScimResources, mutateScimResource, scimResource,
   SCIM_ERROR } from '../services/enterprise-scim.service.js';
 import { AppError } from '../utils/errors.js';
@@ -31,7 +31,7 @@ export function registerScimRoutes(app: FastifyInstance): void {
       done();
     });
     const base = '/scim/v2/c/:connectionId';
-    const rate = createRateLimiter({ keyBuilder: (request) => `scim:${request.ip}`, limit: 120, windowMs: 60000 });
+    const rate = createRateLimiter({ keyBuilder: (request) => `scim:${normalizeRateLimitIp(request.ip)}`, limit: 120, windowMs: 60000 });
     const authorize = async (request: Parameters<typeof rate>[0]) => {
       const { connectionId } = z.object({ connectionId: z.string().min(1).max(100) }).passthrough().parse(request.params);
       await authenticateScim(connectionId, typeof request.headers.authorization === 'string' ? request.headers.authorization : undefined);
@@ -103,5 +103,12 @@ export function registerScimRoutes(app: FastifyInstance): void {
           return method === 'DELETE' ? reply.code(204).send() : reply.header('ETag', resource?.meta.version ?? '').send(resource);
         } });
     }
+    // Preserve RFC 7644 SCIM error JSON envelope for unknown paths under `/scim/v2/c/*`.
+    scim.all(base, { preHandler }, async () => {
+      throw new AppError('NOT_FOUND', 404);
+    });
+    scim.all(`${base}/*`, { preHandler }, async () => {
+      throw new AppError('NOT_FOUND', 404);
+    });
   });
 }

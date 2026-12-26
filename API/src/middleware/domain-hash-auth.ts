@@ -122,6 +122,8 @@ async function domainHashAuthForVerifiedConfig(request: RequestWithConfig) {
   if (!request.config) {
     // Pre-config fast-fail path: reject missing, malformed, or unknown domain-hash bearers
     // before `configVerifier` spends bulkhead slots or performs outbound HTTPS fetches.
+    // Never populate `domainAuthClientId` / `domainAuthClientDomainId` here — only the
+    // post-config pass binds caller identity to the verified config domain.
     const token = parseAuthHeader(getAuthorizationToken(request));
     if (!token || !DOMAIN_HASH_TOKEN_PATTERN.test(token)) {
       throw new AppError('UNAUTHORIZED', 401);
@@ -130,7 +132,7 @@ async function domainHashAuthForVerifiedConfig(request: RequestWithConfig) {
       (request.query as { domain?: unknown } | undefined)?.domain,
     );
     if (queryDomain) {
-      await verifyDomainHashAuth(request, queryDomain);
+      await domainSecretService.verifyDomainAuthToken({ domain: queryDomain, token });
       return;
     }
     if (

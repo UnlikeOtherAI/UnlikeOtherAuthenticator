@@ -3,8 +3,21 @@ import { z } from 'zod';
 
 import { getEnv } from '../../config/env.js';
 import { configVerifier } from '../../middleware/config-verifier.js';
+import { createRateLimiter, normalizeRateLimitIp } from '../../middleware/rate-limiter.js';
 import { getAppStartup } from '../../services/app-startup.service.js';
-import { configFetchRateLimiter } from '../auth/rate-limit-keys.js';
+
+const appStartupIpLimiter = createRateLimiter({
+  limit: 300,
+  windowMs: 60 * 1000,
+  scope: 'ip',
+  keyBuilder: (request) => `apps:startup:ip:${normalizeRateLimitIp(request.ip)}`,
+});
+const appStartupGlobalLimiter = createRateLimiter({
+  limit: 60_000,
+  windowMs: 60 * 1000,
+  scope: 'global',
+  keyBuilder: () => 'apps:startup:global',
+});
 
 const PlatformSchema = z.enum(['ios', 'android', 'web', 'macos', 'windows', 'other']);
 
@@ -25,7 +38,7 @@ export function registerAppStartupRoute(app: FastifyInstance): void {
   app.get(
     '/apps/startup',
     {
-      preHandler: [configFetchRateLimiter, configVerifier],
+      preHandler: [appStartupIpLimiter, appStartupGlobalLimiter, configVerifier],
     },
     async (request, reply) => {
       const query = QuerySchema.parse(request.query);

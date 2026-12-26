@@ -12,7 +12,7 @@ import { SettingsNotifications, type SettingsTopic } from '../../services/settin
 import { SettingsStreamQueue } from '../../services/settings-stream-queue.js';
 import { USER_SETTINGS_NAMESPACE_PATTERN, USER_SETTINGS_KEY_PATTERN } from '../../services/user-settings.service.js';
 import { AppError } from '../../utils/errors.js';
-import { createRateLimiter } from '../../middleware/rate-limiter.js';
+import { createRateLimiter, normalizeRateLimitIp } from '../../middleware/rate-limiter.js';
 import { requireMcpOAuthPublicProfile } from './public-profile-guard.js';
 import { requireBrowserSettingsScope, type BrowserSettingsScope } from './browser-account.js';
 
@@ -37,8 +37,8 @@ const authorities: Authority[] = [
 ];
 
 export function registerSettingsEvents(app: FastifyInstance): void {
-  const ipLimiter = createRateLimiter({ limit: 120, windowMs: 60_000, keyBuilder: request => `settings-events:ip:${request.ip}` });
-  const globalLimiter = createRateLimiter({ limit: 1200, windowMs: 60_000, keyBuilder: () => 'settings-events:global' });
+  const ipLimiter = createRateLimiter({ limit: 120, windowMs: 60_000, keyBuilder: request => `settings-events:ip:${normalizeRateLimitIp(request.ip)}` });
+  const globalLimiter = createRateLimiter({ limit: 30_000, windowMs: 60_000, scope: 'global', keyBuilder: () => 'settings-events:global' });
   const lane = new SettingsStreamQueue();
   const subjects = new Map<string, number>();
   const reservations = new WeakMap<FastifyRequest, SettingsTopic>();

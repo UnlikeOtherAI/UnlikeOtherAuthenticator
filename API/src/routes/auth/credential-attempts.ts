@@ -1,7 +1,12 @@
 import { createHash } from 'node:crypto';
 import type { FastifyRequest } from 'fastify';
 
-import { clearSettledFailures, createRateLimiter, reserveAttempt } from '../../middleware/rate-limiter.js';
+import {
+  clearSettledFailures,
+  createRateLimiter,
+  normalizeRateLimitIp,
+  reserveAttempt,
+} from '../../middleware/rate-limiter.js';
 import { isAppError } from '../../utils/errors.js';
 
 const MINUTE = 60_000;
@@ -15,7 +20,10 @@ function digest(value: string): string {
 // A valid credential refunds only its own reservation, never another user's.
 export function sharedAttemptLimit(prefix: string, limit: number, windowMs: number) {
   return async (request: FastifyRequest) => {
-    shared.set(request, reserveAttempt(prefix + ':ip:' + (request.ip || 'unknown'), limit, windowMs, 'ip'));
+    shared.set(
+      request,
+      reserveAttempt(prefix + ':ip:' + normalizeRateLimitIp(request.ip), limit, windowMs, 'ip'),
+    );
   };
 }
 

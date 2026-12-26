@@ -154,6 +154,7 @@ async function consumeAndProbe(name: string, globalKey: string): Promise<void> {
 
   const probe = createRateLimiter({
     keyBuilder: () => globalKey,
+    scope: 'global',
     limit: 1,
     windowMs: 60 * 1000,
   });
@@ -185,6 +186,7 @@ describe('auth limiters global ceiling', () => {
       const { createRateLimiter } = await import('../../src/middleware/rate-limiter.js');
       const probe = createRateLimiter({
         keyBuilder: () => 'auth:reset-request:global',
+        scope: 'global',
         limit: 1,
         windowMs: 60 * 1000,
       });
@@ -236,6 +238,7 @@ describe('auth limiters global ceiling', () => {
               : `auth:${name === 'revokeRateLimiter' ? 'revoke' : 'token-exchange:confidential'}`;
       const probe = createRateLimiter({
         keyBuilder: () => `${prefix}:global`,
+        scope: 'global',
         limit: 1,
         windowMs: 60 * 1000,
       });
