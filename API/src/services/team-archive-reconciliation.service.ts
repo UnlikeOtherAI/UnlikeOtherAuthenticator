@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import type { PrismaClient } from '@prisma/client';
 import { getAdminPrisma } from '../db/prisma.js';
+import { createAdaptiveScheduler } from '../utils/adaptive-scheduler.js';
 import { stopArchivedTeamBilling } from './team-archive-billing.service.js';
 import { observedBillingTime } from './billing-seat-observed-time.service.js';
 
@@ -41,20 +42,22 @@ export async function reconcileTeamArchives(deps?: {
 export function startTeamArchiveReconciliation(params: {
   log: { error(details: object, message: string): void };
   runCycle?: typeof reconcileTeamArchives;
+  initialDelayMs?: number;
 }) {
-  let running = false;
-  const run = async () => {
-    if (running) return;
-    running = true;
-    try {
+  const scheduler = createAdaptiveScheduler({
+    minIntervalMs: 30_000,
+    maxIntervalMs: 5 * 60_000,
+    initialDelayMs: params.initialDelayMs,
+    run: async () => {
       const result = await (params.runCycle ?? reconcileTeamArchives)();
-      if (result.failed) params.log.error(result, 'Team billing stop remains pending; reconciliation will retry');
-    }
-    catch { params.log.error({}, 'Team archive reconciliation failed; pending operations will retry'); }
-    finally { running = false; }
-  };
-  void run();
-  const timer = setInterval(() => { void run(); }, 30_000);
-  timer.unref();
-  return { stop: () => clearInterval(timer) };
+      if (result.failed) {
+        params.log.error(result, 'Team billing stop remains pending; reconciliation will retry');
+      }
+      return result.checked > 0;
+    },
+    onError: () => {
+      params.log.error({}, 'Team archive reconciliation failed; pending operations will retry');
+    },
+  });
+  return { stop: () => { void scheduler.stop(); } };
 }

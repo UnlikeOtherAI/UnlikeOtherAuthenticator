@@ -1,6 +1,7 @@
 import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import { z } from 'zod';
 import { getAdminPrisma } from '../db/prisma.js';
+import { createAdaptiveScheduler } from '../utils/adaptive-scheduler.js';
 import { AppError } from '../utils/errors.js';
 import { clientServiceContainsUrl } from '../utils/client-service.js';
 import { enterpriseFetch } from './enterprise-http.service.js';
@@ -61,13 +62,20 @@ export async function acknowledgeRevocationConsumer(domain: string, input: { key
   });
 }
 
+const RevocationReceiptSchema = z.object({
+  ok: z.literal(true),
+  version: z.literal(1),
+  event_id: z.string(),
+}).strict();
+
 /** Durable cursor+receipts are committed only after the receiver durably acknowledges an event. */
-export async function deliverEnterpriseRevocations(shouldContinue: () => boolean = () => true) {
+export async function deliverEnterpriseRevocations(shouldContinue: () => boolean = () => true): Promise<number> {
   const db = getAdminPrisma();
   const consumers = await db.orgRevocationConsumer.findMany({ where: { enabled: true,
     acknowledgedAt: { not: null }, nextAttemptAt: { lte: new Date() } }, orderBy: { nextAttemptAt: 'asc' }, take: 10 });
+  let deliveredCount = 0;
   for (const consumer of consumers) {
-    if (!shouldContinue()) return;
+    if (!shouldContinue()) return deliveredCount;
     const events = await db.orgRevocationEvent.findMany({ where: { clientDomain: consumer.clientDomain,
       sequence: { gt: consumer.deliveredSequence } }, orderBy: { sequence: 'asc' }, take: 20 });
     if (!events.length) continue;
@@ -75,7 +83,7 @@ export async function deliverEnterpriseRevocations(shouldContinue: () => boolean
     try {
       const secret = await openEnterpriseSecret(consumer.encryptedSecret, `revocations:${consumer.clientDomain}:${consumer.keyId}`);
       for (const event of events) {
-        if (!shouldContinue()) return;
+        if (!shouldContinue()) return deliveredCount;
         // Rotation/readiness revocation takes effect before each attempt, not just at the batch read.
         const current = await db.orgRevocationConsumer.findUniqueOrThrow({ where: { clientDomain: consumer.clientDomain } });
         if (!current.enabled || current.keyId !== consumer.keyId || !current.acknowledgedAt ||
@@ -86,9 +94,8 @@ export async function deliverEnterpriseRevocations(shouldContinue: () => boolean
           headers: { 'content-type': 'application/json', 'x-uoa-revocation-key-id': consumer.keyId,
             'x-uoa-revocation-timestamp': String(timestamp),
             'x-uoa-revocation-signature': signRevocationDelivery(body, secret, timestamp) }, body, limit: 4096 });
-        const receipt = z.object({ ok: z.literal(true), version: z.literal(1), event_id: z.literal(event.id) })
-          .strict().parse(JSON.parse(acknowledgement));
-        if (!receipt.ok) throw new Error('REVOCATION_ACK_INVALID');
+        const receipt = RevocationReceiptSchema.parse(JSON.parse(acknowledgement));
+        if (!receipt.ok || receipt.event_id !== event.id) throw new Error('REVOCATION_ACK_INVALID');
         await db.$transaction(async (tx) => {
           const updated = await tx.orgRevocationConsumer.updateMany({ where: { clientDomain: consumer.clientDomain,
             keyId: consumer.keyId, encryptedSecret: consumer.encryptedSecret, destination: consumer.destination,
@@ -99,6 +106,7 @@ export async function deliverEnterpriseRevocations(shouldContinue: () => boolean
             eventId: event.id, keyId: consumer.keyId }, update: {} });
         });
         delivered = event.sequence;
+        deliveredCount += 1;
       }
     } catch {
       // No raw response, provider payload, destination credential or secret goes into diagnostics.
@@ -109,19 +117,22 @@ export async function deliverEnterpriseRevocations(shouldContinue: () => boolean
         failureCount: failures, nextAttemptAt: new Date(Date.now() + Math.min(300000, 1000 * 2 ** failures)) } });
     }
   }
+  return deliveredCount;
 }
 
-export function startEnterpriseRevocationDelivery(log: { error: (value: unknown, message: string) => void }) {
-  let busy = false;
+export function startEnterpriseRevocationDelivery(
+  log: { error: (value: unknown, message: string) => void },
+  options?: { initialDelayMs?: number },
+) {
   let stopped = false;
-  let running: Promise<void> | undefined;
-  const tick = async () => {
-    if (busy || stopped) return;
-    busy = true;
-    try { await deliverEnterpriseRevocations(() => !stopped); }
-    catch { log.error({ code: 'ENTERPRISE_REVOCATION_DELIVERY_UNAVAILABLE' }, 'enterprise revocation delivery unavailable'); }
-    finally { busy = false; }
-  };
-  const timer = setInterval(() => { if (!busy) running = tick(); }, 5000); timer.unref(); running = tick();
-  return { stop: async () => { stopped = true; clearInterval(timer); await running; } };
+  const scheduler = createAdaptiveScheduler({
+    minIntervalMs: 5_000,
+    maxIntervalMs: 60_000,
+    initialDelayMs: options?.initialDelayMs,
+    run: async () => (await deliverEnterpriseRevocations(() => !stopped)) > 0,
+    onError: () => {
+      log.error({ code: 'ENTERPRISE_REVOCATION_DELIVERY_UNAVAILABLE' }, 'enterprise revocation delivery unavailable');
+    },
+  });
+  return { stop: async () => { stopped = true; await scheduler.stop(); } };
 }

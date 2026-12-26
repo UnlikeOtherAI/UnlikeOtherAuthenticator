@@ -1,4 +1,3 @@
-import { startDirectoryWebhookDelivery } from './services/directory-webhook.service.js';
 import { hkdfSync, randomBytes } from 'node:crypto';
 
 import cookie from '@fastify/cookie';
@@ -25,26 +24,8 @@ import { registerErrorHandler } from './middleware/error-handler.js';
 import { registerProductApiBulkhead } from './middleware/product-api-bulkhead.js';
 import tenantContextPlugin from './plugins/tenant-context.plugin.js';
 import { registerRoutes } from './routes/index.js';
-import { preloadTariffSnapshotSigningKey } from './services/billing-snapshot.service.js';
-import { startStripeBillingScheduler } from './services/billing-stripe-scheduler.service.js';
-import { startAddonInvoiceRecoveryScheduler } from './services/billing-addon-invoice-recovery-scheduler.service.js';
-import { startTeamArchiveReconciliation } from './services/team-archive-reconciliation.service.js';
-import { startCreditSettlementScheduler } from './services/billing-credit-settlement-scheduler.service.js';
-import { startSeatTransitionScheduler } from './services/billing-seat-transition-scheduler.service.js';
-import { startManualCycleReconciliationScheduler } from './services/billing-cycle-manual-reconciliation-scheduler.service.js';
-import { startBillingCycleCloseScheduler } from './services/billing-cycle-close-scheduler.service.js';
-import { startSmsPolicyRenewalScheduler } from './services/billing-sms-policy-renewal-scheduler.service.js';
-import { preloadBillingAssertionSigningKey } from './services/billing-ledger-collector.service.js';
-import { sweepExpiredClaims } from './services/integration-claim.service.js';
-import { pruneExpiredSecurityData } from './services/retention-pruning.service.js';
 import { setAppLogger } from './utils/app-logger.js';
 import { AppError } from './utils/errors.js';
-import { startMachineEventDelivery } from './services/machine-delivery.service.js';
-import { pruneMachineBrowsers } from './services/machine-retention.service.js';
-import { startEnterpriseRevocationDelivery } from './services/org-sso-delivery.service.js';
-import { pruneEnterpriseRevocations } from './services/org-sso-revocation.service.js';
-import { startProductDeletionNotices } from './services/product-erasure-notification.service.js';
-import { startEnterpriseMaintenance } from './services/enterprise-maintenance.service.js';
 
 export type CreateAppOptions = {
   /** Optional Fastify logger override (for capturing logs in tests). */
@@ -54,9 +35,13 @@ export type CreateAppOptions = {
 export async function createApp(options?: CreateAppOptions): Promise<FastifyInstance> {
   const env = getEnv();
   if (isTariffSnapshotJwksEnabled(env)) {
+    const { preloadTariffSnapshotSigningKey } = await import('./services/billing-snapshot.service.js');
     await preloadTariffSnapshotSigningKey();
   }
   if (isBillingAssertionJwksEnabled(env)) {
+    const { preloadBillingAssertionSigningKey } = await import(
+      './services/billing-ledger-collector.service.js'
+    );
     await preloadBillingAssertionSigningKey();
   }
 
@@ -331,84 +316,11 @@ export async function createApp(options?: CreateAppOptions): Promise<FastifyInst
       await disconnectPrisma();
     });
 
-    // Brief 22.8/H13: token and login-log retention must be finite. Run a periodic
-    // prune so retention doesn't depend on new login events.
+    // Brief 22.8/H13: token and login-log retention must be finite. Run periodic
+    // background schedulers & pruning with staggered startup outside test mode.
     if (env.NODE_ENV !== 'test') {
-      const runPrune = async (): Promise<void> => {
-        try {
-          await pruneExpiredSecurityData();
-          await pruneMachineBrowsers();
-        } catch (err) {
-          app.log.error({ err }, 'failed to prune expired security data');
-        }
-      };
-
-      const runClaimSweep = async (): Promise<void> => {
-        try {
-          await sweepExpiredClaims();
-        } catch (err) {
-          app.log.error({ err }, 'failed to sweep expired integration claim tokens');
-        }
-      };
-
-      void runPrune();
-      void runClaimSweep();
-      const machineDelivery = startMachineEventDelivery(app.log);
-      app.addHook('onClose', async () => machineDelivery.stop());
-      const enterpriseDelivery = startEnterpriseRevocationDelivery(app.log);
-      app.addHook('onClose', async () => enterpriseDelivery.stop());
-      const deletionNotices = startProductDeletionNotices(app.log);
-      app.addHook('onClose', async () => deletionNotices.stop());
-      const enterpriseMaintenance = startEnterpriseMaintenance(app.log);
-      app.addHook('onClose', async () => enterpriseMaintenance.stop());
-
-      const intervalMs = 6 * 60 * 60 * 1000;
-      const timer = setInterval(() => {
-        void runPrune();
-        void runClaimSweep();
-        void pruneEnterpriseRevocations().catch(() => app.log.error({ code: 'ENTERPRISE_RETENTION_UNAVAILABLE' },
-          'enterprise retention unavailable'));
-      }, intervalMs);
-      timer.unref();
-
-      app.addHook('onClose', async () => {
-        clearInterval(timer);
-      });
-
-      if (env.STRIPE_BILLING_ENABLED) {
-        const stripeBillingScheduler = startStripeBillingScheduler({ log: app.log });
-        app.addHook('onClose', async () => {
-          stripeBillingScheduler.stop();
-        });
-      }
-      const teamArchives = startTeamArchiveReconciliation({ log: app.log });
-      const addonInvoices=startAddonInvoiceRecoveryScheduler({log:app.log});
-      app.addHook('onClose',async()=>{addonInvoices.stop();});
-      app.addHook('onClose', async () => { teamArchives.stop(); });
-      const creditSettlementScheduler = startCreditSettlementScheduler({ log: app.log });
-      app.addHook('onClose', async () => {
-        creditSettlementScheduler.stop();
-      });
-      const directoryWebhooks = startDirectoryWebhookDelivery({ log: app.log });
-      app.addHook('onClose', async () => { await directoryWebhooks.stop(); });
-      const seatTransitionScheduler = startSeatTransitionScheduler({ log: app.log });
-      app.addHook('onClose', async () => {
-        seatTransitionScheduler.stop();
-      });
-      const manualCycleScheduler = startManualCycleReconciliationScheduler({ log: app.log });
-      app.addHook('onClose', async () => {
-        manualCycleScheduler.stop();
-      });
-      const closedCycleScheduler = startBillingCycleCloseScheduler({ log: app.log });
-      app.addHook('onClose', async () => {
-        closedCycleScheduler.stop();
-      });
-      if (env.BILLING_SMS_POLICY_AUTORENEW_ENABLED) {
-        const smsPolicyRenewalScheduler = startSmsPolicyRenewalScheduler({ log: app.log });
-        app.addHook('onClose', async () => {
-          smsPolicyRenewalScheduler.stop();
-        });
-      }
+      const { startBackgroundSchedulers } = await import('./services/background-schedulers.service.js');
+      await startBackgroundSchedulers(app, env);
     }
   } else {
     app.log.warn('DATABASE_URL not set; database is disabled');

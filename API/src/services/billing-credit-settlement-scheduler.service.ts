@@ -26,26 +26,46 @@ async function seedSettlementWatches(prisma: PrismaClient, now: Date): Promise<n
     select: { id: true, orgId: true, teamId: true, scope: true, createdAt: true },
     orderBy: { id: 'asc' },
   });
-  let count = 0;
+  if (accounts.length === 0) return 0;
+
+  // Fetch all teams for all credit-account organisations in one query instead of N+1.
+  const orgIds = [...new Set(accounts.map((account) => account.orgId))];
+  const allTeams = await prisma.team.findMany({
+    where: { orgId: { in: orgIds } },
+    select: { id: true, orgId: true, createdAt: true },
+  });
+  const teamsByOrg = new Map<string, Array<{ id: string; createdAt: Date }>>();
+  for (const team of allTeams) {
+    let list = teamsByOrg.get(team.orgId);
+    if (!list) {
+      list = [];
+      teamsByOrg.set(team.orgId, list);
+    }
+    list.push(team);
+  }
+
+  const rows: Array<{ creditAccountId: string; teamId: string; billingMonth: string }> = [];
   for (const account of accounts) {
+    const orgTeams = teamsByOrg.get(account.orgId) ?? [];
     const teams = account.teamId
-      ? await prisma.team.findMany({ where: { id: account.teamId, orgId: account.orgId }, select: { id: true, createdAt: true } })
-      : await prisma.team.findMany({ where: { orgId: account.orgId }, select: { id: true, createdAt: true } });
+      ? orgTeams.filter((team) => team.id === account.teamId)
+      : orgTeams;
     for (const team of teams) {
       // A payer account may be opened only after a prior month's provider
       // receipt arrives. Its team creation is the earliest attributable month;
       // payer-history checks below decide which account owned each period.
-      const startsAt = team.createdAt;
-      const rows = monthDates(startsAt, now).map((billingMonth) => ({
-        creditAccountId: account.id,
-        teamId: team.id,
-        billingMonth,
-      }));
-      if (rows.length) {
-        const inserted = await prisma.billingCreditSettlementWatch.createMany({ data: rows, skipDuplicates: true });
-        count += inserted.count;
+      for (const billingMonth of monthDates(team.createdAt, now)) {
+        rows.push({ creditAccountId: account.id, teamId: team.id, billingMonth });
       }
     }
+  }
+  let count = 0;
+  for (let i = 0; i < rows.length; i += 500) {
+    const inserted = await prisma.billingCreditSettlementWatch.createMany({
+      data: rows.slice(i, i + 500),
+      skipDuplicates: true,
+    });
+    count += inserted.count;
   }
   return count;
 }
@@ -80,6 +100,21 @@ export async function runCreditSettlementCycle(deps?: {
   let settled = 0;
   let held = 0;
   let checked = 0;
+  let fallbackKeyLoaded = false;
+  type SettlementAppKey = Awaited<ReturnType<typeof loadFallbackKey>>;
+  const loadFallbackKey = () =>
+    prisma.billingAppKey.findFirst({
+      where: {
+        service: { active: true },
+        purpose: BillingAppKeyPurpose.CUSTOMER_LIFECYCLE,
+        revokedAt: null,
+        OR: [{ expiresAt: null }, { expiresAt: { gt: now } }],
+      },
+      include: { service: { select: { id: true, identifier: true, name: true } } },
+      orderBy: { createdAt: 'desc' },
+    });
+  let fallbackKey: SettlementAppKey = null;
+  const keyByProduct = new Map<string, SettlementAppKey>();
   for (const watch of watches) {
     const claimed = await prisma.billingCreditSettlementWatch.updateMany({
       where: { id: watch.id, nextCheckAt: { lte: now } },
@@ -93,16 +128,11 @@ export async function runCreditSettlementCycle(deps?: {
         scope: watch.creditAccount.scope,
         billingMonth: watch.billingMonth,
       });
-      const fallbackKey = await prisma.billingAppKey.findFirst({
-        where: {
-          service: { active: true },
-          purpose: BillingAppKeyPurpose.CUSTOMER_LIFECYCLE,
-          revokedAt: null,
-          OR: [{ expiresAt: null }, { expiresAt: { gt: now } }],
-        },
-        include: { service: { select: { id: true, identifier: true, name: true } } },
-        orderBy: { createdAt: 'desc' },
-      });
+      if (!fallbackKeyLoaded) {
+        fallbackKey = await loadFallbackKey();
+        fallbackKeyLoaded = true;
+        if (fallbackKey) keyByProduct.set(fallbackKey.service.identifier, fallbackKey);
+      }
       if (!fallbackKey) throw new AppError('INTERNAL', 409, 'BILLING_CREDIT_SETTLEMENT_KEY_MISSING');
       const product = await resolveCanonicalPortfolioProduct({
         creditAccountId: watch.creditAccountId,
@@ -110,16 +140,20 @@ export async function runCreditSettlementCycle(deps?: {
         billingMonth: watch.billingMonth,
         fallbackProduct: fallbackKey.service.identifier,
       }, { prisma });
-      const key = product === fallbackKey.service.identifier ? fallbackKey : await prisma.billingAppKey.findFirst({
-        where: {
-          service: { identifier: product },
-          purpose: BillingAppKeyPurpose.CUSTOMER_LIFECYCLE,
-          revokedAt: null,
-          OR: [{ expiresAt: null }, { expiresAt: { gt: now } }],
-        },
-        include: { service: { select: { id: true, identifier: true, name: true } } },
-        orderBy: { createdAt: 'desc' },
-      });
+      let key = keyByProduct.get(product);
+      if (key === undefined) {
+        key = await prisma.billingAppKey.findFirst({
+          where: {
+            service: { identifier: product },
+            purpose: BillingAppKeyPurpose.CUSTOMER_LIFECYCLE,
+            revokedAt: null,
+            OR: [{ expiresAt: null }, { expiresAt: { gt: now } }],
+          },
+          include: { service: { select: { id: true, identifier: true, name: true } } },
+          orderBy: { createdAt: 'desc' },
+        });
+        keyByProduct.set(product, key);
+      }
       if (!key) throw new AppError('INTERNAL', 409, 'BILLING_CREDIT_SETTLEMENT_KEY_MISSING');
       const portfolio = await (deps?.fetchPortfolio ?? fetchLedgerMeteringPortfolio)({
         product,
