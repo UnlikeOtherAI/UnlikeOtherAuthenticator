@@ -4,6 +4,7 @@ import { SignJWT } from 'jose';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { createApp } from '../../src/app.js';
+import * as prismaDb from '../../src/db/prisma.js';
 import { issueAccessToken } from '../../src/services/access-token.service.js';
 import {
   deleteCreditBudget,
@@ -26,6 +27,7 @@ import {
   baseClientConfigPayload,
   createTestConfigFetchHandler,
   signTestConfigJwt,
+  TEST_CONFIG_JWKS_URL,
 } from '../helpers/test-config.js';
 
 describe('Group B Wave 3 security hardening', () => {
@@ -33,6 +35,7 @@ describe('Group B Wave 3 security hardening', () => {
     DATABASE_URL: process.env.DATABASE_URL,
     SHARED_SECRET: process.env.SHARED_SECRET,
     PUBLIC_BASE_URL: process.env.PUBLIC_BASE_URL,
+    CONFIG_JWKS_URL: process.env.CONFIG_JWKS_URL,
     BILLING_ACTOR_AUDIENCE_MODE: process.env.BILLING_ACTOR_AUDIENCE_MODE,
     ORG_ACCESS_REQUESTS_BACKEND_MODE: process.env.ORG_ACCESS_REQUESTS_BACKEND_MODE,
     AUTH_SERVICE_IDENTIFIER: process.env.AUTH_SERVICE_IDENTIFIER,
@@ -41,6 +44,7 @@ describe('Group B Wave 3 security hardening', () => {
   beforeEach(() => {
     process.env.SHARED_SECRET = 'test-shared-secret-with-enough-length';
     process.env.PUBLIC_BASE_URL = 'https://auth.example.com';
+    process.env.CONFIG_JWKS_URL = TEST_CONFIG_JWKS_URL;
     process.env.AUTH_SERVICE_IDENTIFIER = 'uoa-auth-service';
     Reflect.deleteProperty(process.env, 'BILLING_ACTOR_AUDIENCE_MODE');
     Reflect.deleteProperty(process.env, 'ORG_ACCESS_REQUESTS_BACKEND_MODE');
@@ -64,6 +68,11 @@ describe('Group B Wave 3 security hardening', () => {
     );
     const prisma = {
       $executeRaw: vi.fn().mockResolvedValue(1),
+      clientDomain: { findUnique: vi.fn().mockResolvedValue(null) },
+      organisation: {
+        findMany: vi.fn().mockResolvedValue([]),
+        findUnique: vi.fn().mockResolvedValue(null),
+      },
       user: {
         findUnique: vi.fn().mockResolvedValue({
           id: 'u-1',
@@ -71,6 +80,8 @@ describe('Group B Wave 3 security hardening', () => {
           lifecycleStatus: 'ACTIVE',
           accountExpiresAt: null,
           twoFaEnabled: true,
+          domainRoles: [],
+          orgMembers: [],
         }),
       },
       ban: { findMany: vi.fn().mockResolvedValue([]) },
@@ -230,7 +241,12 @@ describe('Group B Wave 3 security hardening', () => {
     Reflect.deleteProperty(process.env, 'DATABASE_URL');
     const domain = 'app.example.com';
     const configUrl = `https://${domain}/auth-config`;
-    const jwt = await signTestConfigJwt({ domain });
+    const jwt = await signTestConfigJwt(
+      baseClientConfigPayload({
+        domain,
+        redirect_urls: [`https://${domain}/oauth/callback`],
+      }),
+    );
     vi.stubGlobal('fetch', vi.fn(await createTestConfigFetchHandler(jwt)));
 
     const appRow = {
@@ -244,6 +260,7 @@ describe('Group B Wave 3 security hardening', () => {
       storeUrl: null,
     };
     const adminDb = {
+      clientDomain: { findUnique: vi.fn().mockResolvedValue(null) },
       app: { findMany: vi.fn().mockResolvedValue([appRow]) },
       featureFlagDefinition: {
         findMany: vi.fn().mockResolvedValue([{ key: 'beta', defaultState: false }]),
@@ -303,6 +320,7 @@ describe('Group B Wave 3 security hardening', () => {
     };
 
     const app = await createApp();
+    vi.spyOn(prismaDb, 'getAdminPrisma').mockReturnValue(adminDb as never);
     app.addHook('onRequest', async (request) => {
       request.adminDb = adminDb as never;
     });
@@ -367,33 +385,41 @@ describe('Group B Wave 3 security hardening', () => {
     Reflect.deleteProperty(process.env, 'DATABASE_URL');
     const domain = 'org-access.example.com';
     const configUrl = `https://${domain}/auth-config`;
-    const jwt = await signTestConfigJwt({
-      domain,
-      org_features: { enabled: true, backend_org_management: false },
-      access_requests: {
-        enabled: true,
-        target_org_id: 'org-1',
-        target_team_id: 'team-1',
-      },
-    });
+    const jwt = await signTestConfigJwt(
+      baseClientConfigPayload({
+        domain,
+        redirect_urls: [`https://${domain}/oauth/callback`],
+        org_features: { enabled: true, backend_org_management: false },
+        access_requests: {
+          enabled: true,
+          target_org_id: 'org-1',
+          target_team_id: 'team-1',
+        },
+      }),
+    );
     vi.stubGlobal('fetch', vi.fn(await createTestConfigFetchHandler(jwt)));
 
     const app = await createApp();
     app.addHook('onRequest', async (request) => {
-      request.withTenantTx = (async (fn: (tx: unknown) => unknown) =>
-        fn({
-          organisation: {
-            findFirst: vi.fn().mockResolvedValue({
-              id: 'org-1',
-              domain,
-              lifecycleStatus: 'ACTIVE',
-            }),
-          },
-          team: { findFirst: vi.fn().mockResolvedValue({ id: 'team-1' }) },
-          accessRequest: { findMany: vi.fn().mockResolvedValue([]) },
-        })) as never;
+      request.withTenantTx = (async (fn: (tx: unknown) => unknown) => {
+        process.env.DATABASE_URL = 'postgres://test-unused';
+        try {
+          return await fn({
+            organisation: {
+              findFirst: vi.fn().mockResolvedValue({
+                id: 'org-1',
+                domain,
+                lifecycleStatus: 'ACTIVE',
+              }),
+            },
+            team: { findFirst: vi.fn().mockResolvedValue({ id: 'team-1' }) },
+            accessRequest: { findMany: vi.fn().mockResolvedValue([]) },
+          });
+        } finally {
+          Reflect.deleteProperty(process.env, 'DATABASE_URL');
+        }
+      }) as never;
     });
-    process.env.DATABASE_URL = 'postgres://test-unused';
     const domainSecret = createClientId(domain, process.env.SHARED_SECRET!);
     const url = `/org/organisations/org-1/teams/team-1/access-requests?domain=${domain}&config_url=${encodeURIComponent(configUrl)}`;
     try {
