@@ -10,7 +10,9 @@ import {
   deleteCreditBudget,
   putCreditBudget,
 } from '../../src/services/billing-credit-budget-management.service.js';
+import * as configJwtSource from '../../src/services/config-jwt-source.service.js';
 import { validateConfigFields } from '../../src/services/config.service.js';
+import * as domainSecretService from '../../src/services/domain-secret.service.js';
 import {
   askOrgContractSigner,
   getOrgContractStatus,
@@ -248,6 +250,7 @@ describe('Group B Wave 3 security hardening', () => {
       }),
     );
     vi.stubGlobal('fetch', vi.fn(await createTestConfigFetchHandler(jwt)));
+    vi.spyOn(configJwtSource, 'readConfigJwtFromTrustedSource').mockResolvedValue(jwt);
 
     const appRow = {
       id: 'app-1',
@@ -398,6 +401,13 @@ describe('Group B Wave 3 security hardening', () => {
       }),
     );
     vi.stubGlobal('fetch', vi.fn(await createTestConfigFetchHandler(jwt)));
+    vi.spyOn(configJwtSource, 'readConfigJwtFromTrustedSource').mockResolvedValue(jwt);
+    vi.spyOn(domainSecretService, 'verifyDomainAuthToken').mockResolvedValue({
+      clientId: 'cid-1',
+      clientDomainId: 'cd-1',
+      domain,
+      hashPrefix: 'abcdef',
+    });
 
     const app = await createApp();
     app.addHook('onRequest', async (request) => {
