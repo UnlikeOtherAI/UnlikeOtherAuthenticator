@@ -355,6 +355,8 @@ describe('Security audit hardening: RBAC, billing, signatures, facebook proof, H
         findFirst: vi.fn().mockResolvedValue({ id: 'team-1' }),
       },
       teamMember: { findUnique: vi.fn().mockResolvedValue({ status: 'ACTIVE', teamRole: 'admin' }) },
+      billingCreditBudgetPolicy: tx.billingCreditBudgetPolicy,
+      billingCustomerActionIntent: tx.billingCustomerActionIntent,
       enterpriseProductReadiness: { findUnique: vi.fn().mockResolvedValue(null) },
       orgSsoPolicy: { findUnique: vi.fn().mockResolvedValue(null) },
       $transaction: vi.fn(async (fn: (inner: typeof tx) => unknown) => fn(tx)),

@@ -14,6 +14,7 @@ import {
   authorizeBillingCustomerAction,
   BILLING_CUSTOMER_ACTION,
 } from './billing-customer-action-intent.service.js';
+import { runBillingSerializableTransaction } from './billing-serializable-transaction.service.js';
 
 const CREDITS = /^(?:0|[1-9]\d*)(?:\.(\d{1,6}))?$/;
 const MAX_INT64 = 9_223_372_036_854_775_807n;
@@ -105,7 +106,7 @@ export async function registerNativeBudgetScope(auth: Auth, input: NativeBudgetS
     || born.getTime() > (deps?.now ?? new Date()).getTime() + 5_000) {
     throw new AppError('BAD_REQUEST', 400, 'BUDGET_NATIVE_SCOPE_BIRTH_INVALID');
   }
-  return prisma.$transaction(async (tx) => {
+  return runBillingSerializableTransaction(prisma, async (tx) => {
     await lockBudgetOrganisation(tx, input.organization_id);
     const role = await lockLiveManager(tx, auth, actor);
     if (input.scope_type === 'run' && input.owner_sub !== actor.sub
@@ -139,7 +140,7 @@ export async function registerNativeBudgetScope(auth: Auth, input: NativeBudgetS
     } });
     return { status: 'registered' as const, scope_type: input.scope_type,
       scope_id: input.scope_id, created_at: input.created_at };
-  }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
+  }, 'BILLING_CREDIT_ACCOUNT_RETRY_EXHAUSTED');
 }
 
 function validatePolicy(input: BillingCreditBudgetWriteV1) {
@@ -222,7 +223,7 @@ export async function putCreditBudget(auth: Auth, input: BillingCreditBudgetWrit
   deps?: { prisma?: PrismaClient; now?: Date;
     proofDeps?: Parameters<typeof budgetScopeTotals>[4] }) {
   const prisma = deps?.prisma ?? getAdminPrisma();
-  const { actor } = await authorize(auth, prisma);
+  const { actor, viewer } = await authorize(auth, prisma);
   if (input.product !== auth.request.product || input.organization_id !== auth.request.organisationId
     || input.team_id !== auth.request.teamId) {
     throw new AppError('FORBIDDEN', 403, 'BUDGET_SCOPE_MISMATCH');
@@ -232,7 +233,49 @@ export async function putCreditBudget(auth: Auth, input: BillingCreditBudgetWrit
   }
   const limit = validatePolicy(input);
   const proofDeps = { fetchProof: memoizedBudgetProof(deps?.proofDeps?.fetchProof) };
-  return prisma.$transaction(async (tx) => {
+  // Record the action intent before the serializable write transaction so the
+  // financial-authority trigger's FOR UPDATE locks release immediately (no lock-order
+  // inversion with lockLiveManager, and never held across Ledger HTTP calls in present()).
+  // z_billing_customer_financial_authority restricts billing_customer_action_intents to
+  // org managers; team-only admins and run owners rely on Serializable optimistic concurrency.
+  const viewerIsOrgManager = isBillingManager({
+    scope: BillingAssignmentScope.ORGANISATION,
+    orgRole: viewer.organisationRole,
+    teamRole: viewer.teamRole,
+  });
+  if (viewerIsOrgManager) {
+    await authorizeBillingCustomerAction(
+      {
+        credential: auth.credential,
+        organisationId: auth.request.organisationId,
+        teamId: input.scope_type === 'organization' ? null : auth.request.teamId,
+        userId: auth.request.userId,
+        authorityScope:
+          input.scope_type === 'organization'
+            ? BillingAssignmentScope.ORGANISATION
+            : BillingAssignmentScope.TEAM,
+        operation: BILLING_CUSTOMER_ACTION.CREDIT_BUDGET_WRITE,
+        actor,
+        request: {
+          product: input.product,
+          organization_id: input.organization_id,
+          team_id: input.team_id,
+          scope_type: input.scope_type,
+          scope_id: input.scope_id,
+          period: input.period,
+          mode: input.mode,
+          limit_credits: input.limit_credits,
+          warn_threshold_percent: input.warn_threshold_percent,
+          block_humans_when_over: input.block_humans_when_over,
+          degrade_model: input.degrade_model,
+          degrade_provider: input.degrade_provider,
+          expected_version: input.expected_version ?? null,
+        },
+      },
+      { prisma },
+    );
+  }
+  const row = await runBillingSerializableTransaction(prisma, async (tx) => {
     await lockBudgetOrganisation(tx, auth.request.organisationId);
     const role = await lockLiveManager(tx, auth, actor);
     const manager = isBillingManager({
@@ -263,11 +306,6 @@ export async function putCreditBudget(auth: Auth, input: BillingCreditBudgetWrit
       && existing.ownerUserId !== source?.ownerUserId) {
       throw new AppError('BAD_REQUEST', 409, 'BUDGET_RUN_OWNER_CONFLICT');
     }
-    const orgManager = isBillingManager({
-      scope: BillingAssignmentScope.ORGANISATION,
-      orgRole: role.org_role,
-      teamRole: role.team_role,
-    });
     if (!manager) {
       if (input.scope_type !== 'run' || input.mode !== 'enforce') {
         throw new AppError('FORBIDDEN', 403, 'BUDGET_MANAGER_REQUIRED');
@@ -277,40 +315,6 @@ export async function putCreditBudget(auth: Auth, input: BillingCreditBudgetWrit
           (existing.limitMicrocredits !== null && (limit === null || limit > existing.limitMicrocredits))))) {
         throw new AppError('FORBIDDEN', 403, 'BUDGET_RUN_OWNER_REQUIRED');
       }
-    } else if (orgManager) {
-      // z_billing_customer_financial_authority enforces org-manager standing on
-      // billing_customer_action_intents; team-only admins and run owners rely on
-      // Serializable optimistic concurrency (expected_version) until a dedicated table exists.
-      await authorizeBillingCustomerAction(
-        {
-          credential: auth.credential,
-          organisationId: auth.request.organisationId,
-          teamId: input.scope_type === 'organization' ? null : auth.request.teamId,
-          userId: auth.request.userId,
-          authorityScope:
-            input.scope_type === 'organization'
-              ? BillingAssignmentScope.ORGANISATION
-              : BillingAssignmentScope.TEAM,
-          operation: BILLING_CUSTOMER_ACTION.CREDIT_BUDGET_WRITE,
-          actor,
-          request: {
-            product: input.product,
-            organization_id: input.organization_id,
-            team_id: input.team_id,
-            scope_type: input.scope_type,
-            scope_id: input.scope_id,
-            period: input.period,
-            mode: input.mode,
-            limit_credits: input.limit_credits,
-            warn_threshold_percent: input.warn_threshold_percent,
-            block_humans_when_over: input.block_humans_when_over,
-            degrade_model: input.degrade_model,
-            degrade_provider: input.degrade_provider,
-            expected_version: input.expected_version ?? null,
-          },
-        },
-        { prisma: tx },
-      );
     }
     if (existing && input.expected_version !== existing.version) {
       throw new AppError('BAD_REQUEST', 409, 'BUDGET_VERSION_CONFLICT');
@@ -325,19 +329,52 @@ export async function putCreditBudget(auth: Auth, input: BillingCreditBudgetWrit
       degradeModel: input.degrade_model, degradeProvider: input.degrade_provider,
       ownerUserId: input.scope_type === 'run' ? source?.ownerUserId : null,
       disabledAt: null };
-    const row = existing
-      ? await tx.billingCreditBudgetPolicy.update({ where: { id: existing.id },
+    return existing
+      ? tx.billingCreditBudgetPolicy.update({ where: { id: existing.id },
         data: { ...data, version: { increment: 1 } } })
-      : await tx.billingCreditBudgetPolicy.create({ data: { ...key, ...data } });
-    return present(tx, row, deps?.now ?? new Date(), proofDeps);
-  }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable, timeout: 30_000 });
+      : tx.billingCreditBudgetPolicy.create({ data: { ...key, ...data } });
+  }, 'BILLING_CREDIT_ACCOUNT_RETRY_EXHAUSTED');
+  return prisma.$transaction((tx) => present(tx, row, deps?.now ?? new Date(), proofDeps),
+    { timeout: 30_000 });
 }
 
 export async function deleteCreditBudget(auth: Auth, policyId: string,
   expectedVersion: number, deps?: { prisma?: PrismaClient }) {
   const prisma = deps?.prisma ?? getAdminPrisma();
-  const { actor } = await authorize(auth, prisma);
-  return prisma.$transaction(async (tx) => {
+  const { actor, viewer } = await authorize(auth, prisma);
+  const preflightRow = await prisma.billingCreditBudgetPolicy.findUnique({ where: { id: policyId } });
+  if (!preflightRow || preflightRow.product !== auth.request.product
+    || preflightRow.orgId !== auth.request.organisationId
+    || (preflightRow.teamId !== null && preflightRow.teamId !== auth.request.teamId)) {
+    throw new AppError('NOT_FOUND', 404, 'BUDGET_POLICY_NOT_FOUND');
+  }
+  const viewerIsOrgManager = isBillingManager({
+    scope: BillingAssignmentScope.ORGANISATION,
+    orgRole: viewer.organisationRole,
+    teamRole: viewer.teamRole,
+  });
+  if (viewerIsOrgManager) {
+    await authorizeBillingCustomerAction(
+      {
+        credential: auth.credential,
+        organisationId: auth.request.organisationId,
+        teamId: preflightRow.scopeType === 'organization' ? null : auth.request.teamId,
+        userId: auth.request.userId,
+        authorityScope:
+          preflightRow.scopeType === 'organization'
+            ? BillingAssignmentScope.ORGANISATION
+            : BillingAssignmentScope.TEAM,
+        operation: BILLING_CUSTOMER_ACTION.CREDIT_BUDGET_DELETE,
+        actor,
+        request: {
+          policy_id: policyId,
+          expected_version: expectedVersion,
+        },
+      },
+      { prisma },
+    );
+  }
+  return runBillingSerializableTransaction(prisma, async (tx) => {
     await lockBudgetOrganisation(tx, auth.request.organisationId);
     const role = await lockLiveManager(tx, auth, actor);
     const row = await tx.billingCreditBudgetPolicy.findUnique({ where: { id: policyId } });
@@ -351,36 +388,10 @@ export async function deleteCreditBudget(auth: Auth, policyId: string,
     if (!manager) {
       throw new AppError('FORBIDDEN', 403, 'BUDGET_MANAGER_REQUIRED');
     }
-    const orgManager = isBillingManager({
-      scope: BillingAssignmentScope.ORGANISATION,
-      orgRole: role.org_role,
-      teamRole: role.team_role,
-    });
-    if (orgManager) {
-      await authorizeBillingCustomerAction(
-        {
-          credential: auth.credential,
-          organisationId: auth.request.organisationId,
-          teamId: row.scopeType === 'organization' ? null : auth.request.teamId,
-          userId: auth.request.userId,
-          authorityScope:
-            row.scopeType === 'organization'
-              ? BillingAssignmentScope.ORGANISATION
-              : BillingAssignmentScope.TEAM,
-          operation: BILLING_CUSTOMER_ACTION.CREDIT_BUDGET_DELETE,
-          actor,
-          request: {
-            policy_id: policyId,
-            expected_version: expectedVersion,
-          },
-        },
-        { prisma: tx },
-      );
-    }
     if (row.version !== expectedVersion) throw new AppError('BAD_REQUEST', 409, 'BUDGET_VERSION_CONFLICT');
     const updated = await tx.billingCreditBudgetPolicy.update({ where: { id: row.id },
       data: { disabledAt: new Date(), version: { increment: 1 } },
     });
     return { policy_id: updated.id, version: updated.version, status: 'disabled' as const };
-  }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
+  }, 'BILLING_CREDIT_ACCOUNT_RETRY_EXHAUSTED');
 }

@@ -1,4 +1,4 @@
-import { BillingRecurringAddonCheckoutStatus, type Prisma } from '@prisma/client';
+import { BillingRecurringAddonCheckoutStatus, Prisma } from '@prisma/client';
 import type Stripe from 'stripe';
 
 import { AppError } from '../utils/errors.js';
@@ -16,16 +16,59 @@ function subscriptionMutable(remote: Stripe.Subscription) {
   };
 }
 
+type LocalAddonSubscription = Extract<
+  PreparedRecurringAddonWebhook,
+  { kind: 'subscription_sync' }
+>['local'];
+
 function deactivation(
-  local: Extract<PreparedRecurringAddonWebhook, { kind: 'subscription_sync' }>['local'],
+  local: LocalAddonSubscription,
   status: string,
   eventAt: Date,
 ): Date | null {
-  return ['canceled', 'incomplete_expired'].includes(status) &&
-    local.entitlementActivatedAt &&
-    !local.entitlementDeactivatedAt
-    ? eventAt
-    : local.entitlementDeactivatedAt;
+  if (local.entitlementDeactivatedAt) {
+    return local.entitlementDeactivatedAt;
+  }
+  if (!['canceled', 'incomplete_expired'].includes(status) || !local.entitlementActivatedAt) {
+    return null;
+  }
+  // Keep deactivation chronologically >= activation when Stripe webhooks arrive slightly out of order.
+  return eventAt.getTime() < local.entitlementActivatedAt.getTime()
+    ? local.entitlementActivatedAt
+    : eventAt;
+}
+
+async function lockLiveSubscription(
+  tx: Prisma.TransactionClient,
+  fallback: LocalAddonSubscription,
+): Promise<LocalAddonSubscription> {
+  if (typeof tx.$queryRaw !== 'function') {
+    return fallback;
+  }
+  const rows = await tx.$queryRaw<
+    Array<{
+      status: string;
+      initial_invoice_paid_at: Date | null;
+      initial_invoice_id: string | null;
+      entitlement_activated_at: Date | null;
+      entitlement_deactivated_at: Date | null;
+    }>
+  >(Prisma.sql`
+    SELECT status, initial_invoice_paid_at, initial_invoice_id,
+           entitlement_activated_at, entitlement_deactivated_at
+    FROM billing_recurring_addon_subscriptions
+    WHERE id = ${fallback.id}
+    FOR UPDATE`);
+  const live = rows[0];
+  if (!live) return fallback;
+  return {
+    ...fallback,
+    status: live.status,
+    initialInvoicePaidAt: live.initial_invoice_paid_at,
+    initialInvoiceId: live.initial_invoice_id,
+    entitlementActivatedAt: live.entitlement_activated_at,
+    entitlementDeactivatedAt: live.entitlement_deactivated_at,
+  };
 }
 
 export async function applyRecurringAddonWebhook(
@@ -96,25 +139,28 @@ export async function applyRecurringAddonWebhook(
     });
     return;
   }
+  const live = await lockLiveSubscription(tx, prepared.local);
   const status = prepared.remote?.status ?? 'canceled';
   const mutable = prepared.remote
     ? subscriptionMutable(prepared.remote)
     : { status, cancelAtPeriodEnd: true };
   if (prepared.kind === 'invoice_paid') {
-    if (prepared.local.initialInvoicePaidAt) {
-      if (prepared.local.initialInvoiceId !== prepared.invoice.id) {
+    if (live.initialInvoicePaidAt) {
+      if (live.initialInvoiceId !== prepared.invoice.id) {
         throw new AppError('INTERNAL', 503, 'STRIPE_RECURRING_ADDON_ACTIVATION_REBIND_FORBIDDEN');
       }
       return;
     }
-    if (['canceled', 'incomplete_expired'].includes(prepared.local.status)) return;
+    if (['canceled', 'incomplete_expired'].includes(live.status) || live.entitlementDeactivatedAt) {
+      return;
+    }
     // Pass the newly activated timestamp into `deactivation` so an already-canceled remote
     // subscription also records `entitlementDeactivatedAt`, and guard against concurrent
     // cancellation committed between prepare and apply.
-    const activatedLocal = { ...prepared.local, entitlementActivatedAt: prepared.eventAt };
+    const activatedLocal = { ...live, entitlementActivatedAt: prepared.eventAt };
     await tx.billingRecurringAddonSubscription.updateMany({
       where: {
-        id: prepared.local.id,
+        id: live.id,
         initialInvoicePaidAt: null,
         status: { notIn: ['canceled', 'incomplete_expired'] },
         entitlementDeactivatedAt: null,
@@ -136,8 +182,8 @@ export async function applyRecurringAddonWebhook(
   }
   if (prepared.kind === 'invoice_renewal') {
     if (
-      ['canceled', 'incomplete_expired'].includes(prepared.local.status) ||
-      prepared.local.entitlementDeactivatedAt
+      ['canceled', 'incomplete_expired'].includes(live.status) ||
+      live.entitlementDeactivatedAt
     ) {
       return;
     }
@@ -145,14 +191,14 @@ export async function applyRecurringAddonWebhook(
     // between must remain terminal instead of failing against the DB guard.
     await tx.billingRecurringAddonSubscription.updateMany({
       where: {
-        id: prepared.local.id,
+        id: live.id,
         status: { notIn: ['canceled', 'incomplete_expired'] },
         entitlementDeactivatedAt: null,
       },
       data: {
         ...subscriptionMutable(prepared.remote),
         entitlementDeactivatedAt: deactivation(
-          prepared.local,
+          live,
           prepared.remote.status,
           prepared.eventAt,
         ),
@@ -161,20 +207,20 @@ export async function applyRecurringAddonWebhook(
     return;
   }
   if (
-    ['canceled', 'incomplete_expired'].includes(prepared.local.status) ||
-    prepared.local.entitlementDeactivatedAt
+    ['canceled', 'incomplete_expired'].includes(live.status) ||
+    live.entitlementDeactivatedAt
   ) {
     return;
   }
   await tx.billingRecurringAddonSubscription.updateMany({
     where: {
-      id: prepared.local.id,
+      id: live.id,
       status: { notIn: ['canceled', 'incomplete_expired'] },
       entitlementDeactivatedAt: null,
     },
     data: {
       ...mutable,
-      entitlementDeactivatedAt: deactivation(prepared.local, status, prepared.eventAt),
+      entitlementDeactivatedAt: deactivation(live, status, prepared.eventAt),
     },
   });
 }
