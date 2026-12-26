@@ -29,6 +29,7 @@ type LoadedKey = {
   privateKey: KeyLike;
   kid: string;
   publicJwks: { keys: JWK[] };
+  localJwks: ReturnType<typeof createLocalJWKSet>;
 };
 
 let cachedKey: LoadedKey | undefined;
@@ -49,10 +50,12 @@ async function loadKey(): Promise<LoadedKey> {
   try {
     const privateKey = (await importJWK(parsedPrivate.jwk, ALGORITHM)) as KeyLike;
     await Promise.all(parsedPublic.keys.map((key) => importJWK(key, ALGORITHM)));
+    const publicJwks = { keys: parsedPublic.keys };
     cachedKey = {
       privateKey,
       kid: parsedPrivate.kid,
-      publicJwks: { keys: parsedPublic.keys },
+      publicJwks,
+      localJwks: createLocalJWKSet(publicJwks),
     };
     return cachedKey;
   } catch {
@@ -113,9 +116,8 @@ export async function verifyUserAccessTokenRs256(
   token: string,
   options: { issuer: string; audience: string; clockTolerance: number },
 ): Promise<Record<string, unknown>> {
-  const { publicJwks } = await loadKey();
-  const jwks = createLocalJWKSet(publicJwks);
-  const { payload } = await jwtVerify(token, jwks, {
+  const { localJwks } = await loadKey();
+  const { payload } = await jwtVerify(token, localJwks, {
     algorithms: [ALGORITHM],
     issuer: options.issuer,
     audience: options.audience,

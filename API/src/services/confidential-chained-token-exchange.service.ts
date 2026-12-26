@@ -26,6 +26,7 @@ import {
   type ConfidentialTokenExchangeResult,
 } from './confidential-token-exchange.service.js';
 import {
+  getAccessTokenLocalJwks,
   getAccessTokenPublicJwks,
   signConfidentialAccessToken,
   type ConfidentialAccessTokenClaims,
@@ -119,17 +120,18 @@ function subjectForbidden(): AppError {
   return new AppError('FORBIDDEN', 403, 'TOKEN_EXCHANGE_SUBJECT_FORBIDDEN');
 }
 
+const ActorChainNodeSchema = z
+  .object({
+    sub: z.string().trim().min(1).max(256),
+    product: z.string().trim().regex(PRODUCT_PATTERN),
+    act: z.unknown().optional(),
+  })
+  .strict();
+
 function parseActorChain(value: unknown, depth = 0): ConfidentialActorChain {
   // Reserve one slot for the authenticated caller added to the downstream token.
   if (depth >= MAX_ACTOR_CHAIN_DEPTH - 1) throw invalidSubjectToken();
-  const actor = z
-    .object({
-      sub: z.string().trim().min(1).max(256),
-      product: z.string().trim().regex(PRODUCT_PATTERN),
-      act: z.unknown().optional(),
-    })
-    .strict()
-    .parse(value);
+  const actor = ActorChainNodeSchema.parse(value);
   const actorDomain = normalizeDomain(actor.sub);
   if (actor.sub !== actorDomain) throw invalidSubjectToken();
   httpsOriginForDomain(actorDomain);
@@ -173,7 +175,9 @@ export async function verifyChainedSubjectAccessToken(
       throw invalidSubjectToken();
     }
 
-    const jwks = createLocalJWKSet(await (deps.getAccessTokenJwks ?? getAccessTokenPublicJwks)());
+    const jwks = deps.getAccessTokenJwks
+      ? createLocalJWKSet(await deps.getAccessTokenJwks())
+      : await getAccessTokenLocalJwks();
     const { payload } = await jwtVerify(params.subjectToken, jwks, {
       algorithms: ['RS256'],
       audience: params.callerAudience,

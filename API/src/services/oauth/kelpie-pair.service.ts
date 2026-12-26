@@ -1,10 +1,10 @@
 import { credentialArtifactSource, type CredentialArtifactSource } from '../credential-artifact.service.js';
 import { publicCredentialSource, type PublicCredentialSource } from './credential-source.service.js';
-import { createLocalJWKSet, jwtVerify } from 'jose';
+import { jwtVerify } from 'jose';
 import type { PrismaClient } from '@prisma/client';
 import { getPublicBaseUrl } from '../../config/env.js';
 import { AppError } from '../../utils/errors.js';
-import { getAccessTokenPublicJwks, signKelpiePairingTicket } from './access-token.service.js';
+import { getAccessTokenLocalJwks, signKelpiePairingTicket } from './access-token.service.js';
 import { verifyPublicAccountToken } from './account.service.js';
 import { getOAuthClient } from './client.service.js';
 import { buildMcpClientConfig } from './config.service.js';
@@ -37,7 +37,7 @@ export async function validateKelpiePairingTicket(params: Binding & {
   // Only this receiver's invalid account may cause 401 and native sign-out.
   // A stranger's invalid proof must never erase the receiver's healthy session.
   const receiver = await verifyPublicAccountToken(params.authorization, 'profile');
-  const keys = createLocalJWKSet(await getAccessTokenPublicJwks());
+  const keys = await getAccessTokenLocalJwks();
   let proof: PublicCredentialSource & { artifact: CredentialArtifactSource; clientId: string; credentialEpoch: number; expiresAt: number; twoFaCompleted: boolean } | undefined;
   try {
     const payload = (await jwtVerify(params.ticket, keys, {

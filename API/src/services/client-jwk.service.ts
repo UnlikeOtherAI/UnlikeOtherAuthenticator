@@ -1,7 +1,7 @@
-import { createHash, createPublicKey } from 'node:crypto';
+import { createHash, createPublicKey, type KeyObject } from 'node:crypto';
 
 import type { Prisma, PrismaClient } from '@prisma/client';
-import { importJWK, type JWK, type KeyLike } from 'jose';
+import type { KeyLike } from 'jose';
 import { z } from 'zod';
 
 import { getAdminPrisma } from '../db/prisma.js';
@@ -63,9 +63,32 @@ export function computeJwkFingerprint(jwk: PublicRsaJwk): string {
 }
 
 export function parsePublicRsaJwk(input: unknown): PublicRsaJwk {
-  const result = PublicRsaJwkSchema.safeParse(input);
-  if (!result.success) throw new AppError('BAD_REQUEST', 400, 'INVALID_JWK');
-  return result.data;
+  if (typeof input !== 'object' || input === null || Array.isArray(input)) {
+    throw new AppError('BAD_REQUEST', 400, 'INVALID_JWK');
+  }
+  const obj = input as Record<string, unknown>;
+  if (
+    obj.kty !== 'RSA' ||
+    typeof obj.kid !== 'string' ||
+    typeof obj.n !== 'string' ||
+    typeof obj.e !== 'string' ||
+    (obj.alg !== undefined && obj.alg !== 'RS256') ||
+    (obj.use !== undefined && obj.use !== 'sig')
+  ) {
+    throw new AppError('BAD_REQUEST', 400, 'INVALID_JWK');
+  }
+  const kid = obj.kid.trim();
+  const n = obj.n.trim();
+  const e = obj.e.trim();
+  if (!kid || kid.length > 256 || !n || !e) {
+    throw new AppError('BAD_REQUEST', 400, 'INVALID_JWK');
+  }
+  for (const member of privateJwkMembers) {
+    if (member in obj) {
+      throw new AppError('BAD_REQUEST', 400, 'INVALID_JWK');
+    }
+  }
+  return { ...obj, kty: 'RSA', kid, n, e } as PublicRsaJwk;
 }
 
 export function parsePublicRsaJwks(input: unknown): PublicRsaJwks {
@@ -100,7 +123,7 @@ type ClientDomainJwkRow = {
 };
 
 type ClientDomainJwkWithDomain = ClientDomainJwkRow & {
-  domain: { domain: string };
+  domain: { domain: string; allowedRedirectUrls?: string[] };
 };
 
 export async function listActiveJwks(
@@ -135,7 +158,7 @@ export async function findJwkByKidDb(
   if (!kid) return null;
   const row = await prismaClient(deps).clientDomainJwk.findUnique({
     where: { kid },
-    include: { domain: { select: { domain: true } } },
+    include: { domain: { select: { domain: true, allowedRedirectUrls: true } } },
   });
   if (!row) return null;
   if (!row.active) return null;
@@ -244,17 +267,23 @@ export async function deactivateJwk(
 
 const MIN_RSA_MODULUS_BITS = 2048;
 const MAX_RSA_MODULUS_BITS = 8192;
+const IMPORTED_JWK_CACHE_MAX = 256;
 
-function assertValidRsaKeyLength(jwk: PublicRsaJwk): void {
-  let modulusLength: number | undefined;
+// Public RSA KeyObject construction is pure and deterministic over (kid, n, e).
+// Caching avoids repeating OpenSSL JWK decoding + ASN.1 key construction on every request.
+const importedJwkCache = new Map<string, KeyObject>();
+
+function buildAndValidateRsaPublicKey(jwk: PublicRsaJwk): KeyObject {
+  let key: KeyObject;
   try {
-    modulusLength = createPublicKey({
+    key = createPublicKey({
       key: { kty: 'RSA', n: jwk.n, e: jwk.e },
       format: 'jwk',
-    }).asymmetricKeyDetails?.modulusLength;
+    });
   } catch {
     throw new AppError('BAD_REQUEST', 400, 'INVALID_JWK');
   }
+  const modulusLength = key.asymmetricKeyDetails?.modulusLength;
   if (
     typeof modulusLength !== 'number' ||
     modulusLength < MIN_RSA_MODULUS_BITS ||
@@ -262,6 +291,7 @@ function assertValidRsaKeyLength(jwk: PublicRsaJwk): void {
   ) {
     throw new AppError('BAD_REQUEST', 400, 'INVALID_JWK');
   }
+  return key;
 }
 
 export async function importClientJwkKey(jwk: PublicRsaJwk): Promise<KeyLike> {
@@ -271,19 +301,18 @@ export async function importClientJwkKey(jwk: PublicRsaJwk): Promise<KeyLike> {
   ) {
     throw new AppError('BAD_REQUEST', 400, 'INVALID_JWK');
   }
-  assertValidRsaKeyLength(jwk);
-  const key = await importJWK(
-    { kty: 'RSA', kid: jwk.kid, n: jwk.n, e: jwk.e, alg: 'RS256', use: 'sig' } as JWK,
-    'RS256',
-  );
-  if (!isKeyLike(key)) {
-    throw new AppError('BAD_REQUEST', 400, 'INVALID_JWK');
+  const cacheKey = `${jwk.kid}\0${jwk.n}\0${jwk.e}`;
+  const cached = importedJwkCache.get(cacheKey);
+  if (cached) {
+    return cached;
   }
+  const key = buildAndValidateRsaPublicKey(jwk);
+  if (importedJwkCache.size >= IMPORTED_JWK_CACHE_MAX) {
+    const oldest = importedJwkCache.keys().next().value;
+    if (oldest !== undefined) importedJwkCache.delete(oldest);
+  }
+  importedJwkCache.set(cacheKey, key);
   return key;
-}
-
-function isKeyLike(value: unknown): value is KeyLike {
-  return typeof value === 'object' && value !== null;
 }
 
 export function jwkToPublic(jwk: Prisma.JsonValue): PublicRsaJwk {

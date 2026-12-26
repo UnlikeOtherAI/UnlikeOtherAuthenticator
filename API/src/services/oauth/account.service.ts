@@ -1,13 +1,13 @@
 import { credentialArtifactSource } from '../credential-artifact.service.js';
 import { authorizeCredentialSurface } from '../credential-route-registry.service.js';
 import { publicCredentialSource } from './credential-source.service.js';
-import { createLocalJWKSet, jwtVerify } from 'jose';
+import { jwtVerify } from 'jose';
 import type { Prisma, PrismaClient } from '@prisma/client';
 import { getPublicBaseUrl } from '../../config/env.js';
 import { AppError } from '../../utils/errors.js';
 import { assertNotBannedAtLogin } from '../ban-policy.service.js';
 import { assertEmailDomainAllowedForLogin } from '../login-domain-policy.service.js';
-import { getAccessTokenPublicJwks } from './access-token.service.js';
+import { getAccessTokenLocalJwks } from './access-token.service.js';
 import { getOAuthClient } from './client.service.js';
 import { buildMcpClientConfig } from './config.service.js';
 import { validatePublicScopes } from './scopes.service.js';
@@ -19,7 +19,7 @@ import { isActiveUser } from '../entity-lifecycle.service.js';
 export async function verifyPublicAccountToken(authorization: string | undefined, scope: string) {
   try {
     if (!authorization?.startsWith('Bearer ')) throw new Error('missing');
-    const { payload } = await jwtVerify(authorization.slice(7), createLocalJWKSet(await getAccessTokenPublicJwks()), {
+    const { payload } = await jwtVerify(authorization.slice(7), await getAccessTokenLocalJwks(), {
       algorithms: ['RS256'], typ: 'at+jwt', issuer: getPublicBaseUrl(), audience: getPublicBaseUrl(),
       requiredClaims: ['sub', 'exp', 'iat', 'tv', 'client_id', 'domain', 'token_use'],
     });

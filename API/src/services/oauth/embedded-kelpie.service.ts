@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import type { Prisma, PrismaClient } from '@prisma/client';
-import { createLocalJWKSet, jwtVerify } from 'jose';
+import { jwtVerify } from 'jose';
 import { z } from 'zod';
 import { getPublicBaseUrl } from '../../config/env.js';
 import { AppError } from '../../utils/errors.js';
@@ -14,7 +14,7 @@ import { assertEmailDomainAllowedForLogin } from '../login-domain-policy.service
 import { lockSignaturePolicyForDecision } from '../signature-policy-lock.service.js';
 import { evaluateSignaturePolicy } from '../signature-policy.service.js';
 import { isActiveUser } from '../entity-lifecycle.service.js';
-import { getAccessTokenPublicJwks, signEmbeddedKelpieToken } from './access-token.service.js';
+import { getAccessTokenLocalJwks, signEmbeddedKelpieToken } from './access-token.service.js';
 import { KELPIE_APP_ID, kelpieConnectResource, KELPIE_TICKET_TTL_SECONDS } from './kelpie-connect-policy.js';
 
 const SCOPES = 'profile email settings.read settings.write kelpie.connect';
@@ -82,7 +82,7 @@ export async function issueEmbeddedKelpieSession(params: {
 export async function verifyEmbeddedKelpieToken(authorization: string | undefined, scope: string) {
   try {
     if (!authorization?.startsWith('Bearer ')) reject();
-    const { payload } = await jwtVerify(authorization.slice(7), createLocalJWKSet(await getAccessTokenPublicJwks()), {
+    const { payload } = await jwtVerify(authorization.slice(7), await getAccessTokenLocalJwks(), {
       algorithms: ['RS256'], typ: 'at+jwt', issuer: getPublicBaseUrl(), audience: audience(),
     });
     if (payload.token_use !== 'embedded_kelpie_account' || payload.aud !== audience()) reject();
@@ -112,7 +112,7 @@ export async function validateEmbeddedKelpieConnection(ticket: string, db: Prism
   const resource = kelpieConnectResource();
   let account: z.infer<typeof ConnectionClaims>;
   try {
-    const { payload } = await jwtVerify(ticket, createLocalJWKSet(await getAccessTokenPublicJwks()), {
+    const { payload } = await jwtVerify(ticket, await getAccessTokenLocalJwks(), {
       algorithms: ['RS256'], typ: 'at+jwt', issuer: getPublicBaseUrl(), audience: resource,
     });
     if (payload.token_use !== 'embedded_kelpie_connect' || payload.aud !== resource) reject();

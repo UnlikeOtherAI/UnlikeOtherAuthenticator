@@ -300,14 +300,27 @@ export async function createApp(options?: CreateAppOptions): Promise<FastifyInst
   // nonce now that the value exists. Only script-src is touched — style-src keeps
   // 'unsafe-inline' and gets NO nonce, since a nonce in the same directive would make
   // browsers ignore 'unsafe-inline' and block the server-rendered inline styles.
+  let cachedCspSource: string | undefined;
+  let cachedCspPrefix = '';
+  let cachedCspSuffix = '';
+  const CSP_MARKER = "script-src 'self'";
   app.addHook('onRequest', (_request, reply, done) => {
     const csp = reply.getHeader('content-security-policy');
     const nonce = reply.cspNonce?.script;
     if (typeof csp === 'string' && nonce) {
-      reply.header(
-        'content-security-policy',
-        csp.replace("script-src 'self'", `script-src 'self' 'nonce-${nonce}'`),
-      );
+      if (csp !== cachedCspSource) {
+        const idx = csp.indexOf(CSP_MARKER);
+        if (idx >= 0) {
+          cachedCspSource = csp;
+          cachedCspPrefix = `${csp.slice(0, idx + CSP_MARKER.length)} 'nonce-`;
+          cachedCspSuffix = `'${csp.slice(idx + CSP_MARKER.length)}`;
+        } else {
+          cachedCspSource = undefined;
+        }
+      }
+      if (cachedCspSource === csp) {
+        reply.header('content-security-policy', `${cachedCspPrefix}${nonce}${cachedCspSuffix}`);
+      }
     }
     done();
   });

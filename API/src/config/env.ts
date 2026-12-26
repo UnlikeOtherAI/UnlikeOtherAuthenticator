@@ -533,9 +533,8 @@ export function getAdminBootstrapEmails(env: Env = getEnv()): string[] {
 
 export function requireEnv<K extends keyof Env>(...keys: K[]): { [P in K]-?: NonNullable<Env[P]> } {
   const env = getEnv();
-  const missing = keys.filter((k) => env[k] == null || env[k] === '');
-  if (missing.length > 0) {
-    throw new Error(`Missing required environment variables: ${missing.join(', ')}`);
-  }
+  let missing: K[] | undefined;
+  for (const key of keys) if (env[key] == null || env[key] === '') (missing ??= []).push(key);
+  if (missing) throw new Error(`Missing required environment variables: ${missing.join(', ')}`);
   return env as unknown as { [P in K]-?: NonNullable<Env[P]> };
 }

@@ -14,6 +14,8 @@ import { buildPublicErrorBody } from '../../utils/error-response.js';
 // Distinct from the config-signing JWKS at /.well-known/jwks.json (§22.2) — those
 // are keys UOA *verifies* clients with, not keys it signs with. Do not conflate.
 export function registerOAuthJwksRoute(app: FastifyInstance): void {
+  let cachedCacheKey = '';
+  let cachedJson = '';
   app.get('/oauth/jwks.json', async (_request, reply) => {
     const resourceTokens = isOAuthAccessTokenJwksEnabled();
     const userAccessTokens = isUserAccessTokenRs256Enabled();
@@ -25,7 +27,13 @@ export function registerOAuthJwksRoute(app: FastifyInstance): void {
       resourceTokens ? getAccessTokenPublicJwks() : Promise.resolve({ keys: [] }),
       userAccessTokens ? getUserAccessTokenPublicJwks() : Promise.resolve({ keys: [] }),
     ]);
+    const keys = sets.flatMap((set) => set.keys);
+    const keySignature = keys.map((k) => `${k.kid ?? ''}:${k.n ?? ''}`).join('|');
+    if (keySignature !== cachedCacheKey || !cachedJson) {
+      cachedCacheKey = keySignature;
+      cachedJson = JSON.stringify({ keys });
+    }
     reply.header('Cache-Control', 'public, max-age=300');
-    reply.type('application/json; charset=utf-8').send({ keys: sets.flatMap((set) => set.keys) });
+    reply.type('application/json; charset=utf-8').send(cachedJson);
   });
 }

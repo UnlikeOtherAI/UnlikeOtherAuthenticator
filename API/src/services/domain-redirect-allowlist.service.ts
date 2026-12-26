@@ -18,22 +18,29 @@ import type { ClientConfig } from './config.service.js';
  *   URLs to the signed config's allowlist, a failed lookup can only make enforcement stricter,
  *   never wider, so swallowing the error here cannot weaken redirect security.
  */
-export async function applyDomainRedirectAllowlist(config: ClientConfig): Promise<ClientConfig> {
+export async function applyDomainRedirectAllowlist(
+  config: ClientConfig,
+  preloadedAllowedRedirectUrls?: readonly string[],
+): Promise<ClientConfig> {
   if (config.login_flow?.team_interface || !getEnv().DATABASE_URL) return config;
 
   let extra: string[];
-  try {
-    const registry = await getAdminPrisma().clientDomain.findUnique({
-      where: { domain: normalizeDomain(config.domain) },
-      select: { allowedRedirectUrls: true },
-    });
-    extra = (registry?.allowedRedirectUrls ?? []).map((url) => url.trim()).filter(Boolean);
-  } catch (err) {
-    getAppLogger().warn(
-      { err, domain: config.domain },
-      'failed to load admin redirect allowlist; falling back to config redirect_urls',
-    );
-    return config;
+  if (preloadedAllowedRedirectUrls !== undefined) {
+    extra = preloadedAllowedRedirectUrls.map((url) => url.trim()).filter(Boolean);
+  } else {
+    try {
+      const registry = await getAdminPrisma().clientDomain.findUnique({
+        where: { domain: normalizeDomain(config.domain) },
+        select: { allowedRedirectUrls: true },
+      });
+      extra = (registry?.allowedRedirectUrls ?? []).map((url) => url.trim()).filter(Boolean);
+    } catch (err) {
+      getAppLogger().warn(
+        { err, domain: config.domain },
+        'failed to load admin redirect allowlist; falling back to config redirect_urls',
+      );
+      return config;
+    }
   }
 
   if (extra.length === 0) return config;

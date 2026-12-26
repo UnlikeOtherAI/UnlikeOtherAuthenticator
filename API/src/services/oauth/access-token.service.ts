@@ -5,7 +5,7 @@
 // separate from HS256 client-domain access tokens and config-JWT verification.
 import { randomUUID } from 'node:crypto';
 
-import { type JWK, type KeyLike, SignJWT, importJWK } from 'jose';
+import { type JWK, type KeyLike, SignJWT, createLocalJWKSet, importJWK } from 'jose';
 
 import { getEnv, getPublicBaseUrl } from '../../config/env.js';
 import { AppError } from '../../utils/errors.js';
@@ -18,6 +18,7 @@ interface LoadedKey {
   privateKey: KeyLike;
   kid: string;
   publicJwk: JWK;
+  localJwks: ReturnType<typeof createLocalJWKSet>;
 }
 
 let cached: LoadedKey | undefined;
@@ -48,13 +49,19 @@ async function load(): Promise<LoadedKey> {
   if (cached) return cached;
   const { jwk, kid } = parsePrivateJwk();
   const privateKey = (await importJWK(jwk, ALG)) as KeyLike;
-  cached = { privateKey, kid, publicJwk: toPublicJwk(jwk) };
+  const publicJwk = toPublicJwk(jwk);
+  cached = { privateKey, kid, publicJwk, localJwks: createLocalJWKSet({ keys: [publicJwk] }) };
   return cached;
 }
 
 /** Reset the cached key (tests mutate env between cases). */
 export function resetAccessTokenKeyCache(): void {
   cached = undefined;
+}
+
+/** Cached local JWKS verifier for internal resource-token verification. */
+export async function getAccessTokenLocalJwks(): Promise<ReturnType<typeof createLocalJWKSet>> {
+  return (await load()).localJwks;
 }
 
 /** The public JWKS served at GET /oauth/jwks.json (access-token keys only). */

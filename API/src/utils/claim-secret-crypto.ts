@@ -24,10 +24,20 @@ export type EncryptedClaimSecret = {
   tag: Uint8Array;
 };
 
+const derivedKeyCache = new Map<string, Buffer>();
+
 function deriveKey(sharedSecret: string): Buffer {
+  const cached = derivedKeyCache.get(sharedSecret);
+  if (cached) return cached;
   const derived = hkdfSync('sha256', Buffer.from(sharedSecret, 'utf8'), HKDF_SALT, HKDF_INFO, KEY_LENGTH);
   // hkdfSync returns an ArrayBuffer in some Node versions; coerce to Buffer.
-  return Buffer.from(derived as ArrayBufferLike);
+  const key = Buffer.from(derived as ArrayBufferLike);
+  if (derivedKeyCache.size >= 8) {
+    const oldest = derivedKeyCache.keys().next().value;
+    if (oldest !== undefined) derivedKeyCache.delete(oldest);
+  }
+  derivedKeyCache.set(sharedSecret, key);
+  return key;
 }
 
 function kek(): Buffer {
