@@ -1,6 +1,8 @@
 import type { PrismaClient } from '@prisma/client';
 
 import { AppError } from '../utils/errors.js';
+import { assertNotBannedAtLogin } from './ban-policy.service.js';
+import { assertEmailDomainAllowedForLogin } from './login-domain-policy.service.js';
 import { lockRefreshSessionUserDomain } from './refresh-session-lock.service.js';
 import { lockSignaturePolicyForDecision } from './signature-policy-lock.service.js';
 import { evaluateSignaturePolicy } from './signature-policy.service.js';
@@ -97,6 +99,24 @@ export function createRefreshTokenRotationPolicyGuard(params: {
       ) {
         throw new AppError('FORBIDDEN', 403, params.twoFa.error);
       }
+    }
+
+    const effectiveOrgId = params.targetTeam?.orgId ?? orgId;
+    const effectiveTeamId = params.targetTeam?.teamId ?? teamId;
+    try {
+      await assertEmailDomainAllowedForLogin(
+        { userId, domain, orgId: effectiveOrgId, teamId: effectiveTeamId },
+        { prisma: params.prisma },
+      );
+      await assertNotBannedAtLogin(
+        { userId, domain, orgId: effectiveOrgId, teamId: effectiveTeamId, ip: null },
+        { prisma: params.prisma },
+      );
+    } catch (error) {
+      if (error instanceof AppError && error.statusCode === 403) {
+        throw new AppError('UNAUTHORIZED', 401, 'INVALID_REFRESH_TOKEN');
+      }
+      throw error;
     }
 
     await lockSignaturePolicyForDecision(params.prisma, domain);

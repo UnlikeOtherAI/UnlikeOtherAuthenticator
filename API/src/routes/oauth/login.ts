@@ -4,6 +4,8 @@ import { z } from 'zod';
 
 import { asPrismaClient } from '../../db/tenant-context.js';
 import { loginWithEmailPassword } from '../../services/auth-login.service.js';
+import { assertNotBannedAtLogin } from '../../services/ban-policy.service.js';
+import { assertEmailDomainAllowedForLogin } from '../../services/login-domain-policy.service.js';
 import { buildUserIdentity } from '../../services/user-scope.service.js';
 import { checkCredential } from '../auth/credential-attempts.js';
 import { oauthLoginRateLimiter } from '../auth/rate-limit-keys.js';
@@ -81,6 +83,8 @@ export function registerOAuthLoginRoute(app: FastifyInstance): void {
           request, 'password', identity.userKey,
           () => loginWithEmailPassword({ email, password, config }, { prisma }),
         );
+        await assertEmailDomainAllowedForLogin({ userId, domain: config.domain }, { prisma });
+        await assertNotBannedAtLogin({ userId, domain: config.domain, ip: request.ip ?? null }, { prisma });
 
         const authenticationEvidenceId = await recordIndependentAuthentication({ userId, credentialEpoch, method: 'email_password',
           verifiedEvent: { kind: 'local_credential' }, config, configUrl: 'urn:uoa:mcp',

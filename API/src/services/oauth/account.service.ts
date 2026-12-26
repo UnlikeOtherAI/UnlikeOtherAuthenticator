@@ -2,9 +2,11 @@ import { credentialArtifactSource } from '../credential-artifact.service.js';
 import { authorizeCredentialSurface } from '../credential-route-registry.service.js';
 import { publicCredentialSource } from './credential-source.service.js';
 import { createLocalJWKSet, jwtVerify } from 'jose';
-import type { Prisma } from '@prisma/client';
+import type { Prisma, PrismaClient } from '@prisma/client';
 import { getPublicBaseUrl } from '../../config/env.js';
 import { AppError } from '../../utils/errors.js';
+import { assertNotBannedAtLogin } from '../ban-policy.service.js';
+import { assertEmailDomainAllowedForLogin } from '../login-domain-policy.service.js';
 import { getAccessTokenPublicJwks } from './access-token.service.js';
 import { getOAuthClient } from './client.service.js';
 import { buildMcpClientConfig } from './config.service.js';
@@ -55,5 +57,15 @@ export async function authorizePublicAccount(
   const policy = await resolveTwoFaPolicy({ config: account.config, userId: account.userId }, { prisma });
   if (!user || !isActiveUser(user) || !isTwoFaAuthenticationSufficient({ policy, twoFaEnabled: user.twoFaEnabled, twoFaCompleted: account.twoFaCompleted })) {
     throw new AppError('UNAUTHORIZED', 401, 'AUTHENTICATION_FAILED');
+  }
+  try {
+    const db = prisma as unknown as PrismaClient;
+    await assertEmailDomainAllowedForLogin({ userId: account.userId, domain: account.domain }, { prisma: db });
+    await assertNotBannedAtLogin({ userId: account.userId, domain: account.domain, ip: null }, { prisma: db });
+  } catch (error) {
+    if (error instanceof AppError && error.statusCode === 403) {
+      throw new AppError('UNAUTHORIZED', 401, 'AUTHENTICATION_FAILED');
+    }
+    throw error;
   }
 }

@@ -115,16 +115,14 @@ export async function finalizeAuthenticatedUser(
     redirectUrl: params.redirectUrl, codeChallenge: params.codeChallenge, twoFaCompleted: params.twoFaCompleted },
     deps.prisma ?? getAdminPrisma());
 
-  if (params.managementIntentId) return finishManagementIntent({ id: params.managementIntentId,
-    userId: params.userId, credentialEpoch: params.credentialEpoch, clientDomain: params.config.domain,
-    authenticationEvidenceId: params.authenticationEvidenceId, twoFaCompleted: params.twoFaCompleted },
-    deps.prisma ?? getAdminPrisma());
-
   // Allowed-login-email-domain restrictions (client domain / org / team). SUPERUSER bypasses.
-  // Team selection injects its BYPASSRLS transaction so just-accepted membership is visible.
+  // Runs before managementIntentId short-circuit so banned/disallowed accounts cannot mint
+  // management continuations either. Team selection injects its BYPASSRLS tx for visibility.
   const emailDomainPolicyInput = {
     userId: params.userId,
     domain: params.config.domain,
+    orgId: params.orgId,
+    teamId: params.teamId,
   };
   if (deps?.policyPrisma) {
     await assertEmailDomainAllowedForLogin(emailDomainPolicyInput, {
@@ -140,6 +138,8 @@ export async function finalizeAuthenticatedUser(
     userId: params.userId,
     domain: params.config.domain,
     ip: params.ip,
+    orgId: params.orgId,
+    teamId: params.teamId,
   };
   if (deps?.policyPrisma) {
     await assertNotBannedAtLogin(banPolicyInput, {
@@ -148,6 +148,11 @@ export async function finalizeAuthenticatedUser(
   } else {
     await assertNotBannedAtLogin(banPolicyInput);
   }
+
+  if (params.managementIntentId) return finishManagementIntent({ id: params.managementIntentId,
+    userId: params.userId, credentialEpoch: params.credentialEpoch, clientDomain: params.config.domain,
+    authenticationEvidenceId: params.authenticationEvidenceId, twoFaCompleted: params.twoFaCompleted },
+    deps.prisma ?? getAdminPrisma());
 
   if (params.requestAccess) {
     const decision = await handlePostAuthenticationAccessRequest(

@@ -1,6 +1,7 @@
-import { randomInt, randomUUID, timingSafeEqual } from 'node:crypto';
+import { createHash, randomInt, randomUUID, timingSafeEqual } from 'node:crypto';
 import { getAdminPrisma } from '../db/prisma.js';
 import { getEnv } from '../config/env.js';
+import { createKeyedRateLimiter } from '../middleware/rate-limiter.js';
 import { AppError } from '../utils/errors.js';
 import { hashEmailToken } from '../utils/verification-token.js';
 import { decryptTwoFaSecret } from '../utils/twofa-secret.js';
@@ -18,11 +19,21 @@ import type { Prisma } from '@prisma/client';
 type Context = { config: ClientConfig; configUrl: string; native?: { clientId: string; redirectUri: string; revision: number } };
 const digest = (id: string, code: string) => hashEmailToken(`lifecycle:${id}:${code}`, getEnv().SHARED_SECRET);
 const failed = () => new AppError('UNAUTHORIZED', 401, 'AUTHENTICATION_FAILED');
+// Bound outbound mail per recipient without disclosing whether the email exists or was throttled.
+const lifecycleEmailRateLimiter = createKeyedRateLimiter({ limit: 3, windowMs: 15 * 60_000 });
 
 /** This capability proves identity to read reasons only. It never creates an authenticated session. */
 export async function startLifecycleStatus(input: Context & { email: string }) {
   const startedAt = Date.now();
   const id = randomUUID(), code = randomInt(0, 1_000_000).toString().padStart(6, '0');
+  const normalizedEmail = input.email.trim().toLowerCase();
+  const emailHash = createHash('sha256').update(normalizedEmail).digest('hex');
+  let withinRecipientBudget = true;
+  try {
+    lifecycleEmailRateLimiter(emailHash);
+  } catch {
+    withinRecipientBudget = false;
+  }
   const { userKey } = buildUserIdentity({ email: input.email, domain: input.config.domain, userScope: input.config.user_scope });
   const email = await getAdminPrisma().$transaction(async tx => {
     await lockProductTeamPolicyShared(tx);
@@ -41,10 +52,13 @@ export async function startLifecycleStatus(input: Context & { email: string }) {
     } });
     return user.email;
   });
-  // Deliver the same neutral mail operation for known and unknown recipients. Only eligible
-  // identities have a persisted challenge; no profile or login credential is created otherwise.
-  await sendActionVerificationEmail({ to: email ?? input.email.trim().toLowerCase(), code, domain: input.config.domain,
-    description: 'View your account access status', theme: extractEmailTheme(input.config) }).catch(() => undefined);
+  // Suppress outbound mail for unknown recipients and over-budget addresses so unauthenticated
+  // callers cannot use lifecycle-status as a third-party email-bombing relay, while keeping
+  // the 250ms timing floor and opaque response identical.
+  if (email && withinRecipientBudget) {
+    await sendActionVerificationEmail({ to: email, code, domain: input.config.domain,
+      description: 'View your account access status', theme: extractEmailTheme(input.config) }).catch(() => undefined);
+  }
   await new Promise(resolve => setTimeout(resolve, Math.max(0, 250 - (Date.now() - startedAt))));
   return { ok: true, challengeId: id };
 }

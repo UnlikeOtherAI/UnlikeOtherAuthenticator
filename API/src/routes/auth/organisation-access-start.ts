@@ -44,7 +44,7 @@ export function registerOrganisationAccessStart(app: FastifyInstance) {
       return finalizeWithTwoFaPolicy({ userId: session.userId, credentialEpoch: session.credentialEpoch,
         config, configUrl, redirectUrl: session.redirectUrl, state: session.state, authMethod: session.authMethod,
         authenticationEvidenceId: session.authenticationEvidenceId, managementIntentId: intent.id,
-        rememberMe: false, requestAccess: false, twoFaEnabled: identity.twoFaEnabled,
+        rememberMe: false, requestAccess: false, twoFaEnabled: identity.twoFaEnabled, ip: request.ip ?? null,
         codeChallenge: session.codeChallenge, codeChallengeMethod: session.codeChallengeMethod, orgId: body.org_id },
       { policyLockHeld: true, prisma: asPrismaClient(tx), policyPrisma: asPrismaClient(tx), currentTwoFaEnabled: identity.twoFaEnabled });
     });

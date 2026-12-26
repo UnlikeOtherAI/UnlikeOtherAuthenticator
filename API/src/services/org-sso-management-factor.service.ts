@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto';
-import type { Prisma, PrismaClient } from '@prisma/client';
+import { Prisma, type PrismaClient } from '@prisma/client';
 import { z } from 'zod';
 import { getAdminPrisma } from '../db/prisma.js';
 import { AppError } from '../utils/errors.js';
@@ -32,7 +32,6 @@ async function destination(config: ClientConfig, orgId: string, tx: Prisma.Trans
 }
 
 const MANAGEMENT_FACTOR_WINDOW_MS = 60 * 60 * 1000;
-const MANAGEMENT_FACTOR_MAX_CHALLENGES_PER_HOUR = 12;
 const MANAGEMENT_FACTOR_MAX_ATTEMPTS_PER_HOUR = 24;
 
 /** Email is a lookup hint; every caller receives the same opaque challenge and public destination. */
@@ -48,22 +47,7 @@ export async function startManagementPersonalFactor(input: Scope & { orgId: stri
     const key = buildUserIdentity({ userScope: input.config.user_scope, email: input.email, domain: input.config.domain });
     const user = await tx.user.findUnique({ where: { userKey: key.userKey },
       select: { id: true, tokenVersion: true, lifecycleStatus: true, twoFaEnabled: true, twoFaSecret: true } });
-    let eligible = user?.id === org.ownerId && user.lifecycleStatus === 'ACTIVE' && user.twoFaEnabled && user.twoFaSecret ? user : null;
-    if (eligible) {
-      const windowStart = new Date(Date.now() - MANAGEMENT_FACTOR_WINDOW_MS);
-      const recent = await tx.orgSsoManagementFactorChallenge.aggregate({
-        where: { userId: eligible.id, createdAt: { gte: windowStart } },
-        _count: { _all: true },
-        _sum: { attempts: true },
-      });
-      if (
-        recent._count._all >= MANAGEMENT_FACTOR_MAX_CHALLENGES_PER_HOUR ||
-        (recent._sum.attempts ?? 0) >= MANAGEMENT_FACTOR_MAX_ATTEMPTS_PER_HOUR
-      ) {
-        // Persist a non-enumerating dummy challenge with userId=null to stop sustained TOTP brute force.
-        eligible = null;
-      }
-    }
+    const eligible = user?.id === org.ownerId && user.lifecycleStatus === 'ACTIVE' && user.twoFaEnabled && user.twoFaSecret ? user : null;
     const expiresAt = new Date(Date.now() + 300000);
     await tx.orgSsoManagementFactorChallenge.create({ data: { tokenHash: hashAssuranceReference(token),
       browserHash: hashAssuranceReference(browser), clientDomain: input.config.domain, orgId: org.id,
@@ -95,6 +79,15 @@ export async function verifyManagementPersonalFactor(input: Scope & { challenge:
       attempts: { lt: 6 }, expiresAt: { gt: new Date() } }, data: { attempts: { increment: 1 } } });
     if (attempt.count !== 1 || !epochValid || !row.userId || row.credentialEpoch === null || !/^\d{6}$/.test(input.code)) return null;
     try {
+      // Enforce the hourly verify budget across all challenges under the user lock so
+      // pre-opened challenges cannot amplify TOTP guesses and start floods cannot lock owners out.
+      await tx.$queryRaw(Prisma.sql`SELECT pg_advisory_xact_lock(hashtextextended(${`sso-mgmt-factor:${row.userId}`}, 0))::text`);
+      const windowStart = new Date(Date.now() - MANAGEMENT_FACTOR_WINDOW_MS);
+      const recent = await tx.orgSsoManagementFactorChallenge.aggregate({
+        where: { userId: row.userId, createdAt: { gte: windowStart } },
+        _sum: { attempts: true },
+      });
+      if ((recent._sum.attempts ?? 0) > MANAGEMENT_FACTOR_MAX_ATTEMPTS_PER_HOUR) return null;
       const org = await destination(input.config, row.orgId, tx);
       const user = await tx.user.findUnique({ where: { id: row.userId }, select: { twoFaEnabled: true, twoFaSecret: true } });
       if (org.ownerId !== row.userId || !user?.twoFaEnabled || !user.twoFaSecret ||

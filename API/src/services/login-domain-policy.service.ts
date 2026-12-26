@@ -41,7 +41,7 @@ export async function assertEmailDomainAllowedForLogin(
   // No database means there are no stored restrictions to enforce. An injected prisma (tests)
   // is always honoured; otherwise we use the BYPASSRLS admin client when a database is configured.
   const prisma = deps?.prisma ?? (getEnv().DATABASE_URL ? (getAdminPrisma() as PolicyPrisma) : null);
-  if (!prisma) return;
+  if (!prisma || typeof prisma.clientDomain?.findUnique !== 'function') return;
 
   const loginDomain = normalizeDomain(params.domain);
 
@@ -78,7 +78,7 @@ export async function assertEmailDomainAllowedForLogin(
   if (!user) return;
 
   // SUPERUSER on the login domain bypasses every restriction.
-  if (user.domainRoles.some((role) => role.role === 'SUPERUSER')) return;
+  if ((user.domainRoles ?? []).some((role) => role.role === 'SUPERUSER')) return;
 
   const clientDomain = await prisma.clientDomain.findUnique({
     where: { domain: loginDomain },
@@ -90,11 +90,11 @@ export async function assertEmailDomainAllowedForLogin(
       domains: clientDomain?.allowedEmailDomains ?? [],
       emails: clientDomain?.allowedEmails ?? [],
     },
-    ...user.orgMembers.map((member) => ({
+    ...(user.orgMembers ?? []).map((member) => ({
       domains: member.org.allowedEmailDomains,
       emails: member.org.allowedEmails,
     })),
-    ...user.teamMembers.map((member) => ({
+    ...(user.teamMembers ?? []).map((member) => ({
       domains: member.team.allowedEmailDomains,
       emails: member.team.allowedEmails,
     })),

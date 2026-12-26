@@ -15,20 +15,11 @@ import { AppError } from '../utils/errors.js';
 import { buildRedirectToUrl, issueAuthorizationCode } from './authorization-code.service.js';
 import { lockAuthorizationOriginForDecision } from './authorization-origin-lock.service.js';
 import { issueOAuthCode, type IssueOAuthCodeInput } from './oauth/oauth-code.service.js';
+import { assertNotBannedAtLogin } from './ban-policy.service.js';
+import { assertEmailDomainAllowedForLogin } from './login-domain-policy.service.js';
 import { evaluateSignaturePolicy } from './signature-policy.service.js';
-import {
-  hashSigningContinuationToken,
-  lockAndRequireSigningContinuationForDecision,
-  type SigningContinuationCapabilityDeps,
-} from './signing-continuation-capability.service.js';
-
-export {
-  hashSigningContinuationToken,
-  lockAndRequireSigningContinuationForDecision,
-  recordSigningContinuationFailure,
-  requireActiveSigningContinuation,
-  withEpochValidSigningContinuationRead,
-} from './signing-continuation-capability.service.js';
+import { hashSigningContinuationToken, lockAndRequireSigningContinuationForDecision, type SigningContinuationCapabilityDeps } from './signing-continuation-capability.service.js';
+export { hashSigningContinuationToken, lockAndRequireSigningContinuationForDecision, recordSigningContinuationFailure, requireActiveSigningContinuation, withEpochValidSigningContinuationRead } from './signing-continuation-capability.service.js';
 
 type ConfigCodeIssuer = typeof issueAuthorizationCode;
 type PublicCodeIssuer = typeof issueOAuthCode;
@@ -308,6 +299,8 @@ export async function finalizePublicOAuthAuthorizationWithSignatures(
     await finalizeAuthenticationEvidence({ id: input.authenticationEvidenceId, userId: input.userId,
       credentialEpoch: input.credentialEpoch, config, configUrl: 'urn:uoa:mcp', redirectUrl: input.redirectUrl,
       codeChallenge: input.codeChallenge, twoFaCompleted: input.twoFaCompleted }, tx);
+    await assertEmailDomainAllowedForLogin({ userId: input.userId, domain }, { prisma: tx as unknown as PrismaClient });
+    await assertNotBannedAtLogin({ userId: input.userId, domain, ip: null }, { prisma: tx as unknown as PrismaClient });
     const policy = await evaluateSignaturePolicy(
       { domain, userId: input.userId, now: currentTime(deps) },
       { prisma: tx },

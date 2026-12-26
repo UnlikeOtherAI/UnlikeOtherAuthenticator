@@ -16,6 +16,8 @@ import { runInTransaction } from '../db/tenant-context.js';
 import { createKeyedRateLimiter } from '../middleware/rate-limiter.js';
 import { normalizeDomain } from '../utils/domain.js';
 import { AppError } from '../utils/errors.js';
+import { assertNotBannedAtLogin } from './ban-policy.service.js';
+import { assertEmailDomainAllowedForLogin } from './login-domain-policy.service.js';
 import { findJwkByKid, importClientJwkKey, type PublicRsaJwks } from './client-jwk.service.js';
 import type { ClientConfig } from './config.service.js';
 import { PartnerJwksUnavailableError } from './jwks-fetch.service.js';
@@ -336,6 +338,21 @@ async function exchangeConfidentialSubjectTokenInsidePolicyLock(
   }
   if (assertion.active && (!org || !org.teams.includes(assertion.active.teamId))) {
     throw new AppError('FORBIDDEN', 403, 'TOKEN_EXCHANGE_SUBJECT_FORBIDDEN');
+  }
+  try {
+    await assertEmailDomainAllowedForLogin(
+      { userId: assertion.sub, domain: sourceDomain, orgId: assertion.active?.orgId, teamId: assertion.active?.teamId },
+      { prisma },
+    );
+    await assertNotBannedAtLogin(
+      { userId: assertion.sub, domain: sourceDomain, orgId: assertion.active?.orgId, teamId: assertion.active?.teamId, ip: null },
+      { prisma },
+    );
+  } catch (error) {
+    if (error instanceof AppError && error.statusCode === 403) {
+      throw new AppError('FORBIDDEN', 403, 'TOKEN_EXCHANGE_SUBJECT_FORBIDDEN');
+    }
+    throw error;
   }
 
   const nowSeconds = deps.now;

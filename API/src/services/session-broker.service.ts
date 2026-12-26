@@ -11,6 +11,7 @@ import { isAuthenticationEpochMismatchError, lockAndAssertAuthenticationEpoch } 
 import { lockTokenIssuanceProductPolicy } from './product-team-policy-lock.service.js';
 import type { ClientConfig } from './config.service.js';
 import { assertNotBannedAtLogin } from './ban-policy.service.js';
+import { assertEmailDomainAllowedForLogin } from './login-domain-policy.service.js';
 import { getActiveClientOrgContext } from './org-context.service.js';
 
 export const SESSION_BROKER_SOURCE = 'coder.unlikeotherai.com';
@@ -66,8 +67,18 @@ export async function validateSessionBroker(params: { token: string; targetConfi
     if (!user || !role || !targetRole || !org || (teamScoped && (!targetOrg || !targetOrg.teams.includes(subject.active.teamId))) ||
       !org.teams.includes(subject.active.teamId) || subject.exp <= (deps.now?.() ?? Math.floor(Date.now() / 1000))) throw forbidden();
     await Promise.all([
-      assertNotBannedAtLogin({ userId: subject.sub, domain: SESSION_BROKER_SOURCE }, { prisma: tx }),
-      assertNotBannedAtLogin({ userId: subject.sub, domain: targetDomain }, { prisma: tx }),
+      assertEmailDomainAllowedForLogin({
+        userId: subject.sub, domain: SESSION_BROKER_SOURCE, orgId: subject.active.orgId, teamId: subject.active.teamId,
+      }, { prisma: tx }),
+      assertEmailDomainAllowedForLogin({
+        userId: subject.sub, domain: targetDomain, orgId: subject.active.orgId, teamId: subject.active.teamId,
+      }, { prisma: tx }),
+      assertNotBannedAtLogin({
+        userId: subject.sub, domain: SESSION_BROKER_SOURCE, orgId: subject.active.orgId, teamId: subject.active.teamId,
+      }, { prisma: tx }),
+      assertNotBannedAtLogin({
+        userId: subject.sub, domain: targetDomain, orgId: subject.active.orgId, teamId: subject.active.teamId,
+      }, { prisma: tx }),
     ]);
     if (subject.exp <= (deps.now?.() ?? Math.floor(Date.now() / 1000))) throw forbidden();
     return { sub: subject.sub, expires_at: new Date(Math.min(subject.exp * 1000, sourceProof?.expiresAt.getTime() ?? Infinity)).toISOString(),

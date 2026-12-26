@@ -1,3 +1,4 @@
+import { isIP } from 'node:net';
 import { requireIdentityEmail } from './entity-lifecycle.service.js';
 import type { BanType, PrismaClient } from '@prisma/client';
 
@@ -28,47 +29,118 @@ function resolvePrisma(injected?: BanPrisma): BanPrisma | null {
 }
 
 /**
- * Translate a shell-style glob (`*` = any run, `?` = single char) into an anchored,
- * case-insensitive matcher. We deliberately do NOT accept raw regular expressions from
- * admins so a ban pattern can never become a ReDoS vector.
+ * Anchored, case-insensitive shell-style glob (`*` = any run, `?` = single char) implemented
+ * with a linear backtracking-free two-pointer scan so admin-supplied patterns with repeated
+ * `*` wildcards can never trigger exponential ReDoS.
  */
 function globMatches(pattern: string, value: string): boolean {
-  const trimmed = pattern.trim().toLowerCase();
-  if (!trimmed || trimmed.length > MAX_PATTERN_LENGTH) return false;
-  const escaped = trimmed.replace(/[.+^${}()|[\]\\]/g, '\\$&');
-  const regex = new RegExp(`^${escaped.replace(/\*/g, '.*').replace(/\?/g, '.')}$`);
-  return regex.test(value);
+  const p = pattern.trim().toLowerCase();
+  if (!p || p.length > MAX_PATTERN_LENGTH) return false;
+  const s = value.toLowerCase();
+  let pi = 0;
+  let si = 0;
+  let starPi = -1;
+  let matchSi = 0;
+  while (si < s.length) {
+    if (pi < p.length && (p[pi] === '?' || p[pi] === s[si])) {
+      pi += 1;
+      si += 1;
+    } else if (pi < p.length && p[pi] === '*') {
+      starPi = pi;
+      matchSi = si;
+      pi += 1;
+    } else if (starPi !== -1) {
+      pi = starPi + 1;
+      matchSi += 1;
+      si = matchSi;
+    } else {
+      return false;
+    }
+  }
+  while (pi < p.length && p[pi] === '*') pi += 1;
+  return pi === p.length;
 }
 
-function ipv4ToInt(ip: string): number | null {
+type ParsedIp = { version: 4 | 6; value: bigint };
+
+function parseIpv4BigInt(ip: string): bigint | null {
   const parts = ip.split('.');
   if (parts.length !== 4) return null;
-  let acc = 0;
+  let acc = 0n;
   for (const part of parts) {
     if (!/^\d{1,3}$/.test(part)) return null;
     const n = Number(part);
     if (n > 255) return null;
-    acc = acc * 256 + n;
+    acc = (acc << 8n) | BigInt(n);
   }
-  return acc >>> 0;
+  return acc;
 }
 
-/** Exact IP match, or IPv4 CIDR containment when the ban value is written as `a.b.c.d/n`. */
+function parseIpAddress(raw: string): ParsedIp | null {
+  const stripped = raw.trim().toLowerCase().split('%')[0] ?? '';
+  const version = isIP(stripped);
+  if (version === 4) {
+    const value = parseIpv4BigInt(stripped);
+    return value === null ? null : { version: 4, value };
+  }
+  if (version !== 6) return null;
+  let valueStr = stripped;
+  if (valueStr.includes('.')) {
+    const lastColon = valueStr.lastIndexOf(':');
+    if (lastColon === -1) return null;
+    const v4 = parseIpv4BigInt(valueStr.slice(lastColon + 1));
+    if (v4 === null) return null;
+    const hi = Number((v4 >> 16n) & 0xffffn).toString(16);
+    const lo = Number(v4 & 0xffffn).toString(16);
+    valueStr = `${valueStr.slice(0, lastColon)}:${hi}:${lo}`;
+  }
+  const halves = valueStr.split('::');
+  if (halves.length > 2) return null;
+  const left = halves[0] ? halves[0].split(':') : [];
+  const right = halves.length === 2 && halves[1] ? halves[1].split(':') : [];
+  const missing = 8 - (left.length + right.length);
+  if ((halves.length === 1 && missing !== 0) || (halves.length === 2 && missing < 0)) return null;
+  const parts = halves.length === 2 ? [...left, ...Array<string>(missing).fill('0'), ...right] : left;
+  if (parts.length !== 8) return null;
+  let acc = 0n;
+  for (const part of parts) {
+    if (!/^[0-9a-f]{1,4}$/.test(part)) return null;
+    acc = (acc << 16n) | BigInt(Number.parseInt(part, 16));
+  }
+  // Unwrap IPv4-mapped IPv6 (`::ffff:0:0/96`) to canonical IPv4 so IPv4 bans and CIDRs match.
+  if ((acc >> 32n) === 0xffffn) {
+    return { version: 4, value: acc & 0xffffffffn };
+  }
+  return { version: 6, value: acc };
+}
+
+/** Exact IP or CIDR containment supporting IPv4, IPv6, and IPv4-mapped IPv6 (`::ffff:a.b.c.d`). */
 function ipMatches(banValue: string, ip: string): boolean {
   const ban = banValue.trim().toLowerCase();
   const candidate = ip.trim().toLowerCase();
-  if (!ban) return false;
-  if (!ban.includes('/')) return ban === candidate;
+  if (!ban || !candidate) return false;
+  if (!ban.includes('/')) {
+    const parsedBan = parseIpAddress(ban);
+    const parsedCandidate = parseIpAddress(candidate);
+    if (parsedBan && parsedCandidate) {
+      return parsedBan.version === parsedCandidate.version && parsedBan.value === parsedCandidate.value;
+    }
+    return ban === candidate;
+  }
 
-  const [network, bitsRaw] = ban.split('/');
+  const slashParts = ban.split('/');
+  if (slashParts.length !== 2) return false;
+  const [network, bitsRaw] = slashParts;
+  if (!/^\d{1,3}$/.test(bitsRaw!)) return false;
   const bits = Number(bitsRaw);
-  if (!Number.isInteger(bits) || bits < 0 || bits > 32) return false;
-  const net = ipv4ToInt(network);
-  const target = ipv4ToInt(candidate);
-  if (net === null || target === null) return false;
+  const net = parseIpAddress(network!);
+  const target = parseIpAddress(candidate);
+  if (!net || !target || net.version !== target.version) return false;
+  const totalBits = net.version === 4 ? 32 : 128;
+  if (bits < 0 || bits > totalBits) return false;
   if (bits === 0) return true;
-  const mask = bits === 32 ? 0xffffffff : (~((1 << (32 - bits)) - 1)) >>> 0;
-  return (net & mask) === (target & mask);
+  const shift = BigInt(totalBits - bits);
+  return (net.value >> shift) === (target.value >> shift);
 }
 
 export function matchesRule(rule: BanRule, principal: Principal): boolean {
@@ -102,7 +174,7 @@ export async function assertNotBannedAtLogin(
   deps?: BanDeps,
 ): Promise<void> {
   const prisma = resolvePrisma(deps?.prisma);
-  if (!prisma) return;
+  if (!prisma || typeof prisma.ban?.findMany !== 'function') return;
 
   const loginDomain = normalizeDomain(params.domain);
 
@@ -121,10 +193,10 @@ export async function assertNotBannedAtLogin(
   if (!user) return;
 
   // A SUPERUSER on the login domain bypasses every ban, like the allow-list.
-  if (user.domainRoles.some((role) => role.role === 'SUPERUSER')) return;
+  if ((user.domainRoles ?? []).some((role) => role.role === 'SUPERUSER')) return;
 
-  const orgIds = [...new Set([...user.orgMembers.map((member) => member.orgId), ...(params.orgId ? [params.orgId] : [])])];
-  const teamIds = [...new Set([...user.teamMembers.map((member) => member.teamId), ...(params.teamId ? [params.teamId] : [])])];
+  const orgIds = [...new Set([...(user.orgMembers ?? []).map((member) => member.orgId), ...(params.orgId ? [params.orgId] : [])])];
+  const teamIds = [...new Set([...(user.teamMembers ?? []).map((member) => member.teamId), ...(params.teamId ? [params.teamId] : [])])];
 
   const bans = await prisma.ban.findMany({
     where: {

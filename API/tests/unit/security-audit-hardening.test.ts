@@ -334,16 +334,21 @@ describe('Security audit hardening: prototype safety, crypto, SSRF, QR, i18n, ra
       now,
     );
     expect(normalized.email).toBe('alice@corp.example.com');
+    expect(normalized.emailVerified).toBe(true);
 
-    expect(() =>
-      validateEnterpriseOidcClaims(
+    // Malformed, null, or empty email claims are treated as absent + unverified so
+    // already-linked subjects are never locked out while spoofed emails cannot match domains.
+    for (const badEmail of ['attacker@verified.corp@evil.com', null, '']) {
+      const parsed = validateEnterpriseOidcClaims(
         connection,
-        { ...basePayload, email: 'attacker@verified.corp@evil.com' },
+        { ...basePayload, email: badEmail as unknown as string },
         'nonce-1',
         undefined,
         now,
-      ),
-    ).toThrow('SSO_ASSERTION_INVALID');
+      );
+      expect(parsed.email).toBeUndefined();
+      expect(parsed.emailVerified).toBe(false);
+    }
   });
 
   it('SIG-4: buildSignatureReceiptPdf spills long non-ASCII acceptance statements across continuation pages without 500', async () => {

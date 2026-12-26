@@ -11,6 +11,8 @@ import { runInTransaction } from '../db/tenant-context.js';
 import { createKeyedRateLimiter } from '../middleware/rate-limiter.js';
 import { normalizeDomain } from '../utils/domain.js';
 import { AppError } from '../utils/errors.js';
+import { assertNotBannedAtLogin } from './ban-policy.service.js';
+import { assertEmailDomainAllowedForLogin } from './login-domain-policy.service.js';
 import { hasOwnKey } from '../utils/untrusted-record.js';
 import type { ClientConfig } from './config.service.js';
 import {
@@ -363,6 +365,18 @@ async function exchangeConfidentialChainedAccessTokenInsidePolicyLock(
 
   const org = narrowOrgContext(currentOrg, subject.org);
   if (!org.teams.includes(subject.active.teamId)) throw subjectForbidden();
+  try {
+    const scope = { orgId: subject.active.orgId, teamId: subject.active.teamId };
+    await assertEmailDomainAllowedForLogin({ userId: subject.sub, domain: identityDomain, ...scope }, { prisma });
+    await assertNotBannedAtLogin({ userId: subject.sub, domain: identityDomain, ...scope, ip: null }, { prisma });
+    if (callerDomain !== identityDomain) {
+      await assertEmailDomainAllowedForLogin({ userId: subject.sub, domain: callerDomain, ...scope }, { prisma });
+      await assertNotBannedAtLogin({ userId: subject.sub, domain: callerDomain, ...scope, ip: null }, { prisma });
+    }
+  } catch (error) {
+    if (error instanceof AppError && error.statusCode === 403) throw subjectForbidden();
+    throw error;
+  }
 
   const now = deps.now?.() ?? Math.floor(Date.now() / 1000);
   const expiresInSeconds = Math.min(CONFIDENTIAL_ACCESS_TOKEN_TTL_SECONDS, subject.exp - now,
