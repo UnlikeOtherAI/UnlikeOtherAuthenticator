@@ -119,7 +119,7 @@ function registerLazyWsStub(
         }
         void runHookList(asArray(resolved.opts.onRequestAbort), [request], true).then(
           () => done(),
-          (err) => done(err as Error),
+          () => done(),
         );
       },
     },

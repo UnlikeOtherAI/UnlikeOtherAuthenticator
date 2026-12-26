@@ -79,7 +79,7 @@ describe('billing actor endpoint registry', () => {
   // 401 every call to that endpoint the moment the deployment enforces. So the
   // declared list is checked against the paths the routes actually register.
   it('declares only paths the server actually registers', async () => {
-    const app = await createApp();
+    const app = await createApp({ eagerRoutes: true });
     try {
       for (const endpoint of BILLING_ACTOR_ENDPOINTS) {
         expect(

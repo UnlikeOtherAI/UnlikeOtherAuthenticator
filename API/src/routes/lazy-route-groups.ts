@@ -1,4 +1,4 @@
-import type { FastifyInstance } from 'fastify';
+import type { FastifyInstance, HTTPMethods } from 'fastify';
 
 import {
   createBaseFastifyInstance,
@@ -181,7 +181,7 @@ const GROUP_SPECS: Record<RouteGroupId, RouteGroupSpec> = {
         import('./oauth/index.js'),
         import('./oauth/embedded-kelpie.js'),
       ]);
-      registerOAuthRoutes(app, { includeWebsocket: false });
+      registerOAuthRoutes(app, { includeWebsocket: false, includeJwks: false });
       registerEmbeddedKelpieRoutes(app);
     },
   },
@@ -229,14 +229,18 @@ function isSettingsEventsPath(pathname: string): boolean {
   );
 }
 
+function extractPathname(rawUrl: string): string {
+  const qIdx = rawUrl.indexOf('?');
+  return qIdx === -1 ? rawUrl : rawUrl.slice(0, qIdx);
+}
+
 /**
  * Maps an incoming URL to its lazily loaded route group, or returns `null` for
  * routes handled directly on the main Fastify instance (health, root docs,
  * JWKS, config debug, WebSocket endpoints).
  */
 export function matchLazyRouteGroup(rawUrl: string): RouteGroupId | null {
-  const qIdx = rawUrl.indexOf('?');
-  const pathname = qIdx === -1 ? rawUrl : rawUrl.slice(0, qIdx);
+  const pathname = extractPathname(rawUrl);
 
   // Fast exit for main-app eager routes.
   if (
@@ -334,8 +338,14 @@ export function registerLazyRouteGroups(
   }
 
   parentApp.addHook('onRequest', (request, reply, done) => {
-    const groupId = matchLazyRouteGroup(request.url);
+    const pathname = extractPathname(request.url);
+    const groupId = matchLazyRouteGroup(pathname);
     if (!groupId) {
+      done();
+      return;
+    }
+    // Preserve any route registered directly on the parent app (e.g. test probes).
+    if (parentApp.hasRoute({ method: request.method as HTTPMethods, url: pathname })) {
       done();
       return;
     }
@@ -379,4 +389,11 @@ export function registerLazyRouteGroups(
     initializedApps.clear();
     pendingApps.clear();
   });
+}
+
+/** Registers every lazy route group directly on `app` (used for full route introspection). */
+export async function registerAllRouteGroupsEagerly(app: FastifyInstance): Promise<void> {
+  for (const spec of Object.values(GROUP_SPECS)) {
+    await spec.register(app);
+  }
 }

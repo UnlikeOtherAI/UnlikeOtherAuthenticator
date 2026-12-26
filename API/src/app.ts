@@ -17,7 +17,10 @@ import { resolveTrustProxy } from './config/trust-proxy.js';
 import { createBulkhead } from './middleware/product-api-bulkhead.js';
 import { registerConfigJwksRoute } from './routes/config-jwks.js';
 import { registerHealthRoutes } from './routes/health/index.js';
-import { registerLazyRouteGroups } from './routes/lazy-route-groups.js';
+import {
+  registerAllRouteGroupsEagerly,
+  registerLazyRouteGroups,
+} from './routes/lazy-route-groups.js';
 import { registerLazyWebSocketRoutes } from './routes/lazy-ws-routes.js';
 import { registerOAuthJwksRoute } from './routes/oauth/jwks.js';
 import { registerRootRoute } from './routes/root/index.js';
@@ -26,6 +29,8 @@ import { setAppLogger } from './utils/app-logger.js';
 export type CreateAppOptions = {
   /** Optional Fastify logger override (for capturing logs in tests). */
   logger?: FastifyServerOptions['logger'];
+  /** Eagerly mount all route groups on the root instance (for route-table introspection tests). */
+  eagerRoutes?: boolean;
 };
 
 export async function createApp(options?: CreateAppOptions): Promise<FastifyInstance> {
@@ -92,15 +97,19 @@ export async function createApp(options?: CreateAppOptions): Promise<FastifyInst
     extraHooks: [],
   };
 
+  const eagerRoutes = options?.eagerRoutes === true;
+
   // Register lazy prefix dispatcher FIRST so hijacked sub-app requests keep
   // their raw body stream untouched and avoid duplicate header/hook work.
-  registerLazyRouteGroups(app, runtime);
+  if (!eagerRoutes) {
+    registerLazyRouteGroups(app, runtime);
+  }
 
   await registerSecurityAndCorePlugins(app, runtime, {
     cookie: true,
-    urlencoded: false,
-    rawBody: false,
-    multipart: false,
+    urlencoded: eagerRoutes,
+    rawBody: eagerRoutes,
+    multipart: eagerRoutes,
   });
   await app.register(websocket, { options: { maxPayload: 1024, perMessageDeflate: false } });
 
@@ -110,6 +119,10 @@ export async function createApp(options?: CreateAppOptions): Promise<FastifyInst
   registerConfigJwksRoute(app);
   registerOAuthJwksRoute(app);
   registerLazyWebSocketRoutes(app);
+
+  if (eagerRoutes) {
+    await registerAllRouteGroupsEagerly(app);
+  }
 
   // Mirror post-createApp() onRequest/onError hooks (e.g. test diagnostics or
   // per-request mocks) onto lazily initialized sub-apps as well.

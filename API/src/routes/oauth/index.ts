@@ -18,7 +18,7 @@ import { registerOAuthTokenRoute } from './token.js';
 // Public-client / MCP OAuth profile (brief §22.14).
 export function registerOAuthRoutes(
   app: FastifyInstance,
-  options?: { includeWebsocket?: boolean },
+  options?: { includeWebsocket?: boolean; includeJwks?: boolean },
 ): void {
   registerOAuthLifecycleStatus(app);
   registerNativeAppIcon(app);
@@ -30,7 +30,9 @@ export function registerOAuthRoutes(
   registerKelpieConnectRoutes(app);
   registerKelpiePairRoutes(app);
   registerOAuthMetadataRoute(app);
-  registerOAuthJwksRoute(app);
+  if (options?.includeJwks !== false) {
+    registerOAuthJwksRoute(app);
+  }
   registerOAuthRegisterRoute(app);
   registerOAuthAuthorizeRoute(app);
   registerOAuthLoginRoute(app);

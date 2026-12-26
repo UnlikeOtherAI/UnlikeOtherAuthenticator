@@ -317,7 +317,7 @@ export async function registerSecurityAndCorePlugins(
     done();
   });
 
-  if (features.cookie) {
+  if (features.cookie !== false) {
     await app.register(cookie, { secret: runtime.cookieSecrets });
   }
 

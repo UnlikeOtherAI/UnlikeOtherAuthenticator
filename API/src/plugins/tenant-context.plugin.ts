@@ -107,24 +107,39 @@ const plugin: FastifyPluginAsync = async (app: FastifyInstance) => {
   app.decorateRequest('adminDb', uninitializedAdminDb);
   app.decorateRequest('withTenantTx', uninitializedWithTenantTx);
 
-  app.addHook('onRequest', (request, _reply, done) => {
+  app.addHook('onRequest', ((
+    request: FastifyRequest,
+    _reply?: unknown,
+    done?: (err?: Error) => void,
+  ) => {
     request.withTenantTx = requestWithTenantTx;
     if (!getEnv().DATABASE_URL) {
-      done();
-      return;
+      if (typeof done === 'function') {
+        done();
+        return;
+      }
+      return Promise.resolve();
     }
     if (cachedPrismaProviders) {
       request.adminDb = cachedPrismaProviders.getAdminPrisma();
-      done();
+      if (typeof done === 'function') {
+        done();
+        return;
+      }
+      return Promise.resolve();
+    }
+    const loading = loadPrismaProviders().then((providers) => {
+      request.adminDb = providers.getAdminPrisma();
+    });
+    if (typeof done === 'function') {
+      loading.then(
+        () => done(),
+        (err) => done(err as Error),
+      );
       return;
     }
-    loadPrismaProviders()
-      .then((providers) => {
-        request.adminDb = providers.getAdminPrisma();
-        done();
-      })
-      .catch((err) => done(err as Error));
-  });
+    return loading;
+  }) as never);
 };
 
 // Wrap with fastify-plugin so request decorators + onRequest hook attach to the parent scope,
