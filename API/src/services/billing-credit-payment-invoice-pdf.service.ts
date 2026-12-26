@@ -1,13 +1,9 @@
-import { readFile } from 'node:fs/promises';
+import type { PDFFont, PDFPage, RGB } from 'pdf-lib';
 
-import fontkit from '@pdf-lib/fontkit';
-import { PDFDocument, rgb, type PDFFont, type PDFPage } from 'pdf-lib';
-
+import { loadDejaVuFontBytes, loadFontkit, loadPdfLib } from '../utils/pdf-lib-lazy.js';
 import { exactMoney, minorAmountToMajor } from './billing-money.service.js';
 
 const TEMPLATE_VERSION = 'uoa-prepaid-payment-invoice-v1';
-const REGULAR_FONT = new URL('../../../assets/fonts/DejaVuSans.ttf', import.meta.url);
-const BOLD_FONT = new URL('../../../assets/fonts/DejaVuSans-Bold.ttf', import.meta.url);
 const WIDTH = 595.28;
 const HEIGHT = 841.89;
 const MARGIN = 48;
@@ -68,7 +64,7 @@ function wrap(value: string, font: PDFFont, size: number, max: number): string[]
 }
 
 function draw(page: PDFPage, font: PDFFont, value: string, x: number, y: number, size = 10) {
-  page.drawText(clean(value), { x, y, font, size, color: rgb(0.12, 0.15, 0.2) });
+  page.drawText(clean(value), { x, y, font, size, color: { type: 'RGB', red: 0.12, green: 0.15, blue: 0.2 } as RGB });
 }
 
 function money(minor: bigint, currency: string): string {
@@ -125,7 +121,7 @@ function drawCharges(
 ) {
   page.drawLine({
     start: { x: MARGIN, y: top }, end: { x: WIDTH - MARGIN, y: top },
-    thickness: 0.7, color: rgb(0.6, 0.65, 0.7),
+    thickness: 0.7, color: { type: 'RGB', red: 0.6, green: 0.65, blue: 0.7 } as RGB,
   });
   draw(page, bold, 'Charge', MARGIN, top - 21, 10);
   draw(page, bold, 'Amount', 440, top - 21, 10);
@@ -155,11 +151,13 @@ export async function generateCreditPaymentInvoicePdf(
       !input.number || !Number.isFinite(input.issuedAt.getTime())) {
     throw new Error('BILLING_CREDIT_PAYMENT_INVOICE_FACTS_INVALID');
   }
+  const [{ PDFDocument }, fontkit, [regularBytes, boldBytes]] = await Promise.all([
+    loadPdfLib(),
+    loadFontkit(),
+    loadDejaVuFontBytes(),
+  ]);
   const document = await PDFDocument.create();
   document.registerFontkit(fontkit);
-  const [regularBytes, boldBytes] = await Promise.all([
-    readFile(REGULAR_FONT), readFile(BOLD_FONT),
-  ]);
   const regular = await document.embedFont(regularBytes, { subset: true });
   const bold = await document.embedFont(boldBytes, { subset: true });
   document.setTitle(`Invoice ${input.number}`);

@@ -1,20 +1,15 @@
 import { createHash } from 'node:crypto';
 
-import {
-  PDFArray,
-  PDFDict,
+import type {
   PDFDocument,
-  PDFName,
-  PDFRef,
-  PDFStream,
-  StandardFonts,
-  rgb,
-  type PDFFont,
-  type PDFPage,
+  PDFFont,
+  PDFPage,
+  RGB,
 } from 'pdf-lib';
 
 import { getEnv, type Env } from '../config/env.js';
 import { AppError } from '../utils/errors.js';
+import { loadPdfLib } from '../utils/pdf-lib-lazy.js';
 
 const PDF_HEADER = Buffer.from('%PDF-', 'ascii');
 const PDF_EOF = Buffer.from('%%EOF', 'ascii');
@@ -83,7 +78,11 @@ function rejectActivePdfContent(value: Uint8Array): void {
   }
 }
 
-function rejectParsedActivePdfContent(document: PDFDocument): void {
+function rejectParsedActivePdfContent(
+  document: PDFDocument,
+  pdfLib: Awaited<ReturnType<typeof loadPdfLib>>,
+): void {
+  const { PDFArray, PDFDict, PDFName, PDFRef, PDFStream } = pdfLib;
   const visited = new Set<object>();
   const visit = (object: unknown): void => {
     if (!object || typeof object !== 'object' || visited.has(object)) return;
@@ -139,7 +138,8 @@ export async function validateSourcePdf(
   rejectActivePdfContent(value);
 
   try {
-    const document = await PDFDocument.load(value, {
+    const pdfLib = await loadPdfLib();
+    const document = await pdfLib.PDFDocument.load(value, {
       ignoreEncryption: false,
       throwOnInvalidObject: true,
       updateMetadata: false,
@@ -147,7 +147,7 @@ export async function validateSourcePdf(
     if (document.isEncrypted) {
       throw new AppError('BAD_REQUEST', 400, 'ENCRYPTED_PDF_NOT_ALLOWED');
     }
-    rejectParsedActivePdfContent(document);
+    rejectParsedActivePdfContent(document, pdfLib);
     const pageCount = document.getPageCount();
     if (pageCount < 1) {
       throw new AppError('BAD_REQUEST', 400, 'PDF_HAS_NO_PAGES');
@@ -232,13 +232,17 @@ interface CertificateWriter {
   footerText: string;
 }
 
+function rgbColor(red: number, green: number, blue: number): RGB {
+  return { type: 'RGB', red, green, blue } as RGB;
+}
+
 function drawCertificateFooter(writer: CertificateWriter): void {
   writer.page.drawText(writer.footerText, {
     x: 42,
     y: 22,
     size: 7,
     font: writer.regular,
-    color: rgb(0.42, 0.45, 0.5),
+    color: rgbColor(0.42, 0.45, 0.5),
   });
 }
 
@@ -260,7 +264,7 @@ function drawLines(
     width: number;
     size?: number;
     bold?: boolean;
-    color?: ReturnType<typeof rgb>;
+    color?: RGB;
   },
 ): void {
   const size = options.size ?? 8.5;
@@ -276,7 +280,7 @@ function drawLines(
       y: writer.y,
       size,
       font,
-      color: options.color ?? rgb(0.12, 0.15, 0.2),
+      color: options.color ?? rgbColor(0.12, 0.15, 0.2),
     });
     writer.y -= lineHeight;
   }
@@ -318,20 +322,20 @@ function drawCertificatePage(
     width: 510,
     size: 17,
     bold: true,
-    color: rgb(0.05, 0.19, 0.35),
+    color: rgbColor(0.05, 0.19, 0.35),
   });
   writer.y -= 3;
   drawLines(
     writer,
     'Service-generated record of an authenticated agreement action. This is not a qualified electronic signature, notarisation, trusted timestamp, or independent identity verification.',
-    { x: 42, width: 510, size: 8, color: rgb(0.34, 0.38, 0.44) },
+    { x: 42, width: 510, size: 8, color: rgbColor(0.34, 0.38, 0.44) },
   );
   writer.y -= 8;
   writer.page.drawLine({
     start: { x: 42, y: writer.y },
     end: { x: 553, y: writer.y },
     thickness: 0.75,
-    color: rgb(0.72, 0.76, 0.81),
+    color: rgbColor(0.72, 0.76, 0.81),
   });
   writer.y -= 15;
 
@@ -369,6 +373,7 @@ export async function buildSignatureReceiptPdf(
   data: ReceiptCertificateData,
 ): Promise<Buffer> {
   await validateSourcePdf(sourcePdf);
+  const { PDFDocument, StandardFonts } = await loadPdfLib();
   const source = await PDFDocument.load(sourcePdf, { updateMetadata: false });
   const receipt = await PDFDocument.create();
   receipt.setTitle(`Agreement evidence - ${certificateText(data.agreementTitle)}`);

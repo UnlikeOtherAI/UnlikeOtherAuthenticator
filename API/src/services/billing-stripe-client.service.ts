@@ -1,9 +1,10 @@
 import type { PrismaClient } from '@prisma/client';
-import Stripe from 'stripe';
+import type Stripe from 'stripe';
 
 import { getEnv } from '../config/env.js';
 import { getAdminPrisma } from '../db/prisma.js';
 import { AppError } from '../utils/errors.js';
+import { getStripeConstructor } from '../utils/stripe-lazy.js';
 
 const cachedClients = new Map<string, Stripe>();
 const expectedAccounts = new WeakMap<object, { accountId: string; livemode: boolean }>();
@@ -36,7 +37,8 @@ function runtime(key: string, webhookSecret: string, expectedAccountId?: string)
   const cacheKey = `${key}\0${expectedAccountId ?? ''}`;
   let client = cachedClients.get(cacheKey);
   if (!client) {
-    client = new Stripe(key, { apiVersion: STRIPE_BILLING_API_VERSION,
+    const StripeClient = getStripeConstructor();
+    client = new StripeClient(key, { apiVersion: STRIPE_BILLING_API_VERSION,
       maxNetworkRetries: 2, timeout: 20_000 });
     cachedClients.set(cacheKey, client);
   }
@@ -127,12 +129,13 @@ export async function resolveStripeAccountContext(
   prisma: Pick<PrismaClient, 'billingStripeAccount'> = getAdminPrisma(),
 ): Promise<StripeAccountContext> {
   const remote = await stripe.accounts.retrieveCurrent().catch((error: unknown) => {
+    const StripeClient = getStripeConstructor();
     if (
-      error instanceof Stripe.errors.StripeAuthenticationError ||
-      error instanceof Stripe.errors.StripePermissionError ||
-      error instanceof Stripe.errors.StripeConnectionError ||
-      error instanceof Stripe.errors.StripeAPIError ||
-      error instanceof Stripe.errors.StripeRateLimitError
+      error instanceof StripeClient.errors.StripeAuthenticationError ||
+      error instanceof StripeClient.errors.StripePermissionError ||
+      error instanceof StripeClient.errors.StripeConnectionError ||
+      error instanceof StripeClient.errors.StripeAPIError ||
+      error instanceof StripeClient.errors.StripeRateLimitError
     ) {
       // This is UOA's provider dependency, never a refusal of the human actor.
       // Do not retain Stripe's message/cause: it may contain credential details.

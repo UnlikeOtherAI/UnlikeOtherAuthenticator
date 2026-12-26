@@ -2,8 +2,6 @@ import { billingOrganisationFinancialV1Schemas } from '../../contracts/billing-s
 import { BillingContextSchema, readBillingModeProtocol } from './billing-mode-protocol.js';
 import { readBillingPresentation } from './billing-presentation.js';
 import type { FastifyInstance } from 'fastify';
-import { Ajv2020 } from 'ajv/dist/2020.js';
-import * as ajvFormats from 'ajv-formats';
 import { z } from 'zod';
 
 import {
@@ -19,16 +17,15 @@ import { createRecurringAddonCancellationPreview } from '../../services/billing-
 import { createRecurringAddonCheckout } from '../../services/billing-recurring-addon-checkout.service.js';
 import { getBillingRecurringAddons } from '../../services/billing-recurring-addons.service.js';
 import { AppError } from '../../utils/errors.js';
+import { createLazyJsonSchemaValidator } from '../../utils/json-schema-validator.js';
 import { BillingFinancialSubjectRequestSchema as BillingSubjectRequestSchema, readBillingActorHeader } from './billing-request.js';
 
-const validator = new Ajv2020({ allErrors: true, strict: true });
-ajvFormats.default.default(validator);
-const validateBillingRecurringAddons = validator.compile(billingOrganisationFinancialV1Schemas.addons_response);
-const validateHostedRedirect = validator.compile(billingHostedRedirectResponseJsonSchema);
-const validateCancellationPreview = validator.compile(
+const validateBillingRecurringAddons = createLazyJsonSchemaValidator(billingOrganisationFinancialV1Schemas.addons_response);
+const validateHostedRedirect = createLazyJsonSchemaValidator(billingHostedRedirectResponseJsonSchema);
+const validateCancellationPreview = createLazyJsonSchemaValidator(
   billingOrganisationFinancialV1Schemas.addon_cancellation_preview_response,
 );
-const validateCancellationConfirmation = validator.compile(
+const validateCancellationConfirmation = createLazyJsonSchemaValidator(
   billingOrganisationFinancialV1Schemas.addon_cancellation_confirmation_response,
 );
 

@@ -1,30 +1,15 @@
 // Website client_binding is documented alongside client_id in the token claims table.
 // Org-manager-only finances and own-team read-only authority profiles are published by schema.billing-organisation, schema.billing-modes and /llm.
 // Directory webhook consumption and exact-team avatar reads are documented in /llm and schema.ts.
-import { machineCapabilities } from '../../services/machine-contract.js';
-import { lifecycleDocumentation } from './schema.lifecycle.js';
 import { readFileSync } from 'node:fs';
 import { resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import type { FastifyInstance } from 'fastify';
 
-import {
-  accessTokenDocumentation,
-  confidentialTokenExchangeDocumentation,
-  configJwtDocumentation,
-  configValidationEndpointDocumentation,
-  configVerificationEndpointDocumentation,
-  teamSessionDocumentation,
-  teamSwitchDocumentation,
-} from './config-docs.js';
 import { registerConfigValidateRoute } from './config-validate.js';
 import { registerConfigVerifyRoute } from './config-verify.js';
 import { registerLlmRoute } from './llm.js';
-import { endpoints } from './schema.js';
-import { jobComputeContinuationEndpoint } from './schema.job-compute-continuation.js';
-import { publicTeamLookupEndpoint } from './schema.public-team-lookup.js';
-import { registrationVerificationDocumentation } from './schema.registration.js';
 // Email-link approval continues only the original cookie-bound registration.
 // Admin schema includes exact-user activity filters and canonical invitation history states.
 import { readAdminIndexAssetUrls } from '../../services/admin-ui.service.js';
@@ -42,20 +27,40 @@ try {
   // Fallback if package.json is not co-located (e.g. Docker image without it).
 }
 
-export function registerRootRoute(app: FastifyInstance): void {
-  registerLlmRoute(app);
-  registerConfigValidateRoute(app);
-  registerConfigVerifyRoute(app);
+let cachedApiPayloadJson: Promise<string> | undefined;
 
-  app.get('/', async (_request, reply) => {
-    const assets = await readAdminIndexAssetUrls();
-    reply.header('Cache-Control', 'no-store, no-cache');
-    reply.header('Pragma', 'no-cache');
-    reply.type('text/html; charset=utf-8').send(renderRootHoldingPage(assets));
-  });
+function getApiPayloadJson(): Promise<string> {
+  cachedApiPayloadJson ??= buildApiPayloadJson();
+  return cachedApiPayloadJson;
+}
 
-  app.get('/api', async () => {
-    return {
+async function buildApiPayloadJson(): Promise<string> {
+  const [
+    { machineCapabilities },
+    { lifecycleDocumentation },
+    {
+      accessTokenDocumentation,
+      confidentialTokenExchangeDocumentation,
+      configJwtDocumentation,
+      configValidationEndpointDocumentation,
+      configVerificationEndpointDocumentation,
+      teamSessionDocumentation,
+      teamSwitchDocumentation,
+    },
+    { endpoints },
+    { jobComputeContinuationEndpoint },
+    { publicTeamLookupEndpoint },
+    { registrationVerificationDocumentation },
+  ] = await Promise.all([
+    import('../../services/machine-contract.js'),
+    import('./schema.lifecycle.js'),
+    import('./config-docs.js'),
+    import('./schema.js'),
+    import('./schema.job-compute-continuation.js'),
+    import('./schema.public-team-lookup.js'),
+    import('./schema.registration.js'),
+  ]);
+  return JSON.stringify({
       name: 'UnlikeOtherAuthenticator',
       description:
         'Centralized OAuth and authentication service used by multiple products, including one-time first-hop assertions, audience-bound chained confidential exchange, paged organisation membership rosters, and consented Nessie team avatar uploads.',
@@ -166,6 +171,23 @@ export function registerRootRoute(app: FastifyInstance): void {
           'GET /org/me accepts either a UOA access token or a one-minute product-signed subject assertion and returns freshly resolved org roles, never product capability verdicts. Temporary source-JWKS DNS EAI_AGAIN returns 503 INTEGRATION_JWKS_UNAVAILABLE before identity admission; retain the session and retry with backoff.',
       team_invitation_management:
         'Team invitation history, detail and resend require current members.manage for the exact target team with a user credential; credential-free backend mode requires explicit opt-in and origin-domain isolation.',
-    };
+    });
+}
+
+export function registerRootRoute(app: FastifyInstance): void {
+  registerLlmRoute(app);
+  registerConfigValidateRoute(app);
+  registerConfigVerifyRoute(app);
+
+  app.get('/', async (_request, reply) => {
+    const assets = await readAdminIndexAssetUrls();
+    reply.header('Cache-Control', 'no-store, no-cache');
+    reply.header('Pragma', 'no-cache');
+    reply.type('text/html; charset=utf-8').send(renderRootHoldingPage(assets));
+  });
+
+  app.get('/api', async (_request, reply) => {
+    const payload = await getApiPayloadJson();
+    reply.type('application/json; charset=utf-8').send(payload);
   });
 }

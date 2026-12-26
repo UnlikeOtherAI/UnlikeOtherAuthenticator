@@ -1,6 +1,4 @@
 import type { FastifyInstance, FastifyRequest } from 'fastify';
-import { Ajv2020 } from 'ajv/dist/2020.js';
-import * as ajvFormats from 'ajv-formats';
 import { z } from 'zod';
 
 import {
@@ -26,15 +24,14 @@ import {
   downloadCustomerInvoice, getCustomerInvoiceDetail, listCustomerInvoices,
 } from '../../services/billing-customer-invoice-read.service.js';
 import { AppError } from '../../utils/errors.js';
+import { createLazyJsonSchemaValidator } from '../../utils/json-schema-validator.js';
 import { readBillingPresentation } from './billing-presentation.js';
 import { BillingFinancialSubjectRequestSchema as BillingSubjectRequestSchema, readBillingActorHeader } from './billing-request.js';
 
-const validator = new Ajv2020({ allErrors: true, strict: true });
-ajvFormats.default.default(validator);
-const validateList = validator.compile(billingCustomerInvoicesListV1JsonSchema);
-const validateDetail = validator.compile(billingCustomerInvoiceDetailV1JsonSchema);
-const validateOrganisationList=validator.compile(billingOrganisationFinancialV1Schemas.invoices_list_response);
-const validateOrganisationDetail=validator.compile(billingOrganisationFinancialV1Schemas.invoice_detail_response);
+const validateList = createLazyJsonSchemaValidator(billingCustomerInvoicesListV1JsonSchema);
+const validateDetail = createLazyJsonSchemaValidator(billingCustomerInvoiceDetailV1JsonSchema);
+const validateOrganisationList = createLazyJsonSchemaValidator(billingOrganisationFinancialV1Schemas.invoices_list_response);
+const validateOrganisationDetail = createLazyJsonSchemaValidator(billingOrganisationFinancialV1Schemas.invoice_detail_response);
 const historySubject=BillingSubjectRequestSchema.extend({financial_scope:z.literal('organisation').optional(),
   billing_mode:z.enum(['live','sandbox']).optional()});
 const listRequest = historySubject.extend({

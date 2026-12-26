@@ -1,7 +1,7 @@
 import { resolveTxt } from 'node:dns/promises';
 import { domainToASCII } from 'node:url';
 import { randomBytes } from 'node:crypto';
-import { getDomain, getPublicSuffix } from 'tldts';
+import { getDomainPublicSuffix, getRegistrableDomain } from '../utils/tldts-lazy.js';
 import type { Prisma } from '@prisma/client';
 import { AppError } from '../utils/errors.js';
 import { hashAssuranceReference } from './session-assurance.service.js';
@@ -17,7 +17,7 @@ const PUBLIC_MAIL = new Set(['gmail.com', 'googlemail.com', 'outlook.com', 'hotm
 export function normalizeEnterpriseEmailDomain(raw: string): string {
   const domain = domainToASCII(raw.trim().toLowerCase().replace(/\.$/, ''));
   if (!domain || domain.length > 253 || domain.includes('@') || domain.includes('*') ||
-    !getDomain(domain, { allowPrivateDomains: true }) || getPublicSuffix(domain) === domain || PUBLIC_MAIL.has(domain)) {
+    !getRegistrableDomain(domain, { allowPrivateDomains: true }) || getDomainPublicSuffix(domain) === domain || PUBLIC_MAIL.has(domain)) {
     throw new AppError('BAD_REQUEST', 400, 'SSO_EMAIL_DOMAIN_INVALID');
   }
   return domain;

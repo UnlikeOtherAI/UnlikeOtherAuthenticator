@@ -1,6 +1,6 @@
 import { BillingMonthlyChargeBasis, type PrismaClient } from '@prisma/client';
 import { createHash } from 'node:crypto';
-import Stripe from 'stripe';
+import type Stripe from 'stripe';
 
 import { getAdminPrisma } from '../db/prisma.js';
 import { AppError } from '../utils/errors.js';

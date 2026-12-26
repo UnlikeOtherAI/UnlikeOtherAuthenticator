@@ -1,6 +1,4 @@
 import type { FastifyInstance } from 'fastify';
-import { Ajv2020 } from 'ajv/dist/2020.js';
-import * as ajvFormats from 'ajv-formats';
 
 import {
   BILLING_CREDITS_READ_PATH,
@@ -9,11 +7,10 @@ import {
 import { requireBillingLifecycleAppKey } from '../../middleware/billing-app-auth.js';
 import { requireOrganisationBillingOverview } from '../../services/billing-legacy-read.service.js';
 import { AppError } from '../../utils/errors.js';
+import { createLazyJsonSchemaValidator } from '../../utils/json-schema-validator.js';
 import { BillingSubjectRequestSchema, readBillingActorHeader } from './billing-request.js';
 
-const validator = new Ajv2020({ allErrors: true, strict: true });
-ajvFormats.default.default(validator);
-const validateBillingCredits = validator.compile(billingCreditsV1JsonSchema);
+const validateBillingCredits = createLazyJsonSchemaValidator(billingCreditsV1JsonSchema);
 
 export function assertBillingCreditsContract(value: unknown): void {
   if (!validateBillingCredits(value)) {

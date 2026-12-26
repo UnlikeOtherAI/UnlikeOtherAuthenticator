@@ -109,7 +109,7 @@ type WindowState = {
 };
 
 type RateLimitStore = {
-  windows: Map<string, WindowState>;
+  windows: Map<string, WindowState> | null;
   maxEntries: number;
   lastSweepAt: number;
   /** When true, refuse new keys at capacity rather than evicting unexpired entries. */
@@ -123,17 +123,23 @@ const ATTEMPT_MAX_ENTRIES = 50_000;
 const SWEEP_INTERVAL_MS = 60_000;
 const INLINE_SWEEP_COOLDOWN_MS = 5_000;
 
-const allStores = new Set<RateLimitStore>();
+const activeStores = new Set<RateLimitStore>();
 
 function createStore(maxEntries: number, failClosedAtCapacity = false): RateLimitStore {
-  const store: RateLimitStore = {
-    windows: new Map<string, WindowState>(),
+  return {
+    windows: null,
     maxEntries,
     lastSweepAt: 0,
     failClosedAtCapacity,
   };
-  allStores.add(store);
-  return store;
+}
+
+function getStoreWindows(store: RateLimitStore): Map<string, WindowState> {
+  if (!store.windows) {
+    store.windows = new Map<string, WindowState>();
+    activeStores.add(store);
+  }
+  return store.windows;
 }
 
 // Separate IP and identity attempt stores so distinct-IP floods can never evict
@@ -146,16 +152,23 @@ const globalStore = createStore(DEFAULT_MAX_ENTRIES, true);
 
 function sweepStoreExpired(store: RateLimitStore, now: number): void {
   store.lastSweepAt = now;
-  for (const [key, window] of store.windows.entries()) {
+  const windows = store.windows;
+  if (!windows || windows.size === 0) return;
+  for (const [key, window] of windows.entries()) {
     if (window.resetAt <= now) {
-      store.windows.delete(key);
+      windows.delete(key);
     }
+  }
+  if (windows.size === 0) {
+    activeStores.delete(store);
+    store.windows = null;
   }
 }
 
 function sweepAllExpired(): void {
+  if (activeStores.size === 0) return;
   const now = Date.now();
-  for (const store of allStores) {
+  for (const store of activeStores) {
     sweepStoreExpired(store, now);
   }
 }
@@ -168,25 +181,30 @@ sweepTimer.unref();
 // Make room for a new key while respecting maxEntries. Expired sweeps are throttled
 // to avoid O(N) CPU amplification under high-cardinality floods; LRU eviction otherwise,
 // or fail-closed for lockout/global stores so unexpired lockouts are never evicted.
-function ensureCapacity(store: RateLimitStore, now: number, scope: LimitScope): void {
-  if (store.windows.size < store.maxEntries) {
+function ensureCapacity(store: RateLimitStore, windows: Map<string, WindowState>, now: number, scope: LimitScope): void {
+  if (windows.size < store.maxEntries) {
     return;
   }
   if (now - store.lastSweepAt >= INLINE_SWEEP_COOLDOWN_MS) {
-    sweepStoreExpired(store, now);
+    store.lastSweepAt = now;
+    for (const [key, window] of windows.entries()) {
+      if (window.resetAt <= now) {
+        windows.delete(key);
+      }
+    }
   }
-  if (store.windows.size < store.maxEntries) {
+  if (windows.size < store.maxEntries) {
     return;
   }
   if (store.failClosedAtCapacity) {
     throw new RateLimitError(60, scope);
   }
-  while (store.windows.size >= store.maxEntries) {
-    const oldest = store.windows.keys().next().value;
+  while (windows.size >= store.maxEntries) {
+    const oldest = windows.keys().next().value;
     if (oldest === undefined) {
       break;
     }
-    store.windows.delete(oldest);
+    windows.delete(oldest);
   }
 }
 
@@ -202,19 +220,20 @@ function consume(
   }
 
   const now = Date.now();
-  const existing = store.windows.get(key);
+  const windows = getStoreWindows(store);
+  const existing = windows.get(key);
 
   if (!existing || existing.resetAt <= now) {
-    if (existing) store.windows.delete(key);
-    ensureCapacity(store, now, scope);
+    if (existing) windows.delete(key);
+    ensureCapacity(store, windows, now, scope);
     const created: WindowState = { count: 1, resetAt: now + windowMs };
-    store.windows.set(key, created);
+    windows.set(key, created);
     return created;
   }
 
   // Refresh LRU order while keeping the exact WindowState object identity intact.
-  store.windows.delete(key);
-  store.windows.set(key, existing);
+  windows.delete(key);
+  windows.set(key, existing);
 
   if (existing.count >= limit) {
     throw new RateLimitError(Math.ceil((existing.resetAt - now) / 1000), scope);
@@ -226,11 +245,13 @@ function consume(
 // Used only after committed credential replacement. Pending checks are still
 // counted, and a late settlement cannot clear any newer failure.
 export function clearSettledFailures(key: string): void {
-  const bucket = attemptIdentityStore.windows.get(key);
+  const windows = attemptIdentityStore.windows;
+  if (!windows) return;
+  const bucket = windows.get(key);
   if (!bucket?.failed) return;
   bucket.count -= bucket.failed.size;
   bucket.failed.clear();
-  if (!bucket.count) attemptIdentityStore.windows.delete(key);
+  if (!bucket.count) windows.delete(key);
 }
 
 // Reserve before the async check so parallel requests cannot all use the last slot.
@@ -253,7 +274,7 @@ export function reserveAttempt(key: string, limit: number, windowMs: number, sco
     if (result === 'success') {
       for (const id of previous) if (bucket.failed?.delete(id)) bucket.count -= 1;
     }
-    if (!bucket.count && store.windows.get(key) === bucket) store.windows.delete(key);
+    if (!bucket.count && store.windows?.get(key) === bucket) store.windows.delete(key);
   };
 }
 
@@ -272,7 +293,7 @@ function normalizeIpv6InKey(key: string, request: FastifyRequest): string {
   } catch {
     return key;
   }
-  if (!rawIp) return key;
+  if (!rawIp || !rawIp.includes(':')) return key;
   const unwrapped = rawIp.split('%')[0] ?? rawIp;
   if (isIP(unwrapped) !== 6) return key;
   const normalized = normalizeRateLimitIp(rawIp);

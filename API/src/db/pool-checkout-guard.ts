@@ -58,15 +58,21 @@ function checksOutConnection(prop: string): boolean {
 }
 
 export function guardPoolCheckouts(client: PrismaClient, pool: PoolName): PrismaClient {
+  const cachedTransaction = trackedTransaction(client, pool);
+  const boundMethods = new Map<string, unknown>();
   return new Proxy(client, {
     get(target, prop) {
-      const value = Reflect.get(target, prop);
-      if (typeof prop !== 'string' || !checksOutConnection(prop)) return value;
-
-      reportNestedCheckout(pool, prop);
-
-      if (prop === '$transaction') return trackedTransaction(target, pool);
-      return typeof value === 'function' ? value.bind(target) : value;
+      if (typeof prop === 'string' && checksOutConnection(prop)) {
+        reportNestedCheckout(pool, prop);
+        if (prop === '$transaction') return cachedTransaction;
+        const cached = boundMethods.get(prop);
+        if (cached !== undefined) return cached;
+        const value = Reflect.get(target, prop);
+        const resolved = typeof value === 'function' ? value.bind(target) : value;
+        boundMethods.set(prop, resolved);
+        return resolved;
+      }
+      return Reflect.get(target, prop);
     },
   });
 }

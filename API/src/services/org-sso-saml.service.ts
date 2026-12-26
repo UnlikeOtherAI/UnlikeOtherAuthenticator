@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
-import { DOMParser, XMLSerializer } from '@xmldom/xmldom';
-import { SAML, ValidateInResponseTo, generateServiceProviderMetadata, type CacheProvider } from '@node-saml/node-saml';
+import { createRequire } from 'node:module';
+import type { DOMParser as XmlDomParser, XMLSerializer as XmlDomSerializer } from '@xmldom/xmldom';
+import type { SAML, CacheProvider } from '@node-saml/node-saml';
 import { z } from 'zod';
 import type { OrgSsoConnection, OrgSsoFlow, Prisma } from '@prisma/client';
 import { getAdminPrisma } from '../db/prisma.js';
@@ -11,17 +12,31 @@ import { enterpriseSamlKeySet } from './enterprise-saml-keys.service.js';
 import { validateEnterpriseSigningCertificate } from './enterprise-signing-certificate.service.js';
 import type { VerifiedEnterpriseIdentity } from './org-sso-oidc.service.js';
 
+const requireFromHere = createRequire(import.meta.url);
+type XmlDomModule = { DOMParser: typeof XmlDomParser; XMLSerializer: typeof XmlDomSerializer };
+let cachedXmlDom: XmlDomModule | undefined;
+function xmlDom(): XmlDomModule {
+  cachedXmlDom ??= requireFromHere('@xmldom/xmldom') as XmlDomModule;
+  return cachedXmlDom;
+}
+
 const NS = 'urn:oasis:names:tc:SAML:2.0:assertion';
 const DS = 'http://www.w3.org/2000/09/xmldsig#';
 const STRONG_SIGNATURES = new Set(['http://www.w3.org/2001/04/xmldsig-more#rsa-sha256',
   'http://www.w3.org/2001/04/xmldsig-more#rsa-sha512']);
 const STRONG_DIGESTS = new Set(['http://www.w3.org/2001/04/xmlenc#sha256', 'http://www.w3.org/2001/04/xmlenc#sha512']);
+const ALLOWED_ENCRYPTION = new Set(['http://www.w3.org/2001/04/xmlenc#rsa-oaep-mgf1p',
+  'http://www.w3.org/2001/04/xmlenc#aes128-cbc', 'http://www.w3.org/2001/04/xmlenc#aes256-cbc',
+  'http://www.w3.org/2009/xmlenc11#aes128-gcm', 'http://www.w3.org/2009/xmlenc11#aes256-gcm']);
+const SamlEmailSchema = z.string().email().max(320);
+const SamlGroupsSchema = z.array(z.string().min(1).max(256)).max(1000);
 function invalid(): never { throw new AppError('UNAUTHORIZED', 401, 'SSO_ASSERTION_INVALID'); }
 
 /** Structural hardening only; signature parsing and verification belong to maintained node-saml. */
 export function parseBoundedSaml(xml: string) {
   if (Buffer.byteLength(xml) > 262144 || /<!\s*(?:DOCTYPE|ENTITY)/i.test(xml)) invalid();
   let errors = false;
+  const { DOMParser } = xmlDom();
   const doc = new DOMParser({ onError: () => { errors = true; } }).parseFromString(xml, 'application/xml');
   if (errors || !doc.documentElement) invalid();
   const nodes = doc.getElementsByTagName('*');
@@ -52,10 +67,7 @@ export function parseBoundedSaml(xml: string) {
     }
   }
   const encryption = doc.getElementsByTagNameNS('http://www.w3.org/2001/04/xmlenc#', 'EncryptionMethod');
-  const allowedEncryption = new Set(['http://www.w3.org/2001/04/xmlenc#rsa-oaep-mgf1p',
-    'http://www.w3.org/2001/04/xmlenc#aes128-cbc', 'http://www.w3.org/2001/04/xmlenc#aes256-cbc',
-    'http://www.w3.org/2009/xmlenc11#aes128-gcm', 'http://www.w3.org/2009/xmlenc11#aes256-gcm']);
-  for (let i = 0; i < encryption.length; i++) if (!allowedEncryption.has(encryption.item(i)?.getAttribute('Algorithm') ?? '')) invalid();
+  for (let i = 0; i < encryption.length; i++) if (!ALLOWED_ENCRYPTION.has(encryption.item(i)?.getAttribute('Algorithm') ?? '')) invalid();
   return doc;
 }
 
@@ -89,8 +101,9 @@ async function engine(connection: OrgSsoConnection,
     try { validateEnterpriseSigningCertificate(pem); return true; } catch { return false; }
   });
   if (!certificates.length) invalid();
+  const { SAML: SamlClient, ValidateInResponseTo } = await import('@node-saml/node-saml');
   const issuer = `${getPublicBaseUrl()}/sso/saml/${connection.id}`;
-  return new SAML({ issuer, audience: issuer, callbackUrl: `${issuer}/acs`, entryPoint: config.sso_url,
+  return new SamlClient({ issuer, audience: issuer, callbackUrl: `${issuer}/acs`, entryPoint: config.sso_url,
     forceAuthn: config.force_authn === true,
     idpIssuer: config.entity_id, idpCert: certificates, privateKey: keys.private_key,
     publicCert: keys.certificate, decryptionPvk: decryptionKey ?? keys.decryption_private_key,
@@ -110,6 +123,7 @@ export async function enterpriseSamlAuthorize(connection: OrgSsoConnection, flow
 export async function enterpriseSamlMetadata(connection: OrgSsoConnection): Promise<string> {
   const issuer = `${getPublicBaseUrl()}/sso/saml/${connection.id}`;
   if (!connection.publicSigningCertificates.length) throw new AppError('BAD_REQUEST', 400, 'SSO_SP_KEY_REQUIRED');
+  const { generateServiceProviderMetadata } = await import('@node-saml/node-saml');
   const keySet = await enterpriseSamlKeySet(connection); const keys = keySet[0];
   const generate = (key: typeof keys) => generateServiceProviderMetadata({ issuer, callbackUrl: `${issuer}/acs`,
     privateKey: keys.private_key, decryptionPvk: key.decryption_private_key,
@@ -130,6 +144,7 @@ export async function enterpriseSamlMetadata(connection: OrgSsoConnection): Prom
       }
     }
   }
+  const { XMLSerializer } = xmlDom();
   return new XMLSerializer().serializeToString(doc);
 }
 
@@ -191,9 +206,9 @@ export async function validateEnterpriseSamlCallback(connection: OrgSsoConnectio
     expiresAt: new Date(Math.max(Date.now() + 900000, expires.getTime() || 0)) } }); }
   catch (error) { if ((error as { code?: string }).code === 'P2002') invalid(); throw error; }
   const rawEmail = config.email_attribute ? profile[config.email_attribute] : undefined;
-  const email = typeof rawEmail === 'string' ? z.string().email().max(320).parse(rawEmail).toLowerCase() : undefined;
+  const email = typeof rawEmail === 'string' ? SamlEmailSchema.parse(rawEmail).toLowerCase() : undefined;
   const rawGroups = config.groups_attribute ? profile[config.groups_attribute] : undefined;
-  const groups = z.array(z.string().min(1).max(256)).max(1000).parse(rawGroups === undefined ? [] :
+  const groups = SamlGroupsSchema.parse(rawGroups === undefined ? [] :
     typeof rawGroups === 'string' ? [rawGroups] : rawGroups);
   return { groups: [...new Set(groups)], ...(email ? { email } : {}), issuer: config.entity_id, tenant: config.tenant.value, subject,
     emailVerified: Boolean(email), authenticatedAt, observedAt: new Date(),

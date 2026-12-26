@@ -1,7 +1,5 @@
 import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 
-import * as QRCode from 'qrcode';
-
 import { AppError } from '../utils/errors.js';
 
 const BASE32_ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
@@ -262,6 +260,7 @@ export async function renderTotpQrCodeDataUrl(params: { otpAuthUri: string }): P
     throw new AppError('BAD_REQUEST', 400, 'INVALID_OTPAUTH_URI');
   }
 
+  const QRCode = await import('qrcode');
   const svg = await QRCode.toString(value, {
     type: 'svg',
     errorCorrectionLevel: 'M',

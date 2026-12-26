@@ -1,8 +1,6 @@
-import { readFile } from 'node:fs/promises';
+import type { PDFDocument, PDFFont, PDFPage, RGB } from 'pdf-lib';
 
-import fontkit from '@pdf-lib/fontkit';
-import { PDFDocument, rgb, type PDFFont, type PDFPage } from 'pdf-lib';
-
+import { loadDejaVuFontBytes, loadFontkit, loadPdfLib } from '../utils/pdf-lib-lazy.js';
 import { exactMoney, minorAmountToMajor } from './billing-money.service.js';
 import type { CustomerSafeInvoice } from './billing-invoice-view.service.js';
 
@@ -11,8 +9,6 @@ const PAGE_WIDTH = 595.28;
 const PAGE_HEIGHT = 841.89;
 const MARGIN = 48;
 const BODY_BOTTOM = 76;
-const REGULAR_FONT = new URL('../../../assets/fonts/DejaVuSans.ttf', import.meta.url);
-const BOLD_FONT = new URL('../../../assets/fonts/DejaVuSans-Bold.ttf', import.meta.url);
 
 type Party = {
   legalName: string;
@@ -81,7 +77,7 @@ function displayMinor(amount: bigint, currency: string): string {
 }
 
 function drawAt(page: PDFPage, font: PDFFont, text: string, x: number, y: number, size = 10): void {
-  page.drawText(cleanText(text), { x, y, size, font, color: rgb(0.1, 0.1, 0.1) });
+  page.drawText(cleanText(text), { x, y, size, font, color: { type: 'RGB', red: 0.1, green: 0.1, blue: 0.1 } as RGB });
 }
 
 function breakWord(word: string, font: PDFFont, size: number, maxWidth: number): string[] {
@@ -176,7 +172,7 @@ function drawTableHeader(context: RenderContext): void {
     start: { x: MARGIN, y: context.y + 7 },
     end: { x: PAGE_WIDTH - MARGIN, y: context.y + 7 },
     thickness: 0.5,
-    color: rgb(0.55, 0.55, 0.55),
+    color: { type: 'RGB', red: 0.55, green: 0.55, blue: 0.55 } as RGB,
   });
 }
 
@@ -298,12 +294,13 @@ export async function generateBillingInvoicePdf(invoice: CustomerSafeInvoice): P
   }
   const issuer = snapshot(invoice.issuerSnapshot, false);
   const buyer = snapshot(invoice.buyerSnapshot, true);
+  const [{ PDFDocument }, fontkit, [regularBytes, boldBytes]] = await Promise.all([
+    loadPdfLib(),
+    loadFontkit(),
+    loadDejaVuFontBytes(),
+  ]);
   const document = await PDFDocument.create();
   document.registerFontkit(fontkit);
-  const [regularBytes, boldBytes] = await Promise.all([
-    readFile(REGULAR_FONT),
-    readFile(BOLD_FONT),
-  ]);
   const [font, bold] = await Promise.all([
     document.embedFont(regularBytes, { subset: true }),
     document.embedFont(boldBytes, { subset: true }),
