@@ -97,7 +97,7 @@ export function TeamDetailPage() {
                 onChange={(event) => inferenceAccess.mutate(event.target.checked)} />
               Allow shared inference in Nessie
             </label>
-            <p className="text-sm text-gray-600">Computer owners can assign a team Codex connection to shared agents in {team.name}. Personal plans stay private. Turning this off invalidates existing team assignments.</p>
+            <p className="text-sm text-gray-600">Computer owners can put shared agents in {team.name} on a team Codex connection, and an agent’s owner can put that agent on their own Codex plan after confirming it. Other personal plans stay private. Turning this off ends existing assignments.</p>
             {inferenceAccess.isError && <p role="alert">Could not save the setting. Try again.</p>}
           </div>
         </Card>
