@@ -197,6 +197,7 @@ describe('Security audit hardening: prototype safety, crypto, SSRF, QR, i18n, ra
       { language: 'pt-BR' },
       {
         prisma: null,
+        env: {} as never,
         source: { hello: 'Hello' },
         translate: async () => ({ hello: 'Ola' }),
       },

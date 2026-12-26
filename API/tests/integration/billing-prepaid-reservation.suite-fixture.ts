@@ -186,7 +186,7 @@ export async function seed(product = 'deepwater'): Promise<void> {
     actorIssuer: actorCredential.actorIssuer, actorAudience: actorCredential.actorAudience,
     actorKeyId: actorCredential.actorKeyId,
     actorPublicJwk: actorCredential.actorPublicJwk as Prisma.InputJsonValue,
-    checkoutReturnOrigins: [], createdByEmail: 'admin@example.com',
+    checkoutReturnOrigins: ['https://deepwater.example.com'], createdByEmail: 'admin@example.com',
   } });
   await prisma.billingLedgerRuntimeKey.create({ data: {
     id: ids.key, serviceId: ids.service,
@@ -224,7 +224,7 @@ beforeAll(async () => {
       actorIssuer: issuer, actorAudience: `${issuer}/billing/v1/effective-tariff`,
       actorKeyId: 'prepaid-test-key', actorPublicJwk: {
         ...await exportJWK(pair.publicKey), kid: 'prepaid-test-key', alg: 'RS256', use: 'sig',
-      }, checkoutReturnOrigins: [], service: {
+      }, checkoutReturnOrigins: ['https://deepwater.example.com'], service: {
         id: ids.service, identifier: product, name: product,
       },
     };
