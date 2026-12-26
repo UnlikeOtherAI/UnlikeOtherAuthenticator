@@ -16,7 +16,7 @@ import {
   signOrgContract,
 } from '../../src/services/org-contract.service.js';
 import { verifyPendingRegistrationLink } from '../../src/services/pending-registration.service.js';
-import { assertRefreshRotationPolicy } from '../../src/services/refresh-token-rotation-policy.service.js';
+import { createRefreshTokenRotationPolicyGuard } from '../../src/services/refresh-token-rotation-policy.service.js';
 import {
   registrationCookieName,
   registrationDigest,
@@ -55,48 +55,52 @@ describe('Group B Wave 3 security hardening', () => {
     vi.restoreAllMocks();
   });
 
-  it('AUTH-1: assertRefreshRotationPolicy rejects unverified 2FA sessions with INVALID_REFRESH_TOKEN when requested by ordinary refresh', async () => {
+  it('AUTH-1: createRefreshTokenRotationPolicyGuard rejects unverified 2FA sessions with INVALID_REFRESH_TOKEN when requested by ordinary refresh', async () => {
     const config = validateConfigFields(
       baseClientConfigPayload({
         domain: 'client.example.com',
         '2fa_enabled': true,
       }),
     );
-    const tx = {
-      enterpriseProductReadiness: { findUnique: vi.fn().mockResolvedValue(null) },
-      orgSsoPolicy: { findUnique: vi.fn().mockResolvedValue(null) },
+    const prisma = {
+      $executeRaw: vi.fn().mockResolvedValue(1),
+      user: {
+        findUnique: vi.fn().mockResolvedValue({
+          id: 'u-1',
+          email: 'user@example.com',
+          lifecycleStatus: 'ACTIVE',
+          accountExpiresAt: null,
+          twoFaEnabled: true,
+        }),
+      },
+      ban: { findMany: vi.fn().mockResolvedValue([]) },
+      domainSignatureSettings: { findUnique: vi.fn().mockResolvedValue(null) },
     } as never;
 
+    const guard = createRefreshTokenRotationPolicyGuard({
+      prisma,
+      validateSource: false,
+      twoFa: { config, error: 'INVALID_REFRESH_TOKEN' },
+    });
+
     await expect(
-      assertRefreshRotationPolicy(
-        tx,
-        {
-          userId: 'u-1',
-          user: { twoFaEnabled: true },
-          domain: 'client.example.com',
-          orgId: null,
-          teamId: null,
-          twoFaCompleted: false,
-          assuranceId: null,
-          twoFa: { config, error: 'INVALID_REFRESH_TOKEN' },
-        },
-      ),
+      guard({
+        userId: 'u-1',
+        domain: 'client.example.com',
+        orgId: null,
+        teamId: null,
+        twoFaCompleted: false,
+      }),
     ).rejects.toMatchObject({ statusCode: 401, message: 'INVALID_REFRESH_TOKEN' });
 
     await expect(
-      assertRefreshRotationPolicy(
-        tx,
-        {
-          userId: 'u-1',
-          user: { twoFaEnabled: true },
-          domain: 'client.example.com',
-          orgId: null,
-          teamId: null,
-          twoFaCompleted: true,
-          assuranceId: null,
-          twoFa: { config, error: 'INVALID_REFRESH_TOKEN' },
-        },
-      ),
+      guard({
+        userId: 'u-1',
+        domain: 'client.example.com',
+        orgId: null,
+        teamId: null,
+        twoFaCompleted: true,
+      }),
     ).resolves.toBeUndefined();
   });
 
@@ -223,7 +227,7 @@ describe('Group B Wave 3 security hardening', () => {
   });
 
   it('APP-1: /apps/startup ignores unauthenticated or mismatched userId/teamId and honors verified matching X-UOA-Access-Token', async () => {
-    process.env.DATABASE_URL = 'postgres://test-unused';
+    Reflect.deleteProperty(process.env, 'DATABASE_URL');
     const domain = 'app.example.com';
     const configUrl = `https://${domain}/auth-config`;
     const jwt = await signTestConfigJwt({ domain });
@@ -302,6 +306,7 @@ describe('Group B Wave 3 security hardening', () => {
     app.addHook('onRequest', async (request) => {
       request.adminDb = adminDb as never;
     });
+    process.env.DATABASE_URL = 'postgres://test-unused';
     try {
       const url = `/apps/startup?config_url=${encodeURIComponent(configUrl)}&appIdentifier=my-app&platform=web&userId=u-victim`;
 
@@ -359,11 +364,17 @@ describe('Group B Wave 3 security hardening', () => {
   });
 
   it('AUTH-1-RBAC: access-request routes warn under default mode and enforce requireOrgBackendOnly under enforce mode', async () => {
+    Reflect.deleteProperty(process.env, 'DATABASE_URL');
     const domain = 'org-access.example.com';
     const configUrl = `https://${domain}/auth-config`;
     const jwt = await signTestConfigJwt({
       domain,
       org_features: { enabled: true, backend_org_management: false },
+      access_requests: {
+        enabled: true,
+        target_org_id: 'org-1',
+        target_team_id: 'team-1',
+      },
     });
     vi.stubGlobal('fetch', vi.fn(await createTestConfigFetchHandler(jwt)));
 
@@ -371,9 +382,18 @@ describe('Group B Wave 3 security hardening', () => {
     app.addHook('onRequest', async (request) => {
       request.withTenantTx = (async (fn: (tx: unknown) => unknown) =>
         fn({
-          teamAccessRequest: { findMany: vi.fn().mockResolvedValue([]) },
+          organisation: {
+            findFirst: vi.fn().mockResolvedValue({
+              id: 'org-1',
+              domain,
+              lifecycleStatus: 'ACTIVE',
+            }),
+          },
+          team: { findFirst: vi.fn().mockResolvedValue({ id: 'team-1' }) },
+          accessRequest: { findMany: vi.fn().mockResolvedValue([]) },
         })) as never;
     });
+    process.env.DATABASE_URL = 'postgres://test-unused';
     const domainSecret = createClientId(domain, process.env.SHARED_SECRET!);
     const url = `/org/organisations/org-1/teams/team-1/access-requests?domain=${domain}&config_url=${encodeURIComponent(configUrl)}`;
     try {

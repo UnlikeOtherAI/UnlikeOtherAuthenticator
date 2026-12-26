@@ -36,7 +36,8 @@ BEGIN
     END IF;
   END LOOP;
 
-  -- Preflight: verify ownership over any SECURITY DEFINER function missing search_path.
+  -- Preflight: verify ownership over any SECURITY DEFINER function whose search_path
+  -- does not already start with pg_catalog.
   FOR fn IN
     SELECT p.oid, p.proname, p.proowner
       FROM pg_proc p
@@ -46,7 +47,7 @@ BEGIN
        AND NOT EXISTS (
          SELECT 1
            FROM unnest(COALESCE(p.proconfig, ARRAY[]::text[])) AS cfg
-          WHERE cfg LIKE 'search_path=%'
+          WHERE cfg LIKE 'search_path=pg_catalog,%'
        )
      ORDER BY p.proname, p.oid
   LOOP
@@ -130,8 +131,9 @@ BEGIN
     );
   END IF;
 
-  -- 4. Pin search_path on every SECURITY DEFINER function missing an explicit search_path
-  --    (specifically restoring billing_checkout_seat_snapshot() after CREATE OR REPLACE).
+  -- 4. Pin search_path = pg_catalog, <schema>, pg_temp on every SECURITY DEFINER function
+  --    whose search_path does not already start with pg_catalog (restoring
+  --    billing_checkout_seat_snapshot() and tightening enqueue_directory_person()).
   FOR fn IN
     SELECT p.oid
       FROM pg_proc p
@@ -141,7 +143,7 @@ BEGIN
        AND NOT EXISTS (
          SELECT 1
            FROM unnest(COALESCE(p.proconfig, ARRAY[]::text[])) AS cfg
-          WHERE cfg LIKE 'search_path=%'
+          WHERE cfg LIKE 'search_path=pg_catalog,%'
        )
      ORDER BY p.proname, p.oid
   LOOP

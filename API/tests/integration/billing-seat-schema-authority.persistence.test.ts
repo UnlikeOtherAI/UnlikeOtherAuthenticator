@@ -24,7 +24,7 @@ describe.skipIf(!process.env.DATABASE_URL)('privileged seat schema authority', (
       ORDER BY proname, oid
     `;
     expect(functions.length).toBeGreaterThanOrEqual(5);
-    const searchPathPattern = new RegExp(`^search_path=pg_catalog, ("?)${db.schema}\\1, pg_temp$`);
+    const searchPathPattern = new RegExp(`^search_path=pg_catalog, (?:("?)${db.schema}\\1, )?pg_temp$`);
     for (const fn of functions) {
       const searchPathEntry = fn.proconfig?.find((entry) => entry.startsWith('search_path='));
       expect(searchPathEntry, fn.signature).toMatch(searchPathPattern);
