@@ -92,6 +92,8 @@ type TeamDirectoryDeps = {
   policy?: ProductTeamPolicy;
   prisma?: TeamDirectoryPrisma;
   now?: () => Date;
+  /** Pre-loaded ACTIVE caller identity from the same transaction (skips duplicate user lookup). */
+  callerUser?: { email: string | null; userKey: string | null };
 };
 
 function compareTeamEntries(a: TeamEntry, b: TeamEntry): number {
@@ -127,63 +129,51 @@ export async function buildSidebarTeams(
   deps?: TeamDirectoryDeps,
 ): Promise<TeamEntry[]> {
   const prisma = deps?.prisma ?? (getPrisma() as unknown as TeamDirectoryPrisma);
-
-  const memberships = await prisma.teamMember.findMany({
-    where: {
-      userId: params.userId,
-      status: 'ACTIVE',
-      AND: [productTeamMemberWhere(params.domain)],
-      team: { lifecycleStatus: 'ACTIVE', org: { domain: params.domain, lifecycleStatus: 'ACTIVE',
-        members: { some: { userId: params.userId, status: 'ACTIVE' } } } },
-    },
-    select: {
-      teamId: true,
-      teamRole: true,
-      team: {
-        select: {
-          orgId: true,
-          name: true,
-          slug: true,
-          iconUrl: true,
-          updatedAt: true,
-          org: { select: { name: true, slug: true } },
-        },
-      },
-    },
-  });
-
   const policy = deps?.policy ?? { scope: 'client_domain' as const };
-  const crossProductMemberships = policy.scope === 'all_active_memberships'
-    ? await (deps?.crossProductPrisma ?? getAdminPrisma()).teamMember.findMany({
-        where: {
-          userId: params.userId,
-          status: 'ACTIVE',
-          AND: [productTeamMemberWhere(params.domain)],
-          team: { lifecycleStatus: 'ACTIVE', org: { lifecycleStatus: 'ACTIVE',
-            members: { some: { userId: params.userId, status: 'ACTIVE' } } } },
-        },
-        select: {
-          teamId: true,
-          teamRole: true,
-          team: {
-            select: {
-              orgId: true,
-              name: true,
-              slug: true,
-              iconUrl: true,
-              updatedAt: true,
-              org: { select: { name: true, slug: true } },
-            },
+  const allActive = policy.scope === 'all_active_memberships';
+  const directoryClient = allActive ? (deps?.crossProductPrisma ?? getAdminPrisma()) : prisma;
+
+  // Under `all_active_memberships`, the cross-product query is a strict superset of the
+  // same-domain query — run it once alongside `organisationManagedTeams` in a single wave.
+  const [memberships, managedTeams] = await Promise.all([
+    directoryClient.teamMember.findMany({
+      where: {
+        userId: params.userId,
+        status: 'ACTIVE',
+        AND: [productTeamMemberWhere(params.domain)],
+        team: {
+          lifecycleStatus: 'ACTIVE',
+          org: {
+            ...(allActive ? {} : { domain: params.domain }),
+            lifecycleStatus: 'ACTIVE',
+            members: { some: { userId: params.userId, status: 'ACTIVE' } },
           },
         },
-      })
-    : [];
-  const managedTeams=await organisationManagedTeams(
-    policy.scope==='all_active_memberships'?(deps?.crossProductPrisma??getAdminPrisma()):prisma,
-    {userId:params.userId,...(policy.scope==='all_active_memberships'?{}:{domain:params.domain})});
+      },
+      select: {
+        teamId: true,
+        teamRole: true,
+        team: {
+          select: {
+            orgId: true,
+            name: true,
+            slug: true,
+            iconUrl: true,
+            updatedAt: true,
+            org: { select: { name: true, slug: true } },
+          },
+        },
+      },
+    }),
+    organisationManagedTeams(directoryClient, {
+      userId: params.userId,
+      ...(allActive ? {} : { domain: params.domain }),
+    }),
+  ]);
+
   const directoryMemberships = [
     ...new Map(
-      [...memberships, ...crossProductMemberships,...managedTeams].map((membership) => [membership.teamId, membership]),
+      [...memberships, ...managedTeams].map((membership) => [membership.teamId, membership]),
     ).values(),
   ];
   if (directoryMemberships.length === 0) return [];
@@ -191,15 +181,24 @@ export async function buildSidebarTeams(
   // Login recency remains limited to this product's domain. Cross-product access grants a
   // team directory, not another product's session history.
   const teamIds = directoryMemberships.map((membership) => membership.teamId);
-  const loginRows = teamIds.length > 0 ? await prisma.refreshToken.groupBy({
-    by: ['teamId'],
-    where: {
+  const guestTeamIds = directoryMemberships
+    .filter((membership) => membership.teamRole === GUEST_ROLE)
+    .map((membership) => membership.teamId);
+  const [loginRows, guestInvitations] = await Promise.all([
+    prisma.refreshToken.groupBy({
+      by: ['teamId'],
+      where: {
+        userId: params.userId,
+        domain: params.domain,
+        teamId: { in: teamIds },
+      },
+      _max: { createdAt: true },
+    }),
+    latestAcceptedGuestInvitations(prisma, {
       userId: params.userId,
-      domain: params.domain,
-      teamId: { in: teamIds },
-    },
-    _max: { createdAt: true },
-  }) : [];
+      teamIds: guestTeamIds,
+    }),
+  ]);
 
   const lastLoginByTeam = new Map<string, Date>();
   for (const row of loginRows) {
@@ -207,13 +206,6 @@ export async function buildSidebarTeams(
       lastLoginByTeam.set(row.teamId, row._max.createdAt);
     }
   }
-
-  const guestInvitations = await latestAcceptedGuestInvitations(prisma, {
-    userId: params.userId,
-    teamIds: directoryMemberships
-      .filter((membership) => membership.teamRole === GUEST_ROLE)
-      .map((membership) => membership.teamId),
-  });
 
   const avatarBaseUrl = avatarImageBaseUrl();
   const entries: TeamEntry[] = directoryMemberships.map((membership) => ({
@@ -284,7 +276,7 @@ export async function buildSidebarPendingInvites(
   const prisma = deps?.prisma ?? (getPrisma() as unknown as TeamDirectoryPrisma);
   const now = deps?.now ? deps.now() : new Date();
 
-  const user = await prisma.user.findUnique({
+  const user = deps?.callerUser ?? await prisma.user.findUnique({
     where: { lifecycleStatus: 'ACTIVE', id: params.userId },
     select: { email: true, userKey: true },
   });

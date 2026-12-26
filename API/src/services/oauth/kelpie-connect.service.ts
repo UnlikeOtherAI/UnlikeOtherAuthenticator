@@ -5,8 +5,6 @@ import type { Prisma, PrismaClient } from '@prisma/client';
 import { getPublicBaseUrl } from '../../config/env.js';
 import { AppError } from '../../utils/errors.js';
 import { verifyDomainAuthToken } from '../domain-secret.service.js';
-import { assertNotBannedAtLogin } from '../ban-policy.service.js';
-import { assertEmailDomainAllowedForLogin } from '../login-domain-policy.service.js';
 import { lockSignaturePolicyForDecision } from '../signature-policy-lock.service.js';
 import { evaluateSignaturePolicy } from '../signature-policy.service.js';
 import { getAccessTokenLocalJwks, signKelpieConnectionTicket } from './access-token.service.js';
@@ -24,17 +22,15 @@ export async function authorizeKelpieAccount(
   surface: 'kelpie_connect' | 'kelpie_pair' = 'kelpie_connect',
 ): Promise<void> {
   try {
-    // Pins app revision and credential epoch against every security-policy writer.
-    await authorizePublicAccount(account, tx, surface);
-    const client = await getOAuthClient(account.clientId, tx);
-    if (client?.nativeApp?.identifier !== KELPIE_APP_ID ||
+    // Pins app revision and credential epoch against every security-policy writer,
+    // and enforces active user, 2FA, login email-domain policy, and ban checks in this tx.
+    const client = await authorizePublicAccount(account, tx, surface);
+    if (client.nativeApp?.identifier !== KELPIE_APP_ID ||
         !client.scopes.includes(requiredScope) ||
         !client.nativeApp.scopes.includes(requiredScope)) rejectKelpieConnection();
     validatePublicScopes(requiredScope, client.scopes);
     const domain = await tx.clientDomain.findUnique({ where: { domain: account.domain }, select: { status: true } });
     if (domain?.status === 'disabled') rejectKelpieConnection();
-    await assertNotBannedAtLogin(account, { prisma: tx });
-    await assertEmailDomainAllowedForLogin(account, { prisma: tx });
     await lockSignaturePolicyForDecision(tx, account.domain);
     if (!(await evaluateSignaturePolicy(account, { prisma: tx })).complete) rejectKelpieConnection();
   } catch (error) {

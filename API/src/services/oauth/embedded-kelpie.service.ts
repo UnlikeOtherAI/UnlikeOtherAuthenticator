@@ -40,9 +40,8 @@ export async function authorizeEmbeddedKelpieAccount(account: EmbeddedKelpieAuth
   const binding = { nativeApp: KELPIE_APP_ID, userId: account.sub, clientDomain: account.domain, credentialEpoch: account.tv,
     orgId: account.org_id, teamId: account.team_id, assuranceId: account.assurance_id };
   // Global profile/settings require independent original proof, including its live family and ancestors.
-  await authorizeCredentialSurface('configured_access', binding, tx);
-  const proof = await validateSessionAssurance({ ...binding, id: account.assurance_id, requirement: 'global_account_control' }, tx);
-  if (account.exp > Math.floor(proof.expiresAt.getTime() / 1000)) reject();
+  const proof = await authorizeCredentialSurface('configured_access', binding, tx);
+  if (!proof || proof.provenance !== 'independent' || account.exp > Math.floor(proof.expiresAt.getTime() / 1000)) reject();
   const [user, role, policy] = await Promise.all([
     tx.user.findUnique({ where: { id: account.sub }, select: { lifecycleStatus: true, accountExpiresAt: true, twoFaEnabled: true } }),
     tx.domainRole.findUnique({ where: { domain_userId: { domain: account.domain, userId: account.sub } }, select: { role: true } }),
@@ -51,8 +50,10 @@ export async function authorizeEmbeddedKelpieAccount(account: EmbeddedKelpieAuth
   if (!user || !isActiveUser(user) || !role || !isTwoFaAuthenticationSufficient({ policy, twoFaEnabled: user.twoFaEnabled,
     twoFaCompleted: proof.mfaSource === 'uoa_totp' })) reject();
   const login = { userId: account.sub, domain: account.domain, orgId: account.org_id, teamId: account.team_id };
-  await assertNotBannedAtLogin(login, { prisma: tx });
-  await assertEmailDomainAllowedForLogin(login, { prisma: tx });
+  await Promise.all([
+    assertNotBannedAtLogin(login, { prisma: tx }),
+    assertEmailDomainAllowedForLogin(login, { prisma: tx }),
+  ]);
   await lockSignaturePolicyForDecision(tx, account.domain);
   if (!(await evaluateSignaturePolicy({ userId: account.sub, domain: account.domain }, { prisma: tx })).complete) reject();
   return proof;

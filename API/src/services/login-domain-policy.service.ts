@@ -45,45 +45,46 @@ export async function assertEmailDomainAllowedForLogin(
 
   const loginDomain = normalizeDomain(params.domain);
 
-  const user = await prisma.user.findUnique({
-    where: { lifecycleStatus: 'ACTIVE', id: params.userId },
-    select: {
-      email: true,
-      domainRoles: {
-        where: { domain: loginDomain },
-        select: { role: true },
-      },
-      orgMembers: {
-        where: {
-          OR: [
-            { org: { domain: loginDomain } },
-            ...(params.orgId ? [{ orgId: params.orgId, status: 'ACTIVE' as const }] : []),
-          ],
+  const [user, clientDomain] = await Promise.all([
+    prisma.user.findUnique({
+      where: { lifecycleStatus: 'ACTIVE', id: params.userId },
+      select: {
+        email: true,
+        domainRoles: {
+          where: { domain: loginDomain },
+          select: { role: true },
         },
-        select: { org: { select: { allowedEmailDomains: true, allowedEmails: true } } },
-      },
-      teamMembers: {
-        where: {
-          OR: [
-            { team: { org: { domain: loginDomain } } },
-            ...(params.teamId ? [{ teamId: params.teamId, status: 'ACTIVE' as const }] : []),
-          ],
+        orgMembers: {
+          where: {
+            OR: [
+              { org: { domain: loginDomain } },
+              ...(params.orgId ? [{ orgId: params.orgId, status: 'ACTIVE' as const }] : []),
+            ],
+          },
+          select: { org: { select: { allowedEmailDomains: true, allowedEmails: true } } },
         },
-        select: { team: { select: { allowedEmailDomains: true, allowedEmails: true } } },
+        teamMembers: {
+          where: {
+            OR: [
+              { team: { org: { domain: loginDomain } } },
+              ...(params.teamId ? [{ teamId: params.teamId, status: 'ACTIVE' as const }] : []),
+            ],
+          },
+          select: { team: { select: { allowedEmailDomains: true, allowedEmails: true } } },
+        },
       },
-    },
-  });
+    }),
+    prisma.clientDomain.findUnique({
+      where: { domain: loginDomain },
+      select: { allowedEmailDomains: true, allowedEmails: true },
+    }),
+  ]);
 
   // Defensive: a finalized login always has a real user. Nothing to enforce if it vanished.
   if (!user) return;
 
   // SUPERUSER on the login domain bypasses every restriction.
   if ((user.domainRoles ?? []).some((role) => role.role === 'SUPERUSER')) return;
-
-  const clientDomain = await prisma.clientDomain.findUnique({
-    where: { domain: loginDomain },
-    select: { allowedEmailDomains: true, allowedEmails: true },
-  });
 
   const restrictionLists: ScopeRestriction[] = [
     {

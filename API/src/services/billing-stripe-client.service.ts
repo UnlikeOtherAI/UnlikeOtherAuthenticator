@@ -7,7 +7,11 @@ import { AppError } from '../utils/errors.js';
 import { getStripeConstructor } from '../utils/stripe-lazy.js';
 
 const cachedClients = new Map<string, Stripe>();
+const clientCacheKeys = new WeakMap<object, string>();
 const expectedAccounts = new WeakMap<object, { accountId: string; livemode: boolean }>();
+const STRIPE_ACCOUNT_CONTEXT_TTL_MS = 5 * 60 * 1000;
+const cachedAccountContexts = new Map<string, { value: StripeAccountContext; expiresAt: number }>();
+const inFlightAccountContexts = new Map<string, Promise<StripeAccountContext>>();
 
 export const STRIPE_BILLING_API_VERSION = '2026-06-24.dahlia' as const;
 
@@ -41,6 +45,7 @@ function runtime(key: string, webhookSecret: string, expectedAccountId?: string)
     client = new StripeClient(key, { apiVersion: STRIPE_BILLING_API_VERSION,
       maxNetworkRetries: 2, timeout: 20_000 });
     cachedClients.set(cacheKey, client);
+    clientCacheKeys.set(client, cacheKey);
   }
   if (expectedAccountId) expectedAccounts.set(client, { accountId: expectedAccountId, livemode: stripeSecretKeyLivemode(key) });
   return { client, webhookSecret, livemode: stripeSecretKeyLivemode(key) };
@@ -123,10 +128,10 @@ export function requireStripeWebhookConfigured(): {
   return runtime(env.STRIPE_SECRET_KEY, env.STRIPE_WEBHOOK_SECRET);
 }
 
-export async function resolveStripeAccountContext(
+async function resolveStripeAccountContextUncached(
   stripe: Pick<Stripe, 'accounts'>,
   livemode: boolean,
-  prisma: Pick<PrismaClient, 'billingStripeAccount'> = getAdminPrisma(),
+  prisma: Pick<PrismaClient, 'billingStripeAccount'>,
 ): Promise<StripeAccountContext> {
   const remote = await stripe.accounts.retrieveCurrent().catch((error: unknown) => {
     const StripeClient = getStripeConstructor();
@@ -162,6 +167,45 @@ export async function resolveStripeAccountContext(
   });
 }
 
+export async function resolveStripeAccountContext(
+  stripe: Pick<Stripe, 'accounts'>,
+  livemode: boolean,
+  prisma: Pick<PrismaClient, 'billingStripeAccount'> = getAdminPrisma(),
+): Promise<StripeAccountContext> {
+  // Cache resolved Stripe account projection per managed runtime client (never for
+  // injected test mocks and never caching errors) to avoid a live HTTPS call + upsert
+  // on every billing request.
+  const managedKey = clientCacheKeys.get(stripe);
+  if (!managedKey) {
+    return resolveStripeAccountContextUncached(stripe, livemode, prisma);
+  }
+  const cacheKey = `${managedKey}\0${livemode ? '1' : '0'}`;
+  const now = Date.now();
+  const cached = cachedAccountContexts.get(cacheKey);
+  if (cached && cached.expiresAt > now) {
+    return cached.value;
+  }
+  const inFlight = inFlightAccountContexts.get(cacheKey);
+  if (inFlight) return inFlight;
+
+  const pending = resolveStripeAccountContextUncached(stripe, livemode, prisma).then(
+    (resolved) => {
+      cachedAccountContexts.set(cacheKey, {
+        value: resolved,
+        expiresAt: Date.now() + STRIPE_ACCOUNT_CONTEXT_TTL_MS,
+      });
+      inFlightAccountContexts.delete(cacheKey);
+      return resolved;
+    },
+    (error) => {
+      inFlightAccountContexts.delete(cacheKey);
+      throw error;
+    },
+  );
+  inFlightAccountContexts.set(cacheKey, pending);
+  return pending;
+}
+
 export function assertStripeObjectLivemode(value: unknown, expected: boolean): void {
   if (
     value === null ||
@@ -176,4 +220,6 @@ export function assertStripeObjectLivemode(value: unknown, expected: boolean): v
 
 export function resetStripeClientCache(): void {
   cachedClients.clear();
+  cachedAccountContexts.clear();
+  inFlightAccountContexts.clear();
 }

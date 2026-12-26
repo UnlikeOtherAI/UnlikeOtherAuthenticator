@@ -44,22 +44,32 @@ function denied(): never { throw new AppError('FORBIDDEN', 403, 'INDEPENDENT_REA
 
 /** Invoke only after the artifact's signature/purpose/browser binding has been verified. */
 export async function authorizeCredentialSurface(surface: CredentialSurface, input: CredentialAuthorityInput, db: Db) {
-  await assertProductParticipation(db, input.userId, input.clientDomain, input.nativeApp);
   const rule = credentialRouteRegistry[surface]; if (!rule) denied();
   const familySource = Boolean(input.assuranceId || input.assuranceReference);
   if ((familySource && input.authenticationEvidenceId) || (familySource && rule.source === 'evidence') ||
-    (input.authenticationEvidenceId && rule.source === 'session')) denied();
+    (input.authenticationEvidenceId && rule.source === 'session')) {
+    await assertProductParticipation(db, input.userId, input.clientDomain, input.nativeApp);
+    denied();
+  }
   let source: { id: string; method: string; provenance: string; expiresAt: Date; orgId: string | null; teamId: string | null;
-    connectionId: string | null; amr: string[] } | null = null;
+    connectionId: string | null; amr: string[]; mfaSource?: string | null } | null = null;
+  let validatedSessionAssurance: Awaited<ReturnType<typeof requireProductAssurance>> = null;
   if (input.authenticationEvidenceId) {
-    const proof = await requireAuthenticationEvidence({ id: input.authenticationEvidenceId, userId: input.userId,
-      clientDomain: input.clientDomain, credentialEpoch: input.credentialEpoch, allowConsumed: input.allowConsumedEvidence }, db);
+    const [, proof] = await Promise.all([
+      assertProductParticipation(db, input.userId, input.clientDomain, input.nativeApp),
+      requireAuthenticationEvidence({ id: input.authenticationEvidenceId, userId: input.userId,
+        clientDomain: input.clientDomain, credentialEpoch: input.credentialEpoch, allowConsumed: input.allowConsumedEvidence }, db),
+    ]);
     if (proof.purpose !== 'authorize' || (input.method && input.method !== proof.method)) denied();
     source = proof;
   } else {
-    const proof = await requireProductAssurance({ id: input.assuranceId, reference: input.assuranceReference,
-      userId: input.userId, clientDomain: input.clientDomain, credentialEpoch: input.credentialEpoch,
-      orgId: input.orgId, teamId: input.teamId }, db);
+    const [, proof] = await Promise.all([
+      assertProductParticipation(db, input.userId, input.clientDomain, input.nativeApp),
+      requireProductAssurance({ id: input.assuranceId, reference: input.assuranceReference,
+        userId: input.userId, clientDomain: input.clientDomain, credentialEpoch: input.credentialEpoch,
+        orgId: input.orgId, teamId: input.teamId }, db),
+    ]);
+    validatedSessionAssurance = proof;
     if (proof) source = { ...proof, provenance: proof.method };
   }
   if (!source && ['sso', 'sso_recovery', 'recovery'].includes(input.method ?? '')) denied();
@@ -72,7 +82,8 @@ export async function authorizeCredentialSurface(surface: CredentialSurface, inp
   if (rule.authority === 'org' && !input.orgId) denied();
   if (input.orgId && rule.authority !== 'global') await assertOrgAccessPolicy({ userId: input.userId,
     domain: input.clientDomain, orgId: input.orgId, assuranceId: input.assuranceId ?? (input.assuranceReference ? source?.id : undefined),
-    authenticationEvidenceId: input.authenticationEvidenceId, allowConsumedEvidence: input.allowConsumedEvidence }, db);
+    authenticationEvidenceId: input.authenticationEvidenceId, allowConsumedEvidence: input.allowConsumedEvidence,
+    prevalidatedAssurance: validatedSessionAssurance }, db);
   return source;
 }
 

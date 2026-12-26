@@ -44,7 +44,7 @@ export async function verifyPublicAccountToken(authorization: string | undefined
 export async function authorizePublicAccount(
   account: Awaited<ReturnType<typeof verifyPublicAccountToken>>, prisma: Prisma.TransactionClient,
   surface: 'public_access' | 'kelpie_connect' | 'kelpie_pair' = 'public_access',
-): Promise<void> {
+) {
   await lockProductTeamPolicyShared(prisma);
   const client = await getOAuthClient(account.clientId, prisma);
   if (!client) throw new AppError('UNAUTHORIZED', 401, 'AUTHENTICATION_FAILED');
@@ -53,19 +53,24 @@ export async function authorizePublicAccount(
   await authorizeCredentialSurface(surface, { userId: account.userId, clientDomain: account.domain, nativeApp: client.nativeApp?.identifier,
     credentialEpoch: account.credentialEpoch, assuranceId: account.assuranceId,
     authenticationEvidenceId: account.authenticationEvidenceId, allowConsumedEvidence: true, artifact: account.artifact }, prisma);
-  const user = await prisma.user.findUnique({ where: { id: account.userId }, select: { lifecycleStatus: true, accountExpiresAt: true, twoFaEnabled: true } });
-  const policy = await resolveTwoFaPolicy({ config: account.config, userId: account.userId }, { prisma });
+  const [user, policy] = await Promise.all([
+    prisma.user.findUnique({ where: { id: account.userId }, select: { lifecycleStatus: true, accountExpiresAt: true, twoFaEnabled: true } }),
+    resolveTwoFaPolicy({ config: account.config, userId: account.userId }, { prisma }),
+  ]);
   if (!user || !isActiveUser(user) || !isTwoFaAuthenticationSufficient({ policy, twoFaEnabled: user.twoFaEnabled, twoFaCompleted: account.twoFaCompleted })) {
     throw new AppError('UNAUTHORIZED', 401, 'AUTHENTICATION_FAILED');
   }
   try {
     const db = prisma as unknown as PrismaClient;
-    await assertEmailDomainAllowedForLogin({ userId: account.userId, domain: account.domain }, { prisma: db });
-    await assertNotBannedAtLogin({ userId: account.userId, domain: account.domain, ip: null }, { prisma: db });
+    await Promise.all([
+      assertEmailDomainAllowedForLogin({ userId: account.userId, domain: account.domain }, { prisma: db }),
+      assertNotBannedAtLogin({ userId: account.userId, domain: account.domain, ip: null }, { prisma: db }),
+    ]);
   } catch (error) {
     if (error instanceof AppError && error.statusCode === 403) {
       throw new AppError('UNAUTHORIZED', 401, 'AUTHENTICATION_FAILED');
     }
     throw error;
   }
+  return client;
 }

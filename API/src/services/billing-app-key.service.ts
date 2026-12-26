@@ -48,6 +48,24 @@ type BillingAppKeyPrisma = Pick<
   'billingService' | 'billingAppKey' | 'adminAuditLog' | '$transaction'
 >;
 
+const LAST_USED_TOUCH_INTERVAL_MS = 60_000;
+const MAX_LAST_USED_CACHE_ENTRIES = 1024;
+const lastUsedTouchedAt = new Map<string, number>();
+
+function shouldTouchLastUsedAt(keyId: string, nowMs: number, force: boolean): boolean {
+  if (force) return true;
+  const previous = lastUsedTouchedAt.get(keyId);
+  if (previous !== undefined && nowMs - previous < LAST_USED_TOUCH_INTERVAL_MS) {
+    return false;
+  }
+  if (lastUsedTouchedAt.size >= MAX_LAST_USED_CACHE_ENTRIES) {
+    const oldestKey = lastUsedTouchedAt.keys().next().value;
+    if (oldestKey !== undefined) lastUsedTouchedAt.delete(oldestKey);
+  }
+  lastUsedTouchedAt.set(keyId, nowMs);
+  return true;
+}
+
 const recordSelect = {
   id: true,
   serviceId: true,
@@ -249,6 +267,7 @@ export async function revokeBillingAppKey(
         where: { id: key.id },
         data: { revokedAt: new Date() },
       });
+      lastUsedTouchedAt.delete(key.id);
     }
     await tx.adminAuditLog.create({
       data: {
@@ -298,13 +317,16 @@ export async function verifyBillingAppKey(
   }
 
   if (deps?.touchLastUsedAt ?? deps?.prisma === undefined) {
-    try {
-      await prisma.billingAppKey.update({
-        where: { id: row.id },
-        data: { lastUsedAt: now },
-      });
-    } catch {
-      // Credential validity is authoritative; a telemetry touch is not.
+    const forceTouch = deps?.touchLastUsedAt === true || deps?.now !== undefined;
+    if (shouldTouchLastUsedAt(row.id, now.getTime(), forceTouch)) {
+      try {
+        await prisma.billingAppKey.update({
+          where: { id: row.id },
+          data: { lastUsedAt: now },
+        });
+      } catch {
+        // Credential validity is authoritative; a telemetry touch is not.
+      }
     }
   }
 

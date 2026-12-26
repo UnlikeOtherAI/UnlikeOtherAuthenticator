@@ -129,7 +129,9 @@ export async function verifyDomainAuthToken(
   const clientHash = assertClientHash(params.token);
   const row = await prismaClient(deps).clientDomain.findUnique({
     where: { domain },
-    include: {
+    select: {
+      id: true,
+      status: true,
       secrets: { where: { active: true }, select: { secretDigest: true, hashPrefix: true } },
     },
   });

@@ -42,20 +42,30 @@ export async function assertEntityAccess(
   params: { userId?: string; orgId?: string | null; teamId?: string | null },
   prisma: LifecyclePrisma,
 ): Promise<void> {
-  if (params.userId) {
-    const user = await prisma.user.findUnique({ where: { id: params.userId }, select: { lifecycleStatus: true, accountExpiresAt: true } });
-    if (!isActiveUser(user)) deny();
-  }
-  let orgId = params.orgId;
+  const [user, team, org] = await Promise.all([
+    params.userId
+      ? prisma.user.findUnique({ where: { id: params.userId }, select: { lifecycleStatus: true, accountExpiresAt: true } })
+      : Promise.resolve(null),
+    params.teamId
+      ? prisma.team.findUnique({ where: { id: params.teamId }, select: { lifecycleStatus: true, orgId: true, org: { select: { lifecycleStatus: true } } } })
+      : Promise.resolve(null),
+    params.orgId && !params.teamId
+      ? prisma.organisation.findUnique({ where: { id: params.orgId }, select: { lifecycleStatus: true } })
+      : Promise.resolve(null),
+  ]);
+  if (params.userId && !isActiveUser(user)) deny();
   if (params.teamId) {
-    const team = await prisma.team.findUnique({ where: { id: params.teamId }, select: { lifecycleStatus: true, orgId: true } });
-    if (!team || !isActiveLifecycle(team.lifecycleStatus) || (orgId && orgId !== team.orgId)) deny();
-    orgId = team.orgId;
+    if (!team || !isActiveLifecycle(team.lifecycleStatus) || (params.orgId && params.orgId !== team.orgId)) deny();
+    const teamOrg = (team as { org?: { lifecycleStatus?: string } }).org;
+    if (teamOrg) {
+      if (!isActiveLifecycle(teamOrg.lifecycleStatus)) deny();
+    } else {
+      const resolvedOrg = await prisma.organisation.findUnique({ where: { id: team.orgId }, select: { lifecycleStatus: true } });
+      if (!resolvedOrg || !isActiveLifecycle(resolvedOrg.lifecycleStatus)) deny();
+    }
+    return;
   }
-  if (orgId) {
-    const org = await prisma.organisation.findUnique({ where: { id: orgId }, select: { lifecycleStatus: true } });
-    if (!org || !isActiveLifecycle(org.lifecycleStatus)) deny();
-  }
+  if (params.orgId && (!org || !isActiveLifecycle(org.lifecycleStatus))) deny();
 }
 
 function deny(): never { throw new AppError('FORBIDDEN', 403, 'ACCESS_DENIED'); }

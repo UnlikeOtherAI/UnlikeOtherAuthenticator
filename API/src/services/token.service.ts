@@ -21,6 +21,7 @@ import type { ClientConfig } from './config.service.js';
 import {
   getActiveClientOrgContext,
   getUserOrgContext,
+  type OrgContext,
 } from './org-context.service.js';
 import { buildFirstLoginBlock, type FirstLoginBlock } from './first-login.service.js';
 import {
@@ -119,6 +120,8 @@ export async function issueTokenPairForUser(
     active?: ActiveTeam | null;
     authenticationEvidenceId?: string;
     twoFaCompleted?: boolean;
+    /** Pre-resolved exact org context from the same transaction (skips duplicate lookup on refresh). */
+    preResolvedOrgContext?: { orgId: string; context: OrgContext | null };
   },
   deps?: TokenIssuerDeps,
 ): Promise<IssuedTokenPair> {
@@ -146,40 +149,38 @@ export async function issueTokenPairForUser(
   const expiresInSeconds = Math.floor(Math.min(accessTokenExpiresInSeconds(ttl), assuranceExpiresAt === undefined ? Infinity :
     Math.floor(Date.parse(assuranceExpiresAt) / 1000) - nowSeconds));
   if (!Number.isFinite(expiresInSeconds) || expiresInSeconds <= 0) throw new AppError('UNAUTHORIZED', 401, 'INVALID_SESSION_ASSURANCE');
-  const domainRole = await ensureDomainRoleForUser({ prisma, domain: params.config.domain,
-    userId: params.userId, allowBootstrap: globalAccountControl });
-  const role = globalAccountControl && (
-    domainRole.role === 'SUPERUSER' ||
-    (await isPlatformSuperuser({ userId: params.userId, prisma: deps?.adminPrisma ?? prisma, env }))
-    ) ? 'superuser'
-      : 'user';
   const accessTokenContext = resolveAccessTokenContext({
-    domain: params.config.domain,
-    env,
-    clientId: params.clientId,
-    sharedSecret,
+    domain: params.config.domain, env, clientId: params.clientId, sharedSecret,
   });
   const accessTokenClientId = accessTokenContext.relyingPartyToken
     ? params.clientDomainId ?? normalizeDomain(params.config.domain)
     : accessTokenContext.clientId;
   const boundOrgId = params.active?.orgId ?? assuranceOrgId;
-  const activeOrgContext = boundOrgId
-    ? await getActiveClientOrgContext(
-        {
-          userId: params.userId,
-          domain: params.config.domain,
-          orgId: boundOrgId,
-          assuranceId,
-          groupsEnabled: params.config.org_features?.groups_enabled,
-        },
-        {
-          crossProductPrisma: deps?.adminPrisma ?? prisma,
-          env,
-          policyPrisma: deps?.adminPrisma ?? prisma,
-          prisma,
-        },
-      )
-    : null;
+  const teamInterface = params.config.login_flow?.team_interface;
+  const settle = <T>(p: Promise<T>) =>
+    p.then((value) => ({ ok: true as const, value }), (error: unknown) => ({ ok: false as const, error }));
+  const [domainRoleRes, activeOrgRes, entryTeamRes] = await Promise.all([
+    settle(ensureDomainRoleForUser({ prisma, domain: params.config.domain,
+      userId: params.userId, allowBootstrap: globalAccountControl })),
+    boundOrgId
+      ? (params.preResolvedOrgContext?.orgId === boundOrgId
+          ? Promise.resolve({ ok: true as const, value: params.preResolvedOrgContext.context })
+          : settle(getActiveClientOrgContext(
+              { userId: params.userId, domain: params.config.domain, orgId: boundOrgId, assuranceId,
+                groupsEnabled: params.config.org_features?.groups_enabled },
+              { crossProductPrisma: deps?.adminPrisma ?? prisma, env, policyPrisma: deps?.adminPrisma ?? prisma, prisma },
+            )))
+      : Promise.resolve({ ok: true as const, value: null }),
+    settle(assertEntryTeam(params.config, params.active ?? null, deps?.adminPrisma ?? prisma, 'INVALID_REFRESH_TOKEN')),
+  ]);
+  if (!domainRoleRes.ok) throw domainRoleRes.error;
+  const domainRole = domainRoleRes.value;
+  const role = globalAccountControl && (
+    domainRole.role === 'SUPERUSER' ||
+    (await isPlatformSuperuser({ userId: params.userId, prisma: deps?.adminPrisma ?? prisma, env }))
+  ) ? 'superuser' : 'user';
+  if (!activeOrgRes.ok) throw activeOrgRes.error;
+  const activeOrgContext = activeOrgRes.value;
   if (
     params.active &&
     (activeOrgContext?.org_id !== params.active.orgId ||
@@ -190,9 +191,7 @@ export async function issueTokenPairForUser(
     // memberships must still hold at the signing boundary.
     throw new AppError('UNAUTHORIZED', 401, 'AUTHENTICATION_FAILED');
   }
-
-  const teamInterface = params.config.login_flow?.team_interface;
-  await assertEntryTeam(params.config, params.active ?? null, deps?.adminPrisma ?? prisma, 'INVALID_REFRESH_TOKEN');
+  if (!entryTeamRes.ok) throw entryTeamRes.error;
 
   const org =
     activeOrgContext ??
@@ -443,6 +442,7 @@ export async function exchangeRefreshTokenForTokens(
       }
     }
     let active: ActiveTeam | null = null;
+    let preResolvedOrgContext: { orgId: string; context: OrgContext | null } | undefined;
     if (storedScopePresent) {
       if (!rotatedRefreshToken.orgId || !rotatedRefreshToken.teamId) {
         throw new AppError('UNAUTHORIZED', 401, 'INVALID_REFRESH_TOKEN');
@@ -467,6 +467,7 @@ export async function exchangeRefreshTokenForTokens(
         throw new AppError('UNAUTHORIZED', 401, 'INVALID_REFRESH_TOKEN');
       }
       active = { orgId: rotatedRefreshToken.orgId, teamId: rotatedRefreshToken.teamId };
+      preResolvedOrgContext = { orgId: rotatedRefreshToken.orgId, context: orgContext };
     }
 
     const accessTtl = resolveAccessTokenTtl(params.config, getEnv().ACCESS_TOKEN_TTL);
@@ -481,6 +482,7 @@ export async function exchangeRefreshTokenForTokens(
         refreshTokenExpiresInSeconds: rotatedRefreshToken.expiresInSeconds,
         active,
         twoFaCompleted: rotatedRefreshToken.twoFaCompleted,
+        preResolvedOrgContext,
       },
       {
         ...deps,
