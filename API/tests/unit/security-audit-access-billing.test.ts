@@ -338,10 +338,22 @@ describe('Security audit hardening: RBAC, billing, signatures, facebook proof, H
       },
     };
     const prisma = {
-      user: { findFirst: vi.fn().mockResolvedValue({ id: 'usr-owner' }) },
+      user: {
+        findFirst: vi.fn().mockResolvedValue({ id: 'usr-owner' }),
+        findUnique: vi.fn().mockResolvedValue({ id: 'usr-owner', name: 'Owner' }),
+      },
       organisation: { findUnique: vi.fn().mockResolvedValue({ id: 'org-1', lifecycleStatus: 'ACTIVE' }) },
-      orgMember: { findUnique: vi.fn().mockResolvedValue({ status: 'ACTIVE', role: 'owner' }) },
-      team: { findUnique: vi.fn().mockResolvedValue({ id: 'team-1', orgId: 'org-1', lifecycleStatus: 'ACTIVE' }) },
+      orgMember: {
+        findUnique: vi.fn().mockResolvedValue({
+          status: 'ACTIVE',
+          role: 'owner',
+          org: { ownerId: 'usr-owner', lifecycleStatus: 'ACTIVE' },
+        }),
+      },
+      team: {
+        findUnique: vi.fn().mockResolvedValue({ id: 'team-1', orgId: 'org-1', lifecycleStatus: 'ACTIVE' }),
+        findFirst: vi.fn().mockResolvedValue({ id: 'team-1' }),
+      },
       teamMember: { findUnique: vi.fn().mockResolvedValue({ status: 'ACTIVE', teamRole: 'admin' }) },
       enterpriseProductReadiness: { findUnique: vi.fn().mockResolvedValue(null) },
       orgSsoPolicy: { findUnique: vi.fn().mockResolvedValue(null) },
