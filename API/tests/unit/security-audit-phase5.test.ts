@@ -8,7 +8,7 @@ import {
   reserveAttempt,
 } from '../../src/middleware/rate-limiter.js';
 import { requireSameOriginBrowserRequest } from '../../src/middleware/same-origin-browser.js';
-import { orgTeamEndpoints } from '../../src/routes/root/schema.org.js';
+import { orgEndpoints } from '../../src/routes/root/schema.org.js';
 import { renderAuthEntrypointHtml } from '../../src/services/auth-ui.service.js';
 import { matchesRule } from '../../src/services/ban-policy.service.js';
 import { applyRecurringAddonWebhook } from '../../src/services/billing-recurring-addon-webhook-apply.service.js';
@@ -220,7 +220,7 @@ describe('Phase 5 adversarial review hardening', () => {
     );
     expect(translations).toEqual({ hello: 'translated:de-CH-x-phonebk' });
 
-    const putTeamMember = orgTeamEndpoints.find(
+    const putTeamMember = orgEndpoints.find(
       (ep) =>
         ep.method === 'PUT' &&
         ep.path === '/org/organisations/:orgId/teams/:teamId/members/:userId',
