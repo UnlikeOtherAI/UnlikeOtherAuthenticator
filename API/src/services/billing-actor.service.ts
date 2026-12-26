@@ -85,17 +85,6 @@ export async function verifyBillingActor(
       select: { id: true },
     });
     if (!user) throw new AppError('FORBIDDEN', 403, 'BILLING_SUBJECT_NOT_ENTITLED');
-  } else if (actor.agent_grant === undefined) {
-    // Enforce live credential epoch and active account standing on team-scoped actors too
-    // so revoked sessions cannot replay assertions against endpoints without an extra tv check.
-    const userDb = deps?.prisma ?? (getEnv().DATABASE_URL ? getAdminPrisma() : undefined);
-    if (userDb && typeof (userDb as { user?: { findFirst?: unknown } }).user?.findFirst === 'function') {
-      const user = await userDb.user.findFirst({
-        where: { ...activeAuthorityUserWhere(), id: actor.sub, tokenVersion: actor.tv },
-        select: { id: true },
-      });
-      if (!user) throw new AppError('UNAUTHORIZED', 401, 'INVALID_BILLING_ACTOR');
-    }
   }
 
   // Audience is checked after the signature so an unauthenticated caller learns
@@ -190,6 +179,18 @@ export async function verifyBillingActor(
         orgId: actor.organisation_id,
         teamId: custodyTeam,
       }, deps?.prisma);
+      if (actor.team_id !== null) {
+        // Enforce live credential epoch and active account standing on team-scoped actors after
+        // assurance verification so revoked sessions cannot replay assertions without an extra tv check.
+        const userDb = deps?.prisma ?? (getEnv().DATABASE_URL ? getAdminPrisma() : undefined);
+        if (userDb && typeof (userDb as { user?: { findFirst?: unknown } }).user?.findFirst === 'function') {
+          const user = await userDb.user.findFirst({
+            where: { ...activeAuthorityUserWhere(), id: actor.sub, tokenVersion: actor.tv },
+            select: { id: true },
+          });
+          if (!user) throw new AppError('FORBIDDEN', 403, 'BILLING_SUBJECT_NOT_ENTITLED');
+        }
+      }
     }
   }
   return actor;

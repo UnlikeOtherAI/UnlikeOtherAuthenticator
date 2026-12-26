@@ -43,8 +43,15 @@ export function registerRegistrationWebSocket(app: FastifyInstance): void {
       // Reserve slot atomically in preHandler so concurrent upgrades cannot race past 256 / 2-per-id.
       const release = reserveSlot(id);
       reservedSlots.set(request, { id, release });
-      if (typeof request.raw?.once === 'function') {
-        request.raw.once('close', release);
+      const closeTarget = request.raw?.socket ?? request.raw;
+      if (typeof closeTarget?.once === 'function') {
+        closeTarget.once('close', () => {
+          const pending = reservedSlots.get(request);
+          if (pending) {
+            reservedSlots.delete(request);
+            pending.release();
+          }
+        });
       }
     }],
   }, (socket, request) => {
@@ -53,9 +60,6 @@ export function registerRegistrationWebSocket(app: FastifyInstance): void {
     const reserved = reservedSlots.get(request);
     reservedSlots.delete(request);
     const releaseSlot = reserved?.release ?? reserveSlot(id);
-    if (typeof request.raw?.off === 'function') {
-      request.raw.off('close', releaseSlot);
-    }
     let checking = false;
     let recheck = false;
     let closed = false;

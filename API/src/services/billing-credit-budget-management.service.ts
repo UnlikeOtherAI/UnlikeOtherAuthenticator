@@ -235,36 +235,6 @@ export async function putCreditBudget(auth: Auth, input: BillingCreditBudgetWrit
   return prisma.$transaction(async (tx) => {
     await lockBudgetOrganisation(tx, auth.request.organisationId);
     const role = await lockLiveManager(tx, auth, actor);
-    await authorizeBillingCustomerAction(
-      {
-        credential: auth.credential,
-        organisationId: auth.request.organisationId,
-        teamId: input.scope_type === 'organization' ? null : auth.request.teamId,
-        userId: auth.request.userId,
-        authorityScope:
-          input.scope_type === 'organization'
-            ? BillingAssignmentScope.ORGANISATION
-            : BillingAssignmentScope.TEAM,
-        operation: BILLING_CUSTOMER_ACTION.CREDIT_BUDGET_WRITE,
-        actor,
-        request: {
-          product: input.product,
-          organization_id: input.organization_id,
-          team_id: input.team_id,
-          scope_type: input.scope_type,
-          scope_id: input.scope_id,
-          period: input.period,
-          mode: input.mode,
-          limit_credits: input.limit_credits,
-          warn_threshold_percent: input.warn_threshold_percent,
-          block_humans_when_over: input.block_humans_when_over,
-          degrade_model: input.degrade_model,
-          degrade_provider: input.degrade_provider,
-          expected_version: input.expected_version ?? null,
-        },
-      },
-      { prisma: tx },
-    );
     const manager = isBillingManager({
       scope: input.scope_type === 'organization'
         ? BillingAssignmentScope.ORGANISATION : BillingAssignmentScope.TEAM,
@@ -302,6 +272,37 @@ export async function putCreditBudget(auth: Auth, input: BillingCreditBudgetWrit
           (existing.limitMicrocredits !== null && (limit === null || limit > existing.limitMicrocredits))))) {
         throw new AppError('FORBIDDEN', 403, 'BUDGET_RUN_OWNER_REQUIRED');
       }
+    } else {
+      await authorizeBillingCustomerAction(
+        {
+          credential: auth.credential,
+          organisationId: auth.request.organisationId,
+          teamId: input.scope_type === 'organization' ? null : auth.request.teamId,
+          userId: auth.request.userId,
+          authorityScope:
+            input.scope_type === 'organization'
+              ? BillingAssignmentScope.ORGANISATION
+              : BillingAssignmentScope.TEAM,
+          operation: BILLING_CUSTOMER_ACTION.CREDIT_BUDGET_WRITE,
+          actor,
+          request: {
+            product: input.product,
+            organization_id: input.organization_id,
+            team_id: input.team_id,
+            scope_type: input.scope_type,
+            scope_id: input.scope_id,
+            period: input.period,
+            mode: input.mode,
+            limit_credits: input.limit_credits,
+            warn_threshold_percent: input.warn_threshold_percent,
+            block_humans_when_over: input.block_humans_when_over,
+            degrade_model: input.degrade_model,
+            degrade_provider: input.degrade_provider,
+            expected_version: input.expected_version ?? null,
+          },
+        },
+        { prisma: tx },
+      );
     }
     if (existing && input.expected_version !== existing.version) {
       throw new AppError('BAD_REQUEST', 409, 'BUDGET_VERSION_CONFLICT');

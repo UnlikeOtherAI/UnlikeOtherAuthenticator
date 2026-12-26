@@ -10,7 +10,13 @@ const HOUR_MS = 60 * MINUTE_MS;
 type RateLimiter = ReturnType<typeof createRateLimiter>;
 
 function getRequestIp(request: FastifyRequest): string {
-  return request.ip || 'unknown';
+  try {
+    return request.ip || 'unknown';
+  } catch {
+    // Synthetic WebSocket upgrades (e.g. injectWS) lack a TCP socket remoteAddress,
+    // which causes proxy-addr under trustProxy to throw when resolving request.ip.
+    return request.raw?.socket?.remoteAddress || 'unknown';
+  }
 }
 
 function normalizePart(value: unknown): string {
