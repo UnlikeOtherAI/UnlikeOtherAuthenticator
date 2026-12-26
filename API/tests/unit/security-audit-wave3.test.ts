@@ -3,16 +3,45 @@ import { generateKeyPairSync } from 'node:crypto';
 import { SignJWT } from 'jose';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+const wave3Mocks = vi.hoisted(() => ({
+  configJwt: null as string | null,
+  adminDb: null as unknown,
+  domainAuth: null as { clientId: string; clientDomainId: string; domain: string; hashPrefix: string } | null,
+}));
+
+vi.mock('../../src/services/config-jwt-source.service.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../src/services/config-jwt-source.service.js')>();
+  return {
+    ...actual,
+    readConfigJwtFromTrustedSource: async (url: string) =>
+      wave3Mocks.configJwt ?? actual.readConfigJwtFromTrustedSource(url),
+  };
+});
+
+vi.mock('../../src/services/domain-secret.service.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../src/services/domain-secret.service.js')>();
+  return {
+    ...actual,
+    verifyDomainAuthToken: async (params: Parameters<typeof actual.verifyDomainAuthToken>[0]) =>
+      wave3Mocks.domainAuth ?? actual.verifyDomainAuthToken(params),
+  };
+});
+
+vi.mock('../../src/db/prisma.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../src/db/prisma.js')>();
+  return {
+    ...actual,
+    getAdminPrisma: () => (wave3Mocks.adminDb ?? actual.getAdminPrisma()) as ReturnType<typeof actual.getAdminPrisma>,
+  };
+});
+
 import { createApp } from '../../src/app.js';
-import * as prismaDb from '../../src/db/prisma.js';
 import { issueAccessToken } from '../../src/services/access-token.service.js';
 import {
   deleteCreditBudget,
   putCreditBudget,
 } from '../../src/services/billing-credit-budget-management.service.js';
-import * as configJwtSource from '../../src/services/config-jwt-source.service.js';
 import { validateConfigFields } from '../../src/services/config.service.js';
-import * as domainSecretService from '../../src/services/domain-secret.service.js';
 import {
   askOrgContractSigner,
   getOrgContractStatus,
@@ -53,6 +82,9 @@ describe('Group B Wave 3 security hardening', () => {
   });
 
   afterEach(() => {
+    wave3Mocks.configJwt = null;
+    wave3Mocks.adminDb = null;
+    wave3Mocks.domainAuth = null;
     for (const [key, value] of Object.entries(savedEnv)) {
       if (value === undefined) Reflect.deleteProperty(process.env, key);
       else process.env[key] = value;
@@ -250,7 +282,7 @@ describe('Group B Wave 3 security hardening', () => {
       }),
     );
     vi.stubGlobal('fetch', vi.fn(await createTestConfigFetchHandler(jwt)));
-    vi.spyOn(configJwtSource, 'readConfigJwtFromTrustedSource').mockResolvedValue(jwt);
+    wave3Mocks.configJwt = jwt;
 
     const appRow = {
       id: 'app-1',
@@ -323,7 +355,7 @@ describe('Group B Wave 3 security hardening', () => {
     };
 
     const app = await createApp();
-    vi.spyOn(prismaDb, 'getAdminPrisma').mockReturnValue(adminDb as never);
+    wave3Mocks.adminDb = adminDb;
     app.addHook('onRequest', async (request) => {
       request.adminDb = adminDb as never;
     });
@@ -401,13 +433,13 @@ describe('Group B Wave 3 security hardening', () => {
       }),
     );
     vi.stubGlobal('fetch', vi.fn(await createTestConfigFetchHandler(jwt)));
-    vi.spyOn(configJwtSource, 'readConfigJwtFromTrustedSource').mockResolvedValue(jwt);
-    vi.spyOn(domainSecretService, 'verifyDomainAuthToken').mockResolvedValue({
+    wave3Mocks.configJwt = jwt;
+    wave3Mocks.domainAuth = {
       clientId: 'cid-1',
       clientDomainId: 'cd-1',
       domain,
       hashPrefix: 'abcdef',
-    });
+    };
 
     const app = await createApp();
     app.addHook('onRequest', async (request) => {
