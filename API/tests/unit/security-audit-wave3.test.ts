@@ -58,7 +58,6 @@ import {
   baseClientConfigPayload,
   createTestConfigFetchHandler,
   signTestConfigJwt,
-  TEST_CONFIG_JWKS_URL,
 } from '../helpers/test-config.js';
 
 describe('Group B Wave 3 security hardening', () => {
@@ -66,7 +65,6 @@ describe('Group B Wave 3 security hardening', () => {
     DATABASE_URL: process.env.DATABASE_URL,
     SHARED_SECRET: process.env.SHARED_SECRET,
     PUBLIC_BASE_URL: process.env.PUBLIC_BASE_URL,
-    CONFIG_JWKS_URL: process.env.CONFIG_JWKS_URL,
     BILLING_ACTOR_AUDIENCE_MODE: process.env.BILLING_ACTOR_AUDIENCE_MODE,
     ORG_ACCESS_REQUESTS_BACKEND_MODE: process.env.ORG_ACCESS_REQUESTS_BACKEND_MODE,
     AUTH_SERVICE_IDENTIFIER: process.env.AUTH_SERVICE_IDENTIFIER,
@@ -75,7 +73,6 @@ describe('Group B Wave 3 security hardening', () => {
   beforeEach(() => {
     process.env.SHARED_SECRET = 'test-shared-secret-with-enough-length';
     process.env.PUBLIC_BASE_URL = 'https://auth.example.com';
-    process.env.CONFIG_JWKS_URL = TEST_CONFIG_JWKS_URL;
     process.env.AUTH_SERVICE_IDENTIFIER = 'uoa-auth-service';
     Reflect.deleteProperty(process.env, 'BILLING_ACTOR_AUDIENCE_MODE');
     Reflect.deleteProperty(process.env, 'ORG_ACCESS_REQUESTS_BACKEND_MODE');
