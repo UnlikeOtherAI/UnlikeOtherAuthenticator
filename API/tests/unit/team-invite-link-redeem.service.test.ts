@@ -44,8 +44,8 @@ function makePrisma() {
     $queryRaw: vi.fn().mockResolvedValue([]),
     organisation: { findFirst: vi.fn() },
     team: { findFirst: vi.fn() },
-    teamMember: { findFirst: vi.fn(), create: vi.fn(), update: vi.fn() },
-    orgMember: { findFirst: vi.fn(), create: vi.fn() },
+    teamMember: { findFirst: vi.fn(), create: vi.fn(), update: vi.fn(), count: vi.fn().mockResolvedValue(0) },
+    orgMember: { findFirst: vi.fn(), create: vi.fn(), count: vi.fn().mockResolvedValue(0) },
     teamInviteLink: {
       create: vi.fn(),
       findMany: vi.fn(),
@@ -113,8 +113,63 @@ describe('team-invite-link.service — redemption', () => {
       );
       expect(prisma.teamMember.update).toHaveBeenCalledWith({
         where: { id: 'tm-1' },
-        data: { status: 'ACTIVE', statusChangedAt: NOW, teamRole: 'admin' },
+        data: { status: 'ACTIVE', statusChangedAt: NOW, teamRole: 'admin', guestDomain: null },
       });
+    });
+
+    it('refuses a DEACTIVATED team membership so invite links cannot undo suspension or SCIM removal', async () => {
+      const prisma = makePrisma();
+      prisma.teamInviteLink.findUnique.mockResolvedValue(mockValidLink());
+      prisma.team.findFirst.mockResolvedValue({
+        id: 'team-1',
+        orgId: 'org-1',
+        joinPolicy: 'INVITE_ONLY',
+        org: { domain: 'client.example.com' },
+      });
+      prisma.teamInviteLink.updateMany.mockResolvedValue({ count: 1 });
+      prisma.orgMember.findFirst.mockResolvedValue({ id: 'om-1', orgId: 'org-1', status: 'ACTIVE' });
+      prisma.teamMember.findFirst.mockResolvedValue({ id: 'tm-1', status: 'DEACTIVATED' });
+
+      await expect(
+        redeemTeamInviteLink(
+          { token: 'plain-token', userId: 'user-1', domain: 'client.example.com', config: makeConfig() },
+          { prisma, now: () => NOW, sharedSecret: SHARED_SECRET },
+        ),
+      ).rejects.toMatchObject({ code: 'BAD_REQUEST', statusCode: 400 });
+      expect(prisma.teamMember.update).not.toHaveBeenCalled();
+    });
+
+    it('enforces org, team, and per-user membership limits during invite-link redemption', async () => {
+      const prisma = makePrisma();
+      prisma.teamInviteLink.findUnique.mockResolvedValue(mockValidLink());
+      prisma.team.findFirst.mockResolvedValue({
+        id: 'team-1',
+        orgId: 'org-1',
+        joinPolicy: 'INVITE_ONLY',
+        org: { domain: 'client.example.com' },
+      });
+      prisma.teamInviteLink.updateMany.mockResolvedValue({ count: 1 });
+      prisma.orgMember.findFirst.mockResolvedValue(null);
+      (prisma.orgMember.count as ReturnType<typeof vi.fn>).mockResolvedValueOnce(1000);
+
+      await expect(
+        redeemTeamInviteLink(
+          { token: 'plain-token', userId: 'user-1', domain: 'client.example.com', config: makeConfig() },
+          { prisma, now: () => NOW, sharedSecret: SHARED_SECRET },
+        ),
+      ).rejects.toMatchObject({ code: 'BAD_REQUEST', statusCode: 400 });
+      expect(prisma.orgMember.create).not.toHaveBeenCalled();
+
+      prisma.orgMember.findFirst.mockResolvedValue({ id: 'om-1', orgId: 'org-1', status: 'ACTIVE' });
+      prisma.teamMember.findFirst.mockResolvedValue(null);
+      (prisma.teamMember.count as ReturnType<typeof vi.fn>).mockResolvedValueOnce(200);
+      await expect(
+        redeemTeamInviteLink(
+          { token: 'plain-token', userId: 'user-1', domain: 'client.example.com', config: makeConfig() },
+          { prisma, now: () => NOW, sharedSecret: SHARED_SECRET },
+        ),
+      ).rejects.toMatchObject({ code: 'BAD_REQUEST', statusCode: 400 });
+      expect(prisma.teamMember.create).not.toHaveBeenCalled();
     });
 
     it('is idempotent when the user is already an ACTIVE member — still returns the team', async () => {

@@ -340,7 +340,7 @@ export const orgTeamMemberEndpoints: EndpointSchema[] = [
     description: 'Change team member role. Same members.manage gate as adding a member.',
     auth: 'domain hash bearer token',
     body: {
-      team_role:
+      teamRole:
         "string (required) — validated against org_features.team_roles, this domain's configured team-role vocabulary",
     },
     response: {

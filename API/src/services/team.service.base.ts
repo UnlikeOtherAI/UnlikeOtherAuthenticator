@@ -232,14 +232,52 @@ export function normalizeTeamRole(
   return role;
 }
 
-export function assertAssignableTeamRole(teamRole: string): void {
-  if (teamRole === OWNER_ROLE) {
+export async function hasTeamOwnerAuthority(
+  prisma: OrgServicePrisma,
+  params: { orgId: string; orgOwnerId?: string | null; teamId: string; actorUserId: string | undefined },
+): Promise<boolean> {
+  if (!params.actorUserId) return true;
+  if (params.orgOwnerId && params.orgOwnerId === params.actorUserId) return true;
+  const actorOrgMembership = await getOrganisationMember(
+    prisma,
+    { orgId: params.orgId, userId: params.actorUserId },
+    { activeOnly: true },
+  );
+  if (actorOrgMembership?.role === OWNER_ROLE) return true;
+  const actorTeamMembership = await prisma.teamMember.findFirst({
+    where: {
+      teamId: params.teamId,
+      userId: params.actorUserId,
+      status: 'ACTIVE',
+      user: { lifecycleStatus: 'ACTIVE' },
+      team: { lifecycleStatus: 'ACTIVE', org: { lifecycleStatus: 'ACTIVE' } },
+    },
+    select: { userId: true, teamRole: true },
+  });
+  return (
+    actorTeamMembership?.teamRole === OWNER_ROLE &&
+    (actorTeamMembership.userId === undefined || actorTeamMembership.userId === params.actorUserId)
+  );
+}
+
+export async function assertAssignableTeamRole(
+  prisma: OrgServicePrisma,
+  teamRole: string,
+  params: { orgId: string; orgOwnerId?: string | null; teamId: string; actorUserId: string | undefined },
+): Promise<void> {
+  if (teamRole !== OWNER_ROLE) return;
+  if (!(await hasTeamOwnerAuthority(prisma, params))) {
     throw new AppError('BAD_REQUEST', 400, 'OWNER_ROLE_RESERVED');
   }
 }
 
-export function assertMutableTeamMember(existingTeamRole: string): void {
-  if (existingTeamRole === OWNER_ROLE) {
+export async function assertMutableTeamMember(
+  prisma: OrgServicePrisma,
+  existingTeamRole: string,
+  params: { orgId: string; orgOwnerId?: string | null; teamId: string; actorUserId: string | undefined },
+): Promise<void> {
+  if (existingTeamRole !== OWNER_ROLE) return;
+  if (!(await hasTeamOwnerAuthority(prisma, params))) {
     throw new AppError('BAD_REQUEST', 400, 'OWNER_PROTECTED');
   }
 }

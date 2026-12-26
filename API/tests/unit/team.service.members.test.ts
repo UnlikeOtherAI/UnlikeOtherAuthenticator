@@ -267,7 +267,7 @@ describe('Team service: members', () => {
     });
   });
 
-  it('rejects assigning reserved owner role or mutating/removing an existing team owner', async () => {
+  it('blocks non-owner admins from assigning or mutating team owner while allowing org owners', async () => {
     const prisma = makePrismaMock();
     prisma.organisation.findFirst.mockResolvedValue({
       id: 'org-1',
@@ -278,23 +278,36 @@ describe('Team service: members', () => {
       createdAt: now,
       updatedAt: now,
     });
-    prisma.orgMember.findFirst.mockResolvedValue({
-      id: 'm-admin',
-      orgId: 'org-1',
-      userId: 'u-admin',
-      role: 'admin',
-      createdAt: now,
-      updatedAt: now,
-    });
+    prisma.orgMember.findFirst.mockImplementation((args: { where: { userId: string } }) =>
+      Promise.resolve({
+        id: `m-${args.where.userId}`,
+        orgId: 'org-1',
+        userId: args.where.userId,
+        role: args.where.userId === 'u-owner' ? 'owner' : 'admin',
+        createdAt: now,
+        updatedAt: now,
+      }),
+    );
     prisma.team.findFirst.mockResolvedValue({ id: 'team-1' });
-    prisma.teamMember.findFirst.mockResolvedValue({
-      id: 'tm-owner',
-      teamId: 'team-1',
-      userId: 'u-team-owner',
-      teamRole: 'owner',
-      createdAt: now,
-      updatedAt: now,
-    });
+    prisma.teamMember.findFirst.mockImplementation((args: { where: { userId: string } }) =>
+      args.where.userId === 'u-team-owner'
+        ? Promise.resolve({
+            id: 'tm-owner',
+            teamId: 'team-1',
+            userId: 'u-team-owner',
+            teamRole: 'owner',
+            createdAt: now,
+            updatedAt: now,
+          })
+        : Promise.resolve({
+            id: `tm-${args.where.userId}`,
+            teamId: 'team-1',
+            userId: args.where.userId,
+            teamRole: 'admin',
+            createdAt: now,
+            updatedAt: now,
+          }),
+    );
 
     await expect(
       addTeamMember(
@@ -354,5 +367,27 @@ describe('Team service: members', () => {
         { prisma },
       ),
     ).rejects.toMatchObject({ statusCode: 400, message: 'OWNER_PROTECTED' });
+
+    prisma.teamMember.update.mockResolvedValue({
+      id: 'tm-owner',
+      teamId: 'team-1',
+      userId: 'u-team-owner',
+      teamRole: 'member',
+      createdAt: now,
+      updatedAt: now,
+    });
+    const demoted = await changeTeamMemberRole(
+      {
+        orgId: 'org-1',
+        teamId: 'team-1',
+        domain: 'acme.example.com',
+        actorUserId: 'u-owner',
+        userId: 'u-team-owner',
+        teamRole: 'member',
+        config: makeConfig(),
+      },
+      { prisma },
+    );
+    expect(demoted.teamRole).toBe('member');
   });
 });

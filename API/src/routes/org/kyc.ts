@@ -61,8 +61,6 @@ async function resolveVerifiedOrgSubjectHook(request: FastifyRequest): Promise<v
     if (!claims.org || claims.org.org_id !== requestedOrgId || claims.org.org_role === GUEST_ROLE) {
       throw new AppError('FORBIDDEN', 403, 'ACCESS_DENIED');
     }
-  } else if (claims.org?.org_role === GUEST_ROLE) {
-    throw new AppError('FORBIDDEN', 403, 'ACCESS_DENIED');
   }
   request.accessTokenClaims = claims;
   setTenantContextFromRequest(request, {

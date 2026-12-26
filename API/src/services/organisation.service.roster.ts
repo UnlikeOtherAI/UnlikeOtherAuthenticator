@@ -205,7 +205,7 @@ export async function listOrganisationMembers(
           teamMembers: {
             some: {
               team: { orgId: org.id },
-              status: 'ACTIVE' as const,
+              ...statusWhere,
               teamRole: GUEST_ROLE,
               guestDomain: productDomain,
             },

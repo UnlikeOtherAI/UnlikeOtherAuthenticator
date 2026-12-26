@@ -49,7 +49,6 @@ export async function addTeamMember(
   const actorUserId = resolveOrgActor(params);
   const userId = params.userId.trim();
   const teamRole = normalizeTeamRole(params.teamRole, params.config);
-  assertAssignableTeamRole(teamRole);
   const maxMembersPerTeam = parseMaxMembersPerTeam(params.config);
   const maxTeamMembershipsPerUser = parseMaxTeamMembershipsPerUser(params.config);
   if (!userId) {
@@ -77,6 +76,7 @@ export async function addTeamMember(
   if (!team) {
     throw new AppError('NOT_FOUND', 404);
   }
+  await assertAssignableTeamRole(prisma, teamRole, { orgId: org.id, orgOwnerId: org.ownerId, teamId: team.id, actorUserId });
   const { member, reactivated } = await runInTransaction(prisma, async (tx) => {
     await lockTeamMembershipRows(
       { userId, orgId: org.id, teamId: team.id },
@@ -180,7 +180,6 @@ export async function changeTeamMemberRole(
   const actorUserId = resolveOrgActor(params);
   const userId = params.userId.trim();
   const teamRole = normalizeTeamRole(params.teamRole, params.config);
-  assertAssignableTeamRole(teamRole);
 
   if (!userId) {
     throw new AppError('BAD_REQUEST', 400);
@@ -216,7 +215,9 @@ export async function changeTeamMemberRole(
       teamId: team.id, userId, status: 'ACTIVE',
     }, select: { id: true, teamRole: true } });
     if (!member) throw new AppError('NOT_FOUND', 404);
-    assertMutableTeamMember(member.teamRole);
+    const ownerAuth = { orgId: org.id, orgOwnerId: org.ownerId, teamId: team.id, actorUserId };
+    await assertAssignableTeamRole(tx, teamRole, ownerAuth);
+    await assertMutableTeamMember(tx, member.teamRole, ownerAuth);
     const updated = await tx.teamMember.update({ where: { id: member.id }, data: { teamRole },
       select: { id: true, teamId: true, userId: true, teamRole: true, createdAt: true, updatedAt: true } });
     if (member.teamRole !== teamRole) await revokeEnterpriseTeam(tx, team.id, userId);
@@ -303,7 +304,9 @@ export async function removeTeamMember(
     if (!lockedMembership) {
       throw new AppError('NOT_FOUND', 404);
     }
-    assertMutableTeamMember(lockedMembership.teamRole);
+    await assertMutableTeamMember(tx, lockedMembership.teamRole, {
+      orgId: org.id, orgOwnerId: org.ownerId, teamId: team.id, actorUserId,
+    });
 
     // "Cannot leave your last team" counts ACTIVE team memberships in ACTIVE teams only (design §4.5).
     const userTeamCount = await tx.teamMember.count({
