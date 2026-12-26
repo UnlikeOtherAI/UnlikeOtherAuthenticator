@@ -23,8 +23,8 @@ function createFakeDb() {
     ['u2', { id: 'u2', name: 'Bob Engineer', email: 'bob@example.com' }],
     ['u3', { id: 'u3', name: 'Carol Outside', email: 'carol@other.com' }],
   ]);
-  const orgs = new Map<string, { id: string; name: string }>([
-    ['org1', { id: 'org1', name: 'Northwind Ltd' }],
+  const orgs = new Map<string, { id: string; name: string; lifecycleStatus: string }>([
+    ['org1', { id: 'org1', name: 'Northwind Ltd', lifecycleStatus: 'ACTIVE' }],
   ]);
   const memberships = new Map<string, { orgId: string; userId: string; status: string; role: string }>([
     ['org1:u1', { orgId: 'org1', userId: 'u1', status: 'ACTIVE', role: 'owner' }],

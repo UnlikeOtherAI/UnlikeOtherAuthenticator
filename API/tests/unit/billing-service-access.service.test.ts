@@ -25,6 +25,9 @@ describe('UOA-owned direct product access', () => {
     const verifyActor = vi.fn().mockResolvedValue({});
     const upsert = vi.fn().mockResolvedValue({});
     const tx = {
+      user: {
+        findFirst: vi.fn().mockResolvedValue({ id: 'user_1' }),
+      },
       billingService: {
         findFirst: vi.fn().mockResolvedValue({ id: credential.service.id }),
       },
@@ -98,6 +101,9 @@ describe('UOA-owned direct product access', () => {
     const verifyActor = vi.fn().mockResolvedValue({});
     const upsert = vi.fn();
     const tx = {
+      user: {
+        findFirst: vi.fn().mockResolvedValue({ id: 'user_1' }),
+      },
       billingService: {
         findFirst: vi.fn().mockResolvedValue({ id: credential.service.id }),
       },

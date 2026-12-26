@@ -23,8 +23,10 @@ describe('renderTotpQrSvg', () => {
   });
 
   it('fetches and embeds a remote logo as a data URI', async () => {
+    const tinyPngBase64 =
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
     const fetchLogo = vi.fn(async () =>
-      new Response(Buffer.from('fake-logo'), {
+      new Response(Buffer.from(tinyPngBase64, 'base64'), {
         headers: { 'content-type': 'image/png' },
       }),
     );
@@ -39,7 +41,7 @@ describe('renderTotpQrSvg', () => {
     const svg = decodeSvg(dataUrl);
 
     expect(fetchLogo).toHaveBeenCalledOnce();
-    expect(svg).toContain('data:image/png;base64,ZmFrZS1sb2dv');
+    expect(svg).toContain(`data:image/png;base64,${tinyPngBase64}`);
     expect(svg).not.toContain('https://app.example.com/logo.png');
   });
 

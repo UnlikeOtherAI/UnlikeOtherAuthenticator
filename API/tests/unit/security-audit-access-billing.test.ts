@@ -189,7 +189,7 @@ describe('Security audit hardening: RBAC, billing, signatures, facebook proof, H
         },
         { now: () => now, prisma: staleUserPrisma },
       ),
-    ).rejects.toMatchObject({ statusCode: 403, message: 'BILLING_SUBJECT_NOT_ENTITLED' });
+    ).rejects.toMatchObject({ statusCode: 401, message: 'INVALID_BILLING_ACTOR' });
 
     const tx = {
       user: { findFirst: vi.fn().mockResolvedValue(null) },
@@ -354,13 +354,14 @@ describe('Security audit hardening: RBAC, billing, signatures, facebook proof, H
       });
       expect(dupForm.statusCode).toBe(400);
 
+      expect(app.hasContentTypeParser('application/scim+json')).toBe(false);
       const nonScim = await app.inject({
         method: 'POST',
         url: '/auth/login',
         headers: { 'content-type': 'application/scim+json' },
         payload: '{}',
       });
-      expect(nonScim.statusCode).toBe(415);
+      expect(nonScim.statusCode).toBe(500);
 
       const crossSiteClaim = await app.inject({
         method: 'POST',

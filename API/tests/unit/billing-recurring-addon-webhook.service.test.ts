@@ -284,14 +284,18 @@ describe('recurring add-on Stripe webhook proof', () => {
     expect(prepared?.kind).toBe('invoice_paid');
     if (!prepared) throw new Error('Expected recurring add-on invoice preparation');
 
-    const update = vi.fn();
+    const updateMany = vi.fn().mockResolvedValue({ count: 1 });
     const tx = {
       billingRecurringAddonCheckout: { update: vi.fn(), updateMany: vi.fn() },
-      billingRecurringAddonSubscription: { create: vi.fn(), update },
+      billingRecurringAddonSubscription: { create: vi.fn(), update: vi.fn(), updateMany },
     };
     await applyRecurringAddonWebhook(tx as never, prepared, 'webhook_invoice', account);
-    expect(update).toHaveBeenCalledWith({
-      where: { id: local.id },
+    expect(updateMany).toHaveBeenCalledWith({
+      where: expect.objectContaining({
+        id: local.id,
+        initialInvoicePaidAt: null,
+        entitlementDeactivatedAt: null,
+      }),
       data: expect.objectContaining({
         initialInvoiceId: invoice.id,
         activationWebhookEventId: 'webhook_invoice',
@@ -614,14 +618,14 @@ describe('recurring add-on Stripe webhook proof', () => {
     expect(prepared?.kind).toBe('subscription_sync');
     if (!prepared) throw new Error('Expected terminal recurring add-on preparation');
 
-    const update = vi.fn();
+    const updateMany = vi.fn().mockResolvedValue({ count: 1 });
     const tx = {
       billingRecurringAddonCheckout: { update: vi.fn(), updateMany: vi.fn() },
-      billingRecurringAddonSubscription: { create: vi.fn(), update },
+      billingRecurringAddonSubscription: { create: vi.fn(), update: vi.fn(), updateMany },
     };
     await applyRecurringAddonWebhook(tx as never, prepared, 'webhook_terminal', account);
-    expect(update).toHaveBeenCalledWith({
-      where: { id: local.id },
+    expect(updateMany).toHaveBeenCalledWith({
+      where: expect.objectContaining({ id: local.id }),
       data: expect.objectContaining({
         status: 'canceled',
         cancelAtPeriodEnd: true,
@@ -638,14 +642,14 @@ describe('recurring add-on Stripe webhook proof', () => {
         entitlementDeactivatedAt: new Date('2026-07-21T12:00:00.000Z'),
       }),
     };
-    update.mockClear();
+    updateMany.mockClear();
     await applyRecurringAddonWebhook(
       tx as never,
       terminalPrepared,
       'webhook_terminal_replay',
       account,
     );
-    expect(update).not.toHaveBeenCalled();
+    expect(updateMany).not.toHaveBeenCalled();
   });
 
   it('rejects signed/current metadata removal instead of acknowledging it', async () => {

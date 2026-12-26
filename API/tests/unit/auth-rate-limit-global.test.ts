@@ -115,6 +115,8 @@ async function globalKeys(): Promise<Record<string, LimiterCase>> {
     tokenConsumeRateLimiter: { globalKey: 'auth:token-consume:global' },
     tokenExchangeRateLimiter: { globalKey: 'auth:token-exchange:global' },
     tokenExchangePreAuthRateLimiter: { globalKey: 'auth:token-exchange:global' },
+    backendConfigIngressRateLimiter: { globalKey: 'auth:backend-config-ingress:global' },
+    registrationStatusRateLimiter: { globalKey: 'auth:registration-status:global' },
     confidentialTokenExchangeDomainRateLimiter: { globalKey: null },
     confidentialJobGrantRateLimiter: { globalKey: null },
     agentConnectionGrantRateLimiter: { globalKey: null },
@@ -125,7 +127,7 @@ async function globalKeys(): Promise<Record<string, LimiterCase>> {
     socialCallbackRateLimiter: { globalKey: 'auth:social-callback:global' },
     configFetchRateLimiter: { globalKey: 'auth:config-fetch:global' },
     revokeRateLimiter: { globalKey: null },
-    emailSendRateLimiter: { globalKey: null },
+    emailSendRateLimiter: { globalKey: 'email:send:global' },
     emailTeamInviteOpenRateLimiter: { globalKey: 'auth:email-team-invite-open:global' },
   };
   // A limiter added to rate-limit-keys.ts without a row above fails here, so

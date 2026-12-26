@@ -192,8 +192,8 @@ function isConfidentialTokenExchange(request: FastifyRequest): boolean {
 }
 
 const confidentialTokenExchangeIngressLimiter = composeRateLimiters(
-  ipRateLimiter('auth:token-exchange-ingress', 600, MINUTE_MS),
-  globalRateLimiter('auth:token-exchange-ingress', 30_000),
+  ipRateLimiter('auth:token-exchange-ingress', 1_200, MINUTE_MS),
+  globalRateLimiter('auth:token-exchange-ingress', 60_000),
 );
 
 export const backendConfigIngressRateLimiter = composeRateLimiters(

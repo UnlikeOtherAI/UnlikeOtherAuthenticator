@@ -1,8 +1,14 @@
 import { createHash } from 'node:crypto';
 import type { FastifyRequest } from 'fastify';
 
-import { parseBearerOrRawToken } from './org-role-guard.js';
 import { RateLimitError, type LimitScope } from '../utils/errors.js';
+
+function stripBearerPrefix(raw: unknown): string {
+  if (typeof raw !== 'string') return '';
+  const trimmed = raw.trim();
+  if (!trimmed) return '';
+  return /^bearer\s+/i.test(trimmed) ? trimmed.replace(/^bearer\s+/i, '').trim() : trimmed;
+}
 
 type KeyBuilder = (request: FastifyRequest) => string;
 
@@ -55,6 +61,10 @@ function createStore(maxEntries: number): RateLimitStore {
 }
 
 const attemptStore = createStore(ATTEMPT_MAX_ENTRIES);
+// Global circuit breakers use a tiny fixed key set (one per route, never attacker-controlled)
+// so keeping them in a dedicated store protects them from IP/body spray eviction while preserving
+// cross-limiter key lookup for global bucket probes.
+const globalStore = createStore(DEFAULT_MAX_ENTRIES);
 
 function sweepStoreExpired(store: RateLimitStore, now: number): void {
   store.lastSweepAt = now;
@@ -165,9 +175,14 @@ export function createKeyedRateLimiter({ limit, windowMs, maxEntries }: KeyedRat
 }
 
 export function createRateLimiter({ keyBuilder, limit, windowMs, scope, maxEntries }: RateLimitOptions) {
-  const store = createStore(maxEntries ?? DEFAULT_MAX_ENTRIES);
+  const localStore =
+    scope === 'global'
+      ? globalStore
+      : createStore(maxEntries ?? DEFAULT_MAX_ENTRIES);
   return async function rateLimiter(request: FastifyRequest) {
-    consume(store, keyBuilder(request), typeof limit === 'function' ? limit(request) : limit, windowMs, scope);
+    const key = keyBuilder(request);
+    const store = key.endsWith(':global') ? globalStore : localStore;
+    consume(store, key, typeof limit === 'function' ? limit(request) : limit, windowMs, scope);
   };
 }
 
@@ -176,10 +191,9 @@ export function createUserDomainRateLimitKey(prefix: string, domain?: string, re
     return `${prefix}:anonymous`;
   }
 
-  const token = parseBearerOrRawToken(
+  const token = stripBearerPrefix(
     request.headers['x-uoa-access-token'] ||
-      request.headers['X-UOA-Access-Token'] ||
-      request.headers['x-uoa-access-token'],
+      request.headers['X-UOA-Access-Token'],
   );
   const hashedToken = token
     ? createHash('sha256').update(token).digest('hex')
