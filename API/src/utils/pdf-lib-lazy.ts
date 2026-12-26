@@ -1,10 +1,11 @@
 import { readFile } from 'node:fs/promises';
+import type { PDFDocument } from 'pdf-lib';
 
 type PdfLibModule = typeof import('pdf-lib');
-type FontkitModule = typeof import('@pdf-lib/fontkit');
+type FontkitPlugin = Parameters<PDFDocument['registerFontkit']>[0];
 
 let pdfLibPromise: Promise<PdfLibModule> | undefined;
-let fontkitPromise: Promise<FontkitModule['default']> | undefined;
+let fontkitPromise: Promise<FontkitPlugin> | undefined;
 
 const REGULAR_FONT_URL = new URL('../../../assets/fonts/DejaVuSans.ttf', import.meta.url);
 const BOLD_FONT_URL = new URL('../../../assets/fonts/DejaVuSans-Bold.ttf', import.meta.url);
@@ -17,8 +18,11 @@ export function loadPdfLib(): Promise<PdfLibModule> {
   return pdfLibPromise;
 }
 
-export function loadFontkit(): Promise<FontkitModule['default']> {
-  fontkitPromise ??= import('@pdf-lib/fontkit').then((mod) => mod.default);
+export function loadFontkit(): Promise<FontkitPlugin> {
+  fontkitPromise ??= import('@pdf-lib/fontkit').then((mod) => {
+    const resolved = (mod as unknown as { default?: FontkitPlugin }).default ?? (mod as unknown as FontkitPlugin);
+    return resolved;
+  });
   return fontkitPromise;
 }
 

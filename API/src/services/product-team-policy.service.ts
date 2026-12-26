@@ -40,27 +40,26 @@ export async function resolveProductTeamPolicy(
   if (!domain) return CLIENT_DOMAIN_TEAM_POLICY;
 
   const prisma = deps?.prisma ?? (getAdminPrisma() as ProductTeamPolicyPrisma);
-  const now = deps?.now?.() ?? new Date();
-  const [clientDomain, appKeys] = await Promise.all([
-    prisma.clientDomain.findUnique({
-      where: { domain },
-      select: { status: true },
-    }),
-    prisma.billingAppKey.findMany({
-      where: {
-        actorIssuer: `https://${domain}`,
-        purpose: BillingAppKeyPurpose.CUSTOMER_LIFECYCLE,
-        revokedAt: null,
-        OR: [{ expiresAt: null }, { expiresAt: { gt: now } }],
-        service: { active: true },
-      },
-      select: {
-        serviceId: true,
-        service: { select: { identifier: true } },
-      },
-    }),
-  ]);
+  const clientDomain = await prisma.clientDomain.findUnique({
+    where: { domain },
+    select: { status: true },
+  });
   if (clientDomain?.status !== 'active') return CLIENT_DOMAIN_TEAM_POLICY;
+
+  const now = deps?.now?.() ?? new Date();
+  const appKeys = await prisma.billingAppKey.findMany({
+    where: {
+      actorIssuer: `https://${domain}`,
+      purpose: BillingAppKeyPurpose.CUSTOMER_LIFECYCLE,
+      revokedAt: null,
+      OR: [{ expiresAt: null }, { expiresAt: { gt: now } }],
+      service: { active: true },
+    },
+    select: {
+      serviceId: true,
+      service: { select: { identifier: true } },
+    },
+  });
 
   const services = new Map(appKeys.map((row) => [row.serviceId, row.service.identifier] as const));
   if (services.size !== 1) return CLIENT_DOMAIN_TEAM_POLICY;

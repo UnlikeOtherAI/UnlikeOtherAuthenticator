@@ -7,7 +7,17 @@ type AjvInstance = {
   compile: (schema: object) => ValidateFunction;
 };
 
+type AddFormatsFn = (ajv: AjvInstance) => void;
+
 let sharedAjv: AjvInstance | undefined;
+
+function resolveAddFormats(mod: unknown): AddFormatsFn | undefined {
+  if (typeof mod === 'function') return mod as AddFormatsFn;
+  if (mod && typeof mod === 'object' && 'default' in mod) {
+    return resolveAddFormats((mod as { default?: unknown }).default);
+  }
+  return undefined;
+}
 
 function getSharedAjv(): AjvInstance {
   if (!sharedAjv) {
@@ -19,15 +29,7 @@ function getSharedAjv(): AjvInstance {
     if (!Ajv2020) {
       throw new Error('Failed to load Ajv2020 constructor');
     }
-    const ajvFormatsMod = requireFromHere('ajv-formats') as {
-      default?: ((ajv: AjvInstance) => void) & { default?: (ajv: AjvInstance) => void };
-    } & ((ajv: AjvInstance) => void);
-    const addFormats =
-      typeof ajvFormatsMod === 'function'
-        ? ajvFormatsMod
-        : typeof ajvFormatsMod.default === 'function'
-          ? ajvFormatsMod.default
-          : ajvFormatsMod.default?.default;
+    const addFormats = resolveAddFormats(requireFromHere('ajv-formats'));
     const instance = new Ajv2020({ allErrors: true, strict: true });
     addFormats?.(instance);
     sharedAjv = instance;

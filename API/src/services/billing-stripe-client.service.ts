@@ -4,7 +4,7 @@ import type Stripe from 'stripe';
 import { getEnv } from '../config/env.js';
 import { getAdminPrisma } from '../db/prisma.js';
 import { AppError } from '../utils/errors.js';
-import { getStripeConstructor } from '../utils/stripe-lazy.js';
+import { getStripeConstructor, isStripeProviderError } from '../utils/stripe-lazy.js';
 
 const cachedClients = new Map<string, Stripe>();
 const clientCacheKeys = new WeakMap<object, string>();
@@ -133,15 +133,8 @@ async function resolveStripeAccountContextUncached(
   livemode: boolean,
   prisma: Pick<PrismaClient, 'billingStripeAccount'>,
 ): Promise<StripeAccountContext> {
-  const remote = await stripe.accounts.retrieveCurrent().catch((error: unknown) => {
-    const StripeClient = getStripeConstructor();
-    if (
-      error instanceof StripeClient.errors.StripeAuthenticationError ||
-      error instanceof StripeClient.errors.StripePermissionError ||
-      error instanceof StripeClient.errors.StripeConnectionError ||
-      error instanceof StripeClient.errors.StripeAPIError ||
-      error instanceof StripeClient.errors.StripeRateLimitError
-    ) {
+  const remote = await stripe.accounts.retrieveCurrent().catch(async (error: unknown) => {
+    if (await isStripeProviderError(error)) {
       // This is UOA's provider dependency, never a refusal of the human actor.
       // Do not retain Stripe's message/cause: it may contain credential details.
       throw new AppError('SERVICE_UNAVAILABLE', 503, 'BILLING_PAYMENT_PROVIDER_UNAVAILABLE');

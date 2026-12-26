@@ -66,7 +66,8 @@ export async function assertTenantEffectAuthority(
       deny();
     }
   }
-  if (!isAdminClaims && (!request.domainAuthClientDomainId || !request.domainAuthClientId)) deny();
+  const domainAuthClientId = request.domainAuthClientId;
+  if (!isAdminClaims && (!request.domainAuthClientDomainId || !domainAuthClientId)) deny();
 
   const selectedOrg = claims && !isAdminClaims ? (claims.active?.orgId ?? claims.org?.org_id) : undefined;
   const selectedTeamId = claims && !isAdminClaims ? claims.active?.teamId : undefined;
@@ -108,9 +109,9 @@ export async function assertTenantEffectAuthority(
           tokenVersion: claims.tokenVersion, twoFaEnabled: request.config?.['2fa_enabled'] === true,
         }, adminDb))
       : Promise.resolve(null),
-    !isAdminClaims
+    !isAdminClaims && domainAuthClientId
       ? settle(verifyDomainAuthToken({ domain: context.domain,
-          token: request.domainAuthClientId! }, { prisma: adminDb }))
+          token: domainAuthClientId }, { prisma: adminDb }))
       : Promise.resolve(null),
     options?.authority === 'domain' && context.orgId
       ? settle(adminDb.organisation.findUnique({ where: { id: context.orgId }, select: { domain: true } }))

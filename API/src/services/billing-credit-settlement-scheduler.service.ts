@@ -36,10 +36,12 @@ async function seedSettlementWatches(prisma: PrismaClient, now: Date): Promise<n
   });
   const teamsByOrg = new Map<string, Array<{ id: string; createdAt: Date }>>();
   for (const team of allTeams) {
-    let list = teamsByOrg.get(team.orgId);
+    const teamOrgId = team.orgId ?? (orgIds.length === 1 ? orgIds[0] : undefined);
+    if (!teamOrgId) continue;
+    let list = teamsByOrg.get(teamOrgId);
     if (!list) {
       list = [];
-      teamsByOrg.set(team.orgId, list);
+      teamsByOrg.set(teamOrgId, list);
     }
     list.push(team);
   }

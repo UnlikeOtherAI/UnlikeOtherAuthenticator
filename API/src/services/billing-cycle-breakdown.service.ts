@@ -223,7 +223,7 @@ export async function renderBillingCycleBreakdownPdf(detail: BillingCycleDetailV
     draw(context, 'Some usage or credit evidence remains under reconciliation.');
   }
   const pages = document.getPages();
-  pages.forEach((page, index) => page.drawText(`Page ${index + 1} of ${pages.length}`, {
+  pages.forEach((page: PDFPage, index: number) => page.drawText(`Page ${index + 1} of ${pages.length}`, {
     x: margin, y: 30, font: regular, size: 8, color: rgb(0.38, 0.42, 0.47),
   }));
   return Buffer.from(await document.save());

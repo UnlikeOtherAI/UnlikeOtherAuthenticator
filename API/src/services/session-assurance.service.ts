@@ -57,7 +57,7 @@ async function validateSessionAssuranceInside(
   db: AssuranceDb, now: Date,
 ): Promise<SessionAssurance> {
   if ((!binding.reference && !binding.id) || (binding.reference && binding.id)) reject();
-  let row = await db.sessionAssurance.findUnique({ where: binding.reference
+  let row: SessionAssurance | null = await db.sessionAssurance.findUnique({ where: binding.reference
     ? { referenceHash: hashAssuranceReference(binding.reference) } : { id: binding.id ?? reject() } });
   if (!row || row.userId !== binding.userId || row.clientDomain !== binding.clientDomain ||
     row.credentialEpoch !== binding.credentialEpoch || row.orgId !== (binding.orgId ?? null) ||
