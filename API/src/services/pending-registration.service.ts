@@ -114,7 +114,11 @@ export async function verifyPendingRegistrationCode(params: RegistrationContext 
   publishRegistrationChange(params.id);
 }
 
-export async function verifyPendingRegistrationLink(token: string, prisma: PrismaClient): Promise<void> {
+export async function verifyPendingRegistrationLink(
+  token: string,
+  prisma: PrismaClient,
+  cookies?: Record<string, string | undefined>,
+): Promise<void> {
   const initial = await prisma.pendingRegistration.findUnique({ where: { linkHash: registrationDigest('link', token) } });
   if (!initial) refuse();
   await runInTransaction(prisma, async tx => {
@@ -124,9 +128,23 @@ export async function verifyPendingRegistrationLink(token: string, prisma: Prism
     // Approval belongs to the link's original pending flow. Replays cannot
     // transfer it to the browser opening the link or to another registration.
     if (row.linkUsedAt) return;
+    // Existing-account LOGIN_LINK flows must not be auto-authorized from a different device:
+    // require either the original browser cookie or the emailed six-character code.
+    const completionTokenRow = await tx.verificationToken.findUnique({
+      where: { tokenHash: row.completionHash },
+      select: { type: true, userId: true },
+    });
+    const presentedCookie = cookies?.[registrationCookieName(row.id)] ?? '';
+    const sameBrowser =
+      Boolean(presentedCookie) &&
+      equalRegistrationDigest(registrationDigest('browser', presentedCookie), row.credentialHash);
+    const isExistingAccountSignIn =
+      completionTokenRow?.type === 'LOGIN_LINK' || Boolean(completionTokenRow?.userId);
+    const grantBrowserAuth = !isExistingAccountSignIn || sameBrowser;
     await tx.pendingRegistration.update({ where: { id: row.id }, data: {
-      emailVerifiedAt: row.emailVerifiedAt ?? now, linkUsedAt: now,
-      browserAuthorizedAt: now,
+      emailVerifiedAt: row.emailVerifiedAt ?? now,
+      linkUsedAt: now,
+      browserAuthorizedAt: grantBrowserAuth ? now : row.browserAuthorizedAt,
     } });
   });
   publishRegistrationChange(initial.id);

@@ -423,6 +423,7 @@ export async function exchangeRefreshTokenForTokens(
           prisma: tx,
           now: deps?.now,
           afterTeamLock: deps?.afterActiveTeamLock,
+          twoFa: { config: params.config, error: 'INVALID_REFRESH_TOKEN' },
         }),
       },
     );

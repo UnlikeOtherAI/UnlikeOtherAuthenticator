@@ -67,6 +67,21 @@ The audience check runs after the signature so an unauthenticated caller cannot
 use the distinct error code as an oracle. `aud` must be a JSON string; an array
 audience is refused even if it contains the right value.
 
+### Shared-path mutations (`PUT` / `DELETE /billing/v1/credit-budgets`)
+
+Because `GET` and `PUT /billing/v1/credit-budgets` share one path (and `DELETE`
+verifies against the same endpoint audience), mutating assertions must also carry a
+signed `budget_request` claim mirroring the exact method and request payload (matching
+the `native_scope` claim pattern on `/billing/v1/credit-budgets/scopes`):
+
+- `PUT /billing/v1/credit-budgets`: `{ method: "PUT", product, organization_id, team_id, scope_type, scope_id, period, mode, limit_credits, warn_threshold_percent, block_humans_when_over, degrade_model, degrade_provider, expected_version }`
+- `DELETE /billing/v1/credit-budgets/:policyId`: `{ method: "DELETE", policy_id, expected_version }`
+
+If `budget_request` is present and does not match the request byte-for-byte, UOA refuses
+immediately with `403 BUDGET_REQUEST_MISMATCH` in both modes. If `budget_request` is
+omitted, `BILLING_ACTOR_AUDIENCE_MODE=warn` logs a warning and `enforce` refuses with
+`403 BUDGET_REQUEST_CLAIM_REQUIRED`.
+
 Failures:
 
 | Condition | Status | Code |

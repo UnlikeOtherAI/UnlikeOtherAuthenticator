@@ -39,7 +39,7 @@ export function createRefreshTokenRotationPolicyGuard(params: {
   validateSource?: boolean;
   twoFa?: {
     config: Parameters<typeof resolveTwoFaPolicy>[0]['config'];
-    error: 'INTERACTION_REQUIRED';
+    error: 'INTERACTION_REQUIRED' | 'INVALID_REFRESH_TOKEN';
   };
 }): (row: RefreshRotationRow) => Promise<void> {
   return async ({ userId, domain, orgId, teamId, twoFaCompleted }) => {
@@ -97,6 +97,9 @@ export function createRefreshTokenRotationPolicyGuard(params: {
           twoFaCompleted,
         })
       ) {
+        if (params.twoFa.error === 'INVALID_REFRESH_TOKEN') {
+          throw new AppError('UNAUTHORIZED', 401, 'INVALID_REFRESH_TOKEN');
+        }
         throw new AppError('FORBIDDEN', 403, params.twoFa.error);
       }
     }

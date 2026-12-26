@@ -91,7 +91,10 @@ export function registerOrgContractRoutes(app: FastifyInstance): void {
           userEpochLock: 'shared',
         });
       }
-      return getOrgContractStatus({ orgId, contractKey, callerUserId }, { prisma });
+      return getOrgContractStatus(
+        { orgId, contractKey, callerUserId, config: request.config },
+        { prisma },
+      );
     });
 
     reply.header('Cache-Control', 'private, no-store');
@@ -122,6 +125,7 @@ export function registerOrgContractRoutes(app: FastifyInstance): void {
             contractVersion: body.contract_version,
             authorityDeclared: body.authority_declared,
             scopeDeclared: body.scope_declared,
+            config: request.config,
           },
           { prisma },
         );
@@ -153,6 +157,7 @@ export function registerOrgContractRoutes(app: FastifyInstance): void {
             contractKey,
             callerUserId,
             targetUserId: body.target_user_id,
+            config: request.config,
           },
           { prisma },
         );

@@ -1,17 +1,19 @@
-import type { FastifyInstance, FastifyRequest } from 'fastify';
+import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 
+import { getOrgAccessRequestsBackendMode } from '../../config/env.js';
 import { asPrismaClient } from '../../db/tenant-context.js';
 import { configVerifier } from '../../middleware/config-verifier.js';
 import requireDomainHashAuthForDomainQuery from '../../middleware/domain-hash-auth.js';
 import { requireOrgFeatures } from '../../middleware/org-features.js';
+import { requireOrgBackendOnly } from '../../middleware/org-role-guard.js';
 import { setTenantContextFromRequest } from '../../plugins/tenant-context.plugin.js';
 import {
   approveAccessRequest,
   listAccessRequests,
   rejectAccessRequest,
 } from '../../services/access-request.service.js';
-import { AppError } from '../../utils/errors.js';
+import { AppError, isAppError } from '../../utils/errors.js';
 import { assertVerifiedDomainMatchesQuery, normalizeDomain } from './domain-context.js';
 
 const DomainQuerySchema = z
@@ -50,6 +52,31 @@ async function parseDomainContextHook(request: FastifyRequest): Promise<void> {
   parseDomainContext(request);
 }
 
+const strictOrgBackendOnlyGuard = requireOrgBackendOnly();
+
+async function enforceOrWarnAccessRequestBackendOnly(
+  request: FastifyRequest,
+  reply: FastifyReply,
+): Promise<void> {
+  try {
+    await strictOrgBackendOnlyGuard(request, reply);
+  } catch (err) {
+    if (getOrgAccessRequestsBackendMode() === 'enforce' || !isAppError(err)) {
+      throw err;
+    }
+    request.log.warn(
+      {
+        code: err.message,
+        statusCode: err.statusCode,
+        domain: request.config?.domain,
+        orgId: (request.params as { orgId?: string } | undefined)?.orgId,
+        route: request.routeOptions?.url ?? request.url,
+      },
+      'access-request route would be refused by requireOrgBackendOnly under enforce mode',
+    );
+  }
+}
+
 export function registerAccessRequestRoutes(app: FastifyInstance): void {
   app.get(
     '/org/organisations/:orgId/teams/:teamId/access-requests',
@@ -59,6 +86,7 @@ export function registerAccessRequestRoutes(app: FastifyInstance): void {
         configVerifier,
         parseDomainContextHook,
         requireOrgFeatures,
+        enforceOrWarnAccessRequestBackendOnly,
       ],
     },
     async (request, reply) => {
@@ -87,6 +115,7 @@ export function registerAccessRequestRoutes(app: FastifyInstance): void {
         configVerifier,
         parseDomainContextHook,
         requireOrgFeatures,
+        enforceOrWarnAccessRequestBackendOnly,
       ],
     },
     async (request, reply) => {
@@ -123,6 +152,7 @@ export function registerAccessRequestRoutes(app: FastifyInstance): void {
         configVerifier,
         parseDomainContextHook,
         requireOrgFeatures,
+        enforceOrWarnAccessRequestBackendOnly,
       ],
     },
     async (request, reply) => {

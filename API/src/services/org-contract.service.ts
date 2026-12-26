@@ -5,7 +5,11 @@ import { getAdminPrisma } from '../db/prisma.js';
 import { AppError } from '../utils/errors.js';
 import { formatSelfKycStatus, type SelfKycStatus } from './kyc-verification.service.js';
 import { writeOrgAuditLog } from './org-audit-log.service.js';
-import { GUEST_ROLE } from './role-grants.js';
+import {
+  configRoleHoldsCapability,
+  GUEST_ROLE,
+  type RoleGrantsConfig,
+} from './role-grants.js';
 
 export type OrgContractSection = {
   id: string;
@@ -41,6 +45,7 @@ export type OrgContractStatusResponse = {
   document: OrgContractDocument;
   agreement: OrgContractAgreement;
   viewer_kyc: SelfKycStatus;
+  viewer_can_sign: boolean;
 };
 
 const DEEPTEST_CONTRACT_SECTIONS: readonly OrgContractSection[] = [
@@ -169,13 +174,17 @@ async function requireActiveOrgMembership(
   return { orgName: org.name, role: membership.role };
 }
 
+function canSignOrgContract(config: RoleGrantsConfig | undefined, orgRole: string): boolean {
+  return configRoleHoldsCapability(config ?? {}, 'org', orgRole, 'organisation.manage');
+}
+
 export async function getOrgContractStatus(
-  params: { orgId: string; contractKey: string; callerUserId: string },
+  params: { orgId: string; contractKey: string; callerUserId: string; config?: RoleGrantsConfig },
   deps?: { prisma?: ContractDb },
 ): Promise<OrgContractStatusResponse> {
   const prisma = deps?.prisma ?? getAdminPrisma();
   const document = getPublishedOrgContractDocument(params.contractKey);
-  const { orgName } = await requireActiveOrgMembership(prisma, params.orgId, params.callerUserId);
+  const { orgName, role } = await requireActiveOrgMembership(prisma, params.orgId, params.callerUserId);
 
   const [callerUser, callerKyc, activeSignature, latestRequest] = await Promise.all([
     prisma.user.findUnique({ where: { id: params.callerUserId }, select: { name: true } }),
@@ -232,6 +241,7 @@ export async function getOrgContractStatus(
     document,
     agreement,
     viewer_kyc: formatSelfKycStatus(params.callerUserId, callerKyc, callerUser?.name),
+    viewer_can_sign: canSignOrgContract(params.config, role),
   };
 }
 
@@ -244,6 +254,7 @@ export async function signOrgContract(
     contractVersion: string;
     authorityDeclared: boolean;
     scopeDeclared: boolean;
+    config?: RoleGrantsConfig;
   },
   deps?: { prisma?: ContractDb },
 ): Promise<OrgContractStatusResponse> {
@@ -259,7 +270,10 @@ export async function signOrgContract(
     if (typeof tx.$queryRaw === 'function') {
       await tx.$queryRaw`SELECT id FROM organisations WHERE id = ${params.orgId} FOR UPDATE`;
     }
-    await requireActiveOrgMembership(tx, params.orgId, params.callerUserId);
+    const { role } = await requireActiveOrgMembership(tx, params.orgId, params.callerUserId);
+    if (!canSignOrgContract(params.config, role)) {
+      throw new AppError('FORBIDDEN', 403, 'ACCESS_DENIED');
+    }
 
     const kyc = await tx.userIdentityVerification.findUnique({
       where: { userId: params.callerUserId },
@@ -320,7 +334,12 @@ export async function signOrgContract(
     );
 
     return getOrgContractStatus(
-      { orgId: params.orgId, contractKey: params.contractKey, callerUserId: params.callerUserId },
+      {
+        orgId: params.orgId,
+        contractKey: params.contractKey,
+        callerUserId: params.callerUserId,
+        config: params.config,
+      },
       { prisma: tx },
     );
   });
@@ -332,6 +351,7 @@ export async function askOrgContractSigner(
     contractKey: string;
     callerUserId: string;
     targetUserId: string;
+    config?: RoleGrantsConfig;
   },
   deps?: { prisma?: ContractDb },
 ): Promise<OrgContractStatusResponse> {
@@ -349,6 +369,9 @@ export async function askOrgContractSigner(
     });
     if (!targetMembership || targetMembership.status !== 'ACTIVE' || targetMembership.role === GUEST_ROLE) {
       throw new AppError('NOT_FOUND', 404, 'USER_NOT_FOUND');
+    }
+    if (!canSignOrgContract(params.config, targetMembership.role)) {
+      throw new AppError('FORBIDDEN', 403, 'ACCESS_DENIED');
     }
 
     const existing = await tx.organisationContractSignature.findFirst({
@@ -389,7 +412,12 @@ export async function askOrgContractSigner(
     );
 
     return getOrgContractStatus(
-      { orgId: params.orgId, contractKey: params.contractKey, callerUserId: params.callerUserId },
+      {
+        orgId: params.orgId,
+        contractKey: params.contractKey,
+        callerUserId: params.callerUserId,
+        config: params.config,
+      },
       { prisma: tx },
     );
   });

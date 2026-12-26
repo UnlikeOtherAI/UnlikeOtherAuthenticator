@@ -317,7 +317,7 @@ export const teamSwitchDocumentation = {
   operation_id:
     'Not accepted — deterministic predecessor/target binding is the operation identity.',
   assurance:
-    'UOA rechecks the exact target ACTIVE organisation and team memberships, server-owned product scope policy, target effective 2FA policy, user enrollment, and signature policy before any rotation. RefreshToken.twoFaCompleted is copied from the one-time authorization code and remains immutable for the complete family; legacy rows default false.',
+    'UOA rechecks the exact target ACTIVE organisation and team memberships, server-owned product scope policy, target effective 2FA policy, user enrollment, and signature policy before any rotation. RefreshToken.twoFaCompleted is copied from the one-time authorization code and remains immutable for the complete family; legacy rows default false. Ordinary refresh rotation (grant_type=refresh_token) also rechecks current effective 2FA policy and user enrollment before rotating, refusing insufficient families with 401 INVALID_REFRESH_TOKEN without consuming them.',
   response:
     'The normal access_token + refresh_token envelope, scoped exactly to organization_id/team_id, with no firstLogin block. Persist the pair atomically before using it.',
   replay:

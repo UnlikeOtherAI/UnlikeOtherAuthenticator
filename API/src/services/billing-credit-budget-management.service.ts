@@ -1,7 +1,9 @@
 import { BillingAssignmentScope, Prisma, type BillingCreditBudgetPolicy, type PrismaClient } from '@prisma/client';
 import type { BillingCreditBudgetWriteV1 } from '@unlikeotherai/billing-statement-protocol';
 
+import { getBillingActorAudienceMode } from '../config/env.js';
 import { getAdminPrisma } from '../db/prisma.js';
+import { getAppLogger } from '../utils/app-logger.js';
 import { AppError } from '../utils/errors.js';
 import { type BillingActor, verifyBillingActor } from './billing-actor.service.js';
 import type { VerifiedBillingAppKey } from './billing-app-key.service.js';
@@ -51,6 +53,44 @@ async function authorize(auth: Auth, prisma: PrismaClient,
     teamId: auth.request.teamId,
   }, { prisma });
   return { actor, viewer };
+}
+
+function assertSignedBudgetRequest(
+  actor: BillingActor,
+  auth: Auth,
+  expected: Record<string, unknown>,
+): void {
+  const signed = actor.budget_request;
+  if (signed === undefined) {
+    if (getBillingActorAudienceMode() === 'enforce') {
+      throw new AppError('FORBIDDEN', 403, 'BUDGET_REQUEST_CLAIM_REQUIRED');
+    }
+    try {
+      getAppLogger().warn(
+        {
+          endpoint: '/billing/v1/credit-budgets',
+          method: expected.method,
+          product: auth.request.product,
+          app_key_id: auth.credential.id,
+        },
+        'billing credit-budget mutation actor assertion omitted budget_request claim',
+      );
+    } catch {
+      // Logger is absent in unit tests; warning must not break warn-mode acceptance.
+    }
+    return;
+  }
+  if (
+    !signed ||
+    typeof signed !== 'object' ||
+    Array.isArray(signed) ||
+    Object.keys(signed).length !== Object.keys(expected).length ||
+    Object.entries(expected).some(
+      ([key, value]) => (signed as Record<string, unknown>)[key] !== value,
+    )
+  ) {
+    throw new AppError('FORBIDDEN', 403, 'BUDGET_REQUEST_MISMATCH');
+  }
 }
 
 async function lockLiveManager(tx: Prisma.TransactionClient,
@@ -232,6 +272,22 @@ export async function putCreditBudget(auth: Auth, input: BillingCreditBudgetWrit
     throw new AppError('BAD_REQUEST', 400, 'BUDGET_MODE_UNSUPPORTED');
   }
   const limit = validatePolicy(input);
+  assertSignedBudgetRequest(actor, auth, {
+    method: 'PUT',
+    product: input.product,
+    organization_id: input.organization_id,
+    team_id: input.team_id,
+    scope_type: input.scope_type,
+    scope_id: input.scope_id,
+    period: input.period,
+    mode: input.mode,
+    limit_credits: input.limit_credits,
+    warn_threshold_percent: input.warn_threshold_percent,
+    block_humans_when_over: input.block_humans_when_over,
+    degrade_model: input.degrade_model,
+    degrade_provider: input.degrade_provider,
+    expected_version: input.expected_version ?? null,
+  });
   const proofDeps = { fetchProof: memoizedBudgetProof(deps?.proofDeps?.fetchProof) };
   // Record the action intent before the serializable write transaction so the
   // financial-authority trigger's FOR UPDATE locks release immediately (no lock-order
@@ -342,6 +398,11 @@ export async function deleteCreditBudget(auth: Auth, policyId: string,
   expectedVersion: number, deps?: { prisma?: PrismaClient }) {
   const prisma = deps?.prisma ?? getAdminPrisma();
   const { actor, viewer } = await authorize(auth, prisma);
+  assertSignedBudgetRequest(actor, auth, {
+    method: 'DELETE',
+    policy_id: policyId,
+    expected_version: expectedVersion,
+  });
   const preflightRow = await prisma.billingCreditBudgetPolicy.findUnique({ where: { id: policyId } });
   if (!preflightRow || preflightRow.product !== auth.request.product
     || preflightRow.orgId !== auth.request.organisationId
