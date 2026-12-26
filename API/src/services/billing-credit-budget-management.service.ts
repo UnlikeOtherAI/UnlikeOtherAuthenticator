@@ -263,6 +263,11 @@ export async function putCreditBudget(auth: Auth, input: BillingCreditBudgetWrit
       && existing.ownerUserId !== source?.ownerUserId) {
       throw new AppError('BAD_REQUEST', 409, 'BUDGET_RUN_OWNER_CONFLICT');
     }
+    const orgManager = isBillingManager({
+      scope: BillingAssignmentScope.ORGANISATION,
+      orgRole: role.org_role,
+      teamRole: role.team_role,
+    });
     if (!manager) {
       if (input.scope_type !== 'run' || input.mode !== 'enforce') {
         throw new AppError('FORBIDDEN', 403, 'BUDGET_MANAGER_REQUIRED');
@@ -272,7 +277,10 @@ export async function putCreditBudget(auth: Auth, input: BillingCreditBudgetWrit
           (existing.limitMicrocredits !== null && (limit === null || limit > existing.limitMicrocredits))))) {
         throw new AppError('FORBIDDEN', 403, 'BUDGET_RUN_OWNER_REQUIRED');
       }
-    } else {
+    } else if (orgManager) {
+      // z_billing_customer_financial_authority enforces org-manager standing on
+      // billing_customer_action_intents; team-only admins and run owners rely on
+      // Serializable optimistic concurrency (expected_version) until a dedicated table exists.
       await authorizeBillingCustomerAction(
         {
           credential: auth.credential,
@@ -343,25 +351,32 @@ export async function deleteCreditBudget(auth: Auth, policyId: string,
     if (!manager) {
       throw new AppError('FORBIDDEN', 403, 'BUDGET_MANAGER_REQUIRED');
     }
-    await authorizeBillingCustomerAction(
-      {
-        credential: auth.credential,
-        organisationId: auth.request.organisationId,
-        teamId: row.scopeType === 'organization' ? null : auth.request.teamId,
-        userId: auth.request.userId,
-        authorityScope:
-          row.scopeType === 'organization'
-            ? BillingAssignmentScope.ORGANISATION
-            : BillingAssignmentScope.TEAM,
-        operation: BILLING_CUSTOMER_ACTION.CREDIT_BUDGET_DELETE,
-        actor,
-        request: {
-          policy_id: policyId,
-          expected_version: expectedVersion,
+    const orgManager = isBillingManager({
+      scope: BillingAssignmentScope.ORGANISATION,
+      orgRole: role.org_role,
+      teamRole: role.team_role,
+    });
+    if (orgManager) {
+      await authorizeBillingCustomerAction(
+        {
+          credential: auth.credential,
+          organisationId: auth.request.organisationId,
+          teamId: row.scopeType === 'organization' ? null : auth.request.teamId,
+          userId: auth.request.userId,
+          authorityScope:
+            row.scopeType === 'organization'
+              ? BillingAssignmentScope.ORGANISATION
+              : BillingAssignmentScope.TEAM,
+          operation: BILLING_CUSTOMER_ACTION.CREDIT_BUDGET_DELETE,
+          actor,
+          request: {
+            policy_id: policyId,
+            expected_version: expectedVersion,
+          },
         },
-      },
-      { prisma: tx },
-    );
+        { prisma: tx },
+      );
+    }
     if (row.version !== expectedVersion) throw new AppError('BAD_REQUEST', 409, 'BUDGET_VERSION_CONFLICT');
     const updated = await tx.billingCreditBudgetPolicy.update({ where: { id: row.id },
       data: { disabledAt: new Date(), version: { increment: 1 } },

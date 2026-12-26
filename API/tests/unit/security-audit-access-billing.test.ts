@@ -7,6 +7,7 @@ import { createApp } from '../../src/app.js';
 import { requireDomainHashAuth } from '../../src/middleware/domain-hash-auth.js';
 import { tokenExchangePreAuthRateLimiter } from '../../src/routes/auth/rate-limit-keys.js';
 import { verifyBillingActor } from '../../src/services/billing-actor.service.js';
+import { deleteCreditBudget } from '../../src/services/billing-credit-budget-management.service.js';
 import { readBoundedResponseText } from '../../src/services/billing-ledger-http.service.js';
 import { applyRecurringAddonWebhook } from '../../src/services/billing-recurring-addon-webhook-apply.service.js';
 import { confirmAuthenticatedDirectBillingServiceAccess } from '../../src/services/billing-service-access.service.js';
@@ -274,6 +275,92 @@ describe('Security audit hardening: RBAC, billing, signatures, facebook proof, H
     const res = new Response(stream, { status: 200 });
     await expect(readBoundedResponseText(res, 100, () => new Error('TOO_LARGE'))).rejects.toThrow('TOO_LARGE');
     expect(chunksRead).toBeLessThanOrEqual(2);
+  });
+
+  it('BILL-2: deleteCreditBudget binds org-manager mutations to single-use actor.jti intents and rejects payload-mismatch replays', async () => {
+    const { privateKey, publicKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
+    const publicJwk = { ...(publicKey.export({ format: 'jwk' }) as Record<string, unknown>), kid: 'k-bud', alg: 'RS256', use: 'sig' };
+    const now = Math.floor(Date.now() / 1000);
+    const actorToken = await new SignJWT({
+      product: 'deepwater',
+      organisation_id: 'org-1',
+      team_id: 'team-1',
+      tv: 0,
+    })
+      .setProtectedHeader({ alg: 'RS256', kid: 'k-bud', typ: 'uoa-actor+jwt' })
+      .setIssuer('https://app.example.com')
+      .setAudience('https://auth.example.com/billing/v1/credit-budgets')
+      .setSubject('usr-owner')
+      .setJti('budget-jti-replay-1')
+      .setIssuedAt(now)
+      .setExpirationTime(now + 45)
+      .sign(privateKey);
+
+    const credential = {
+      id: 'app-key-1',
+      purpose: BillingAppKeyPurpose.CUSTOMER_LIFECYCLE,
+      actorIssuer: 'https://app.example.com',
+      actorAudience: 'https://auth.example.com',
+      actorKeyId: 'k-bud',
+      actorPublicJwk: publicJwk,
+      service: { id: 'svc-1', identifier: 'deepwater' },
+    } as never;
+
+    const tx = {
+      $executeRaw: vi.fn().mockResolvedValue(1),
+      $queryRaw: vi.fn().mockResolvedValue([{ token_version: 0, org_role: 'owner', team_role: 'admin' }]),
+      billingCreditBudgetPolicy: {
+        findUnique: vi.fn().mockResolvedValue({
+          id: 'pol-1',
+          product: 'deepwater',
+          orgId: 'org-1',
+          teamId: null,
+          scopeType: 'organization',
+          version: 2,
+        }),
+        update: vi.fn(),
+      },
+      billingCustomerActionIntent: {
+        findUnique: vi.fn().mockResolvedValue({
+          appKeyId: 'app-key-1',
+          serviceId: 'svc-1',
+          orgId: 'org-1',
+          teamId: null,
+          requestedByUserId: 'usr-owner',
+          authorityScope: 'ORGANISATION',
+          operation: 'credit_budget_delete',
+          actorJti: 'budget-jti-replay-1',
+          actorTokenVersion: 0,
+          actorExpiresAt: new Date((now + 45) * 1000),
+          requestDigest: '0'.repeat(64),
+        }),
+        create: vi.fn(),
+      },
+    };
+    const prisma = {
+      user: { findFirst: vi.fn().mockResolvedValue({ id: 'usr-owner' }) },
+      organisation: { findUnique: vi.fn().mockResolvedValue({ id: 'org-1', lifecycleStatus: 'ACTIVE' }) },
+      orgMember: { findUnique: vi.fn().mockResolvedValue({ status: 'ACTIVE', role: 'owner' }) },
+      team: { findUnique: vi.fn().mockResolvedValue({ id: 'team-1', orgId: 'org-1', lifecycleStatus: 'ACTIVE' }) },
+      teamMember: { findUnique: vi.fn().mockResolvedValue({ status: 'ACTIVE', teamRole: 'admin' }) },
+      enterpriseProductReadiness: { findUnique: vi.fn().mockResolvedValue(null) },
+      orgSsoPolicy: { findUnique: vi.fn().mockResolvedValue(null) },
+      $transaction: vi.fn(async (fn: (inner: typeof tx) => unknown) => fn(tx)),
+    } as never;
+
+    await expect(
+      deleteCreditBudget(
+        {
+          credential,
+          actorToken,
+          request: { product: 'deepwater', organisationId: 'org-1', teamId: 'team-1', userId: 'usr-owner' },
+        },
+        'pol-1',
+        2,
+        { prisma },
+      ),
+    ).rejects.toMatchObject({ statusCode: 409, message: 'BILLING_CUSTOMER_ACTION_REPLAY_CONFLICT' });
+    expect(tx.billingCreditBudgetPolicy.update).not.toHaveBeenCalled();
   });
 
   it('SIG-1 & SIG-2: blocks renaming published agreements and blocks creating required agreement while enabled', async () => {

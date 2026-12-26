@@ -178,16 +178,6 @@ export async function seed(product = 'deepwater'): Promise<void> {
       VALUES (${ids.credit}, ${ids.account}, ${ids.customer}, ${ids.org}, NULL,
         'ORGANISATION', ${ids.org}, 'USD', 100, CURRENT_TIMESTAMP)`);
   });
-  await prisma.billingAppKey.create({ data: {
-    id: actorCredential.id, serviceId: ids.service,
-    purpose: BillingAppKeyPurpose.CUSTOMER_LIFECYCLE,
-    name: 'Prepaid Rating Lifecycle Key', keyPrefix: 'uoa_bill_prepaid',
-    secretDigest: createHash('sha256').update('uoa_bill_prepaid_secret').digest('hex'),
-    actorIssuer: actorCredential.actorIssuer, actorAudience: actorCredential.actorAudience,
-    actorKeyId: actorCredential.actorKeyId,
-    actorPublicJwk: actorCredential.actorPublicJwk as Prisma.InputJsonValue,
-    checkoutReturnOrigins: ['https://deepwater.example.com'], createdByEmail: 'admin@example.com',
-  } });
   await prisma.billingLedgerRuntimeKey.create({ data: {
     id: ids.key, serviceId: ids.service,
     secretDigest: createHash('sha256').update(secret).digest('hex'),
@@ -220,11 +210,11 @@ beforeAll(async () => {
     const pair = await generateKeyPair('RS256', { extractable: true });
     signingKey = pair.privateKey;
     actorCredential = {
-      id: 'billing-key-prepaid-rating', purpose: BillingAppKeyPurpose.CUSTOMER_LIFECYCLE,
+      id: 'billing-key-prepaid-rating', purpose: BillingAppKeyPurpose.ENTITLEMENT,
       actorIssuer: issuer, actorAudience: `${issuer}/billing/v1/effective-tariff`,
       actorKeyId: 'prepaid-test-key', actorPublicJwk: {
         ...await exportJWK(pair.publicKey), kid: 'prepaid-test-key', alg: 'RS256', use: 'sig',
-      }, checkoutReturnOrigins: ['https://deepwater.example.com'], service: {
+      }, checkoutReturnOrigins: [], service: {
         id: ids.service, identifier: product, name: product,
       },
     };
