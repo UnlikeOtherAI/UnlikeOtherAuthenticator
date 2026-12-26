@@ -43,7 +43,7 @@ async function runHookList(
   }
 }
 
-function createCollector(parentApp: FastifyInstance): {
+function createCollector(closeCallbacks: Array<() => unknown>): {
   stub: FastifyInstance;
   routes: Map<string, CapturedWsRoute>;
 } {
@@ -55,7 +55,7 @@ function createCollector(parentApp: FastifyInstance): {
     },
     addHook(name: string, fn: HookFn) {
       if (name === 'onClose') {
-        parentApp.addHook('onClose', fn as () => Promise<void>);
+        closeCallbacks.push(fn as () => unknown);
       }
       return stub;
     },
@@ -138,11 +138,18 @@ function registerLazyWsStub(
  * while lazily importing their underlying route/service modules on first hit.
  */
 export function registerLazyWebSocketRoutes(app: FastifyInstance): void {
+  const closeCallbacks: Array<() => unknown> = [];
+  app.addHook('onClose', async () => {
+    for (const cb of closeCallbacks) {
+      await cb();
+    }
+  });
+
   let settingsRoutesPromise: Promise<Map<string, CapturedWsRoute>> | undefined;
   const loadSettingsRoutes = (): Promise<Map<string, CapturedWsRoute>> => {
     settingsRoutesPromise ??= (async () => {
       const { registerSettingsEvents } = await import('./oauth/settings-events.js');
-      const { stub, routes } = createCollector(app);
+      const { stub, routes } = createCollector(closeCallbacks);
       registerSettingsEvents(stub);
       return routes;
     })().catch((err) => {
@@ -154,7 +161,7 @@ export function registerLazyWebSocketRoutes(app: FastifyInstance): void {
 
   registerLazyWsStub(app, '/auth/registration/events', async () => {
     const { registerRegistrationWebSocket } = await import('./auth/registration-websocket.js');
-    const { stub, routes } = createCollector(app);
+    const { stub, routes } = createCollector(closeCallbacks);
     registerRegistrationWebSocket(stub);
     const route = routes.get('/auth/registration/events');
     if (!route) throw new Error('Failed to collect /auth/registration/events route');
