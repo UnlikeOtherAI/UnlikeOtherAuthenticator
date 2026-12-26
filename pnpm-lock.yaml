@@ -145,6 +145,9 @@ importers:
       pg:
         specifier: 8.23.1
         version: 8.23.1
+      prisma:
+        specifier: ^6.3.1
+        version: 6.19.3(typescript@5.9.3)
       qrcode:
         specifier: ^1.5.4
         version: 1.5.4
@@ -185,9 +188,6 @@ importers:
       '@types/xml-encryption':
         specifier: ^1.2.4
         version: 1.2.4
-      prisma:
-        specifier: ^6.3.1
-        version: 6.19.3(typescript@5.9.3)
       tsx:
         specifier: ^4.19.2
         version: 4.21.0

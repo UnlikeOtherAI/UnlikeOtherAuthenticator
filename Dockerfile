@@ -52,7 +52,7 @@ COPY --chown=node:node packages/billing-statement-protocol/package.json packages
 COPY --chown=node:node packages/slug/package.json packages/slug/
 COPY --chown=node:node API/prisma/ API/prisma/
 
-RUN pnpm install --frozen-lockfile --filter @uoa/api... --filter @uoa/auth...
+RUN pnpm install --prod --frozen-lockfile --filter @uoa/api... --filter @uoa/auth...
 RUN pnpm --filter @uoa/api prisma:generate
 
 COPY --from=build --chown=node:node /app/API/dist/ API/dist/

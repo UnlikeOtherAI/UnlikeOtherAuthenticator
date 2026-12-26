@@ -13,18 +13,21 @@ describe.skipIf(!process.env.DATABASE_URL)('privileged seat schema authority', (
   });
   afterAll(async () => { await db?.cleanup(); });
 
-  it('retains explicit trusted and temporary schema order after all migrations', async () => {
-    const functions = await db.prisma.$queryRaw<Array<{ proname: string; proconfig: string[] }>>`
-      SELECT proname, proconfig FROM pg_proc
-      WHERE pronamespace = current_schema()::regnamespace AND proname IN (
-        'billing_seat_touch_org', 'billing_seat_touch_change', 'billing_seat_eligible',
-        'billing_seat_refresh_org', 'billing_seat_refresh_change')
+  it('retains explicit trusted and temporary schema order on every SECURITY DEFINER function after all migrations', async () => {
+    const functions = await db.prisma.$queryRaw<
+      Array<{ signature: string; proconfig: string[] | null }>
+    >`
+      SELECT oid::regprocedure::text AS signature, proconfig
+      FROM pg_proc
+      WHERE pronamespace = current_schema()::regnamespace
+        AND prosecdef = true
+      ORDER BY proname, oid
     `;
-    expect(functions).toHaveLength(5);
+    expect(functions.length).toBeGreaterThanOrEqual(5);
+    const searchPathPattern = new RegExp(`^search_path=pg_catalog, ("?)${db.schema}\\1, pg_temp$`);
     for (const fn of functions) {
-      expect(fn.proconfig, fn.proname).toEqual([
-        expect.stringMatching(/^search_path=pg_catalog, [^,]+, pg_temp$/),
-      ]);
+      const searchPathEntry = fn.proconfig?.find((entry) => entry.startsWith('search_path='));
+      expect(searchPathEntry, fn.signature).toMatch(searchPathPattern);
     }
   });
 
