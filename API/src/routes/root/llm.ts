@@ -4,11 +4,11 @@
 // Cross-device confirmation advances the original flow without code entry.
 import type { FastifyInstance } from 'fastify';
 
-let cachedLlmMarkdown: Promise<string> | undefined;
+let cachedLlmMarkdownBuffer: Promise<Buffer> | undefined;
 
-function getLlmMarkdown(): Promise<string> {
-  cachedLlmMarkdown ??= buildLlmMarkdown();
-  return cachedLlmMarkdown;
+function getLlmMarkdownBuffer(): Promise<Buffer> {
+  cachedLlmMarkdownBuffer ??= buildLlmMarkdown().then((md) => Buffer.from(md, 'utf-8'));
+  return cachedLlmMarkdownBuffer;
 }
 
 async function buildLlmMarkdown(): Promise<string> {
@@ -134,6 +134,6 @@ ${llmBillingMarkdown}\n${llmBillingRegionMarkdown}\n${llmBillingSmsMarkdown}\n${
 export function registerLlmRoute(app: FastifyInstance): void {
   app.get('/llm', async (_request, reply) => {
     reply.header('Cache-Control', 'no-store');
-    reply.type('text/markdown; charset=utf-8').send(await getLlmMarkdown());
+    reply.type('text/markdown; charset=utf-8').send(await getLlmMarkdownBuffer());
   });
 }

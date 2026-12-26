@@ -1,8 +1,6 @@
 import type { FastifyInstance } from 'fastify';
 
 import { isOAuthAccessTokenJwksEnabled, isUserAccessTokenRs256Enabled } from '../../config/env.js';
-import { getAccessTokenPublicJwks } from '../../services/oauth/access-token.service.js';
-import { getUserAccessTokenPublicJwks } from '../../services/user-access-token-key.service.js';
 import { buildPublicErrorBody } from '../../utils/error-response.js';
 
 // Public JWKS for the RS256 tokens UOA issues: confidential resource tokens and
@@ -15,7 +13,7 @@ import { buildPublicErrorBody } from '../../utils/error-response.js';
 // are keys UOA *verifies* clients with, not keys it signs with. Do not conflate.
 export function registerOAuthJwksRoute(app: FastifyInstance): void {
   let cachedCacheKey = '';
-  let cachedJson = '';
+  let cachedBuffer: Buffer | undefined;
   app.get('/oauth/jwks.json', async (_request, reply) => {
     const resourceTokens = isOAuthAccessTokenJwksEnabled();
     const userAccessTokens = isUserAccessTokenRs256Enabled();
@@ -24,16 +22,24 @@ export function registerOAuthJwksRoute(app: FastifyInstance): void {
       return;
     }
     const sets = await Promise.all([
-      resourceTokens ? getAccessTokenPublicJwks() : Promise.resolve({ keys: [] }),
-      userAccessTokens ? getUserAccessTokenPublicJwks() : Promise.resolve({ keys: [] }),
+      resourceTokens
+        ? import('../../services/oauth/access-token.service.js').then((m) =>
+            m.getAccessTokenPublicJwks(),
+          )
+        : Promise.resolve({ keys: [] }),
+      userAccessTokens
+        ? import('../../services/user-access-token-key.service.js').then((m) =>
+            m.getUserAccessTokenPublicJwks(),
+          )
+        : Promise.resolve({ keys: [] }),
     ]);
     const keys = sets.flatMap((set) => set.keys);
     const keySignature = keys.map((k) => `${k.kid ?? ''}:${k.n ?? ''}`).join('|');
-    if (keySignature !== cachedCacheKey || !cachedJson) {
+    if (keySignature !== cachedCacheKey || !cachedBuffer) {
       cachedCacheKey = keySignature;
-      cachedJson = JSON.stringify({ keys });
+      cachedBuffer = Buffer.from(JSON.stringify({ keys }), 'utf-8');
     }
     reply.header('Cache-Control', 'public, max-age=300');
-    reply.type('application/json; charset=utf-8').send(cachedJson);
+    reply.type('application/json; charset=utf-8').send(cachedBuffer);
   });
 }

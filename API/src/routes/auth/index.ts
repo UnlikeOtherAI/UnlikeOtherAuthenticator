@@ -35,10 +35,15 @@ import { registerAuthSocialRoute } from './social.js';
 import { registerAuthCallbackRoute } from './callback.js';
 import { registerFacebookEmailProofRoute } from './facebook-email-proof.js';
 
-export function registerAuthRoutes(app: FastifyInstance): void {
+export function registerAuthRoutes(
+  app: FastifyInstance,
+  options?: { includeWebsocket?: boolean },
+): void {
   registerMachineBrowserRoutes(app);
   registerPendingRegistrationRoutes(app);
-  registerRegistrationWebSocket(app);
+  if (options?.includeWebsocket !== false) {
+    registerRegistrationWebSocket(app);
+  }
   registerLifecycleStatusRoutes(app);
   registerActionVerificationRoutes(app);
   registerAccountDeletionRequestRoutes(app);

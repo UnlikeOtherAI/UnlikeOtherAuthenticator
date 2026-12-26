@@ -140,11 +140,15 @@ function pathnameOf(request: FastifyRequest): string {
 export function registerProductApiBulkhead(
   app: FastifyInstance,
   options: BulkheadOptions,
+  sharedBulkhead?: Bulkhead,
 ): Bulkhead {
-  const bulkhead = createBulkhead(options);
+  const bulkhead = sharedBulkhead ?? createBulkhead(options);
 
-  app.addHook('onRequest', async (request, reply) => {
-    if (!isProductApiPath(pathnameOf(request))) return;
+  app.addHook('onRequest', (request, reply, done) => {
+    if (!isProductApiPath(pathnameOf(request))) {
+      done();
+      return;
+    }
     const arrivedAt = performance.now();
 
     // A client that drops the connection while queued must not be handed a slot later.
@@ -152,22 +156,26 @@ export function registerProductApiBulkhead(
     const onCloseWhileQueued = (): void => clientGone.abort();
     reply.raw.once('close', onCloseWhileQueued);
 
-    let release: () => void;
-    try {
-      release = await bulkhead.acquire(clientGone.signal);
-    } catch (error) {
-      reply.raw.off('close', onCloseWhileQueued);
-      if (!(error instanceof BulkheadRefused)) throw error;
-      reply.header('Retry-After', RETRY_AFTER_SECONDS);
-      throw new AppError('SERVICE_UNAVAILABLE', 503, 'PRODUCT_API_BUSY');
-    }
-    reply.raw.off('close', onCloseWhileQueued);
-
-    slotWaits.set(request, performance.now() - arrivedAt);
-    heldSlots.set(request, release);
-    // `onResponse` releases on the normal and error paths; the raw 'close' covers a
-    // client that disconnects mid-handler, which Fastify never reports as a response.
-    reply.raw.once('close', () => releaseSlot(request));
+    bulkhead
+      .acquire(clientGone.signal)
+      .then((release) => {
+        reply.raw.off('close', onCloseWhileQueued);
+        slotWaits.set(request, performance.now() - arrivedAt);
+        heldSlots.set(request, release);
+        // `onResponse` releases on the normal and error paths; the raw 'close' covers a
+        // client that disconnects mid-handler, which Fastify never reports as a response.
+        reply.raw.once('close', () => releaseSlot(request));
+        done();
+      })
+      .catch((error: unknown) => {
+        reply.raw.off('close', onCloseWhileQueued);
+        if (!(error instanceof BulkheadRefused)) {
+          done(error as Error);
+          return;
+        }
+        reply.header('Retry-After', RETRY_AFTER_SECONDS);
+        done(new AppError('SERVICE_UNAVAILABLE', 503, 'PRODUCT_API_BUSY'));
+      });
   });
 
   // What the caller cannot see from outside: how long this request waited for its slot and how

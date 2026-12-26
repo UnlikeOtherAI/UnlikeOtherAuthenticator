@@ -27,11 +27,11 @@ try {
   // Fallback if package.json is not co-located (e.g. Docker image without it).
 }
 
-let cachedApiPayloadJson: Promise<string> | undefined;
+let cachedApiPayloadBuffer: Promise<Buffer> | undefined;
 
-function getApiPayloadJson(): Promise<string> {
-  cachedApiPayloadJson ??= buildApiPayloadJson();
-  return cachedApiPayloadJson;
+function getApiPayloadBuffer(): Promise<Buffer> {
+  cachedApiPayloadBuffer ??= buildApiPayloadJson().then((json) => Buffer.from(json, 'utf-8'));
+  return cachedApiPayloadBuffer;
 }
 
 async function buildApiPayloadJson(): Promise<string> {
@@ -187,7 +187,7 @@ export function registerRootRoute(app: FastifyInstance): void {
   });
 
   app.get('/api', async (_request, reply) => {
-    const payload = await getApiPayloadJson();
+    const payload = await getApiPayloadBuffer();
     reply.type('application/json; charset=utf-8').send(payload);
   });
 }

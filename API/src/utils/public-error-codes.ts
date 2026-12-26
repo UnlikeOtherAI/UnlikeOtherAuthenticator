@@ -1,5 +1,16 @@
 import type { FastifyRequest } from 'fastify';
-import { BILLING_BROWSER_PATHS } from '@unlikeotherai/billing-statement-protocol';
+
+// Exact paths from BILLING_BROWSER_PATHS in @unlikeotherai/billing-statement-protocol.
+// Kept inline so core error handling never eagerly loads the full billing protocol
+// OpenAPI/schema/fixture barrel at startup (verified by unit test against BILLING_BROWSER_PATHS).
+export const BROWSER_BILLING_PUBLIC_PATHS = [
+  '/billing/v1/browser/tariff',
+  '/billing/v1/browser/reservations',
+  '/billing/v1/browser/reservations/read',
+  '/billing/v1/browser/reservations/claim',
+  '/billing/v1/browser/reservations/receipt',
+  '/billing/v1/browser/reservations/release',
+] as const;
 
 // The only internal error codes that survive the production generic-body
 // squash (`buildPublicErrorBody` / the error handler's debug gate). Everything
@@ -167,7 +178,7 @@ const browserRefusalStatuses = new Map<string, number>([
   ['BUDGET_CREDITS_EXHAUSTED', 402],
   ['BUDGET_EVIDENCE_INCOMPLETE', 403],
 ]);
-const browserRoutes = new Set<string>(Object.values(BILLING_BROWSER_PATHS));
+const browserRoutes = new Set<string>(BROWSER_BILLING_PUBLIC_PATHS);
 
 /** Verified browser callers need recovery codes, without changing other auth contracts. */
 export function isPublicBrowserBillingRefusal(request: FastifyRequest | undefined, code: string, status: number): boolean {

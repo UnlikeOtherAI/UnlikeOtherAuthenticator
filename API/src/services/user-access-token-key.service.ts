@@ -1,4 +1,6 @@
-import { type JWK, type KeyLike, SignJWT, createLocalJWKSet, importJWK, jwtVerify } from 'jose';
+import { createPublicKey, verify, type JsonWebKey, type KeyObject } from 'node:crypto';
+
+import { type JWK, type KeyLike, SignJWT, importJWK } from 'jose';
 
 import { getEnv } from '../config/env.js';
 import { AppError } from '../utils/errors.js';
@@ -9,6 +11,7 @@ import {
 } from '../utils/rs256-jwk.js';
 
 const ALGORITHM = 'RS256';
+const BASE64URL_RE = /^[A-Za-z0-9_-]+$/;
 
 /**
  * The RS256 signer for the user access token relying parties receive.
@@ -29,7 +32,8 @@ type LoadedKey = {
   privateKey: KeyLike;
   kid: string;
   publicJwks: { keys: JWK[] };
-  localJwks: ReturnType<typeof createLocalJWKSet>;
+  publicKeyByKid: Map<string, KeyObject>;
+  singlePublicKey: KeyObject | undefined;
 };
 
 let cachedKey: LoadedKey | undefined;
@@ -49,13 +53,28 @@ async function loadKey(): Promise<LoadedKey> {
   }
   try {
     const privateKey = (await importJWK(parsedPrivate.jwk, ALGORITHM)) as KeyLike;
-    await Promise.all(parsedPublic.keys.map((key) => importJWK(key, ALGORITHM)));
+    const publicKeyByKid = new Map<string, KeyObject>();
+    let singlePublicKey: KeyObject | undefined;
+    for (const key of parsedPublic.keys) {
+      const keyObj = createPublicKey({ key: key as unknown as JsonWebKey, format: 'jwk' });
+      if (keyObj.asymmetricKeyType !== 'rsa') {
+        throw new Error('non-rsa public key');
+      }
+      if (typeof key.kid === 'string') {
+        publicKeyByKid.set(key.kid, keyObj);
+      }
+      singlePublicKey = keyObj;
+    }
+    if (parsedPublic.keys.length !== 1) {
+      singlePublicKey = undefined;
+    }
     const publicJwks = { keys: parsedPublic.keys };
     cachedKey = {
       privateKey,
       kid: parsedPrivate.kid,
       publicJwks,
-      localJwks: createLocalJWKSet(publicJwks),
+      publicKeyByKid,
+      singlePublicKey,
     };
     return cachedKey;
   } catch {
@@ -103,6 +122,17 @@ export async function signUserAccessTokenRs256(params: {
     .sign(privateKey);
 }
 
+function parseJsonObjectBase64Url(segment: string): Record<string, unknown> {
+  if (!BASE64URL_RE.test(segment)) {
+    throw new AppError('UNAUTHORIZED', 401, 'INVALID_ACCESS_TOKEN');
+  }
+  const parsed: unknown = JSON.parse(Buffer.from(segment, 'base64url').toString('utf8'));
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    throw new AppError('UNAUTHORIZED', 401, 'INVALID_ACCESS_TOKEN');
+  }
+  return parsed as Record<string, unknown>;
+}
+
 /**
  * Verify an RS256 access token against the published set.
  *
@@ -116,12 +146,76 @@ export async function verifyUserAccessTokenRs256(
   token: string,
   options: { issuer: string; audience: string; clockTolerance: number },
 ): Promise<Record<string, unknown>> {
-  const { localJwks } = await loadKey();
-  const { payload } = await jwtVerify(token, localJwks, {
-    algorithms: [ALGORITHM],
-    issuer: options.issuer,
-    audience: options.audience,
-    clockTolerance: options.clockTolerance,
-  });
-  return payload as Record<string, unknown>;
+  const loaded = await loadKey();
+
+  const firstDot = token.indexOf('.');
+  if (firstDot <= 0) throw new AppError('UNAUTHORIZED', 401, 'INVALID_ACCESS_TOKEN');
+  const secondDot = token.indexOf('.', firstDot + 1);
+  if (secondDot <= firstDot + 1 || token.indexOf('.', secondDot + 1) !== -1) {
+    throw new AppError('UNAUTHORIZED', 401, 'INVALID_ACCESS_TOKEN');
+  }
+
+  const headerB64 = token.slice(0, firstDot);
+  const payloadB64 = token.slice(firstDot + 1, secondDot);
+  const sigB64 = token.slice(secondDot + 1);
+  if (!sigB64 || !BASE64URL_RE.test(sigB64)) {
+    throw new AppError('UNAUTHORIZED', 401, 'INVALID_ACCESS_TOKEN');
+  }
+
+  const header = parseJsonObjectBase64Url(headerB64);
+  if (header.alg !== ALGORITHM || header.crit !== undefined) {
+    throw new AppError('UNAUTHORIZED', 401, 'INVALID_ACCESS_TOKEN');
+  }
+
+  const publicKey =
+    typeof header.kid === 'string'
+      ? loaded.publicKeyByKid.get(header.kid)
+      : header.kid === undefined
+        ? loaded.singlePublicKey
+        : undefined;
+  if (!publicKey) {
+    throw new AppError('UNAUTHORIZED', 401, 'INVALID_ACCESS_TOKEN');
+  }
+
+  const signatureValid = verify(
+    'RSA-SHA256',
+    Buffer.from(token.slice(0, secondDot), 'ascii'),
+    publicKey,
+    Buffer.from(sigB64, 'base64url'),
+  );
+  if (!signatureValid) {
+    throw new AppError('UNAUTHORIZED', 401, 'INVALID_ACCESS_TOKEN');
+  }
+
+  const payload = parseJsonObjectBase64Url(payloadB64);
+  if (payload.iss !== options.issuer) {
+    throw new AppError('UNAUTHORIZED', 401, 'INVALID_ACCESS_TOKEN');
+  }
+  const aud = payload.aud;
+  const audMatch =
+    aud === options.audience ||
+    (Array.isArray(aud) && aud.some((entry) => entry === options.audience));
+  if (!audMatch) {
+    throw new AppError('UNAUTHORIZED', 401, 'INVALID_ACCESS_TOKEN');
+  }
+
+  const nowSec = Math.floor(Date.now() / 1000);
+  if (payload.exp !== undefined) {
+    if (typeof payload.exp !== 'number' || !Number.isFinite(payload.exp)) {
+      throw new AppError('UNAUTHORIZED', 401, 'INVALID_ACCESS_TOKEN');
+    }
+    if (payload.exp + options.clockTolerance <= nowSec) {
+      throw new AppError('UNAUTHORIZED', 401, 'INVALID_ACCESS_TOKEN');
+    }
+  }
+  if (payload.nbf !== undefined) {
+    if (typeof payload.nbf !== 'number' || !Number.isFinite(payload.nbf)) {
+      throw new AppError('UNAUTHORIZED', 401, 'INVALID_ACCESS_TOKEN');
+    }
+    if (payload.nbf - options.clockTolerance > nowSec) {
+      throw new AppError('UNAUTHORIZED', 401, 'INVALID_ACCESS_TOKEN');
+    }
+  }
+
+  return payload;
 }

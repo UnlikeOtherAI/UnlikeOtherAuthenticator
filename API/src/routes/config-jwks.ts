@@ -1,8 +1,7 @@
 import type { FastifyInstance } from 'fastify';
 
 import { getEnv } from '../config/env.js';
-import { listActiveJwks, jwkToPublic, type PublicRsaJwk } from '../services/client-jwk.service.js';
-import { readPublicConfigJwks } from '../services/config-jwks.service.js';
+import type { PublicRsaJwk } from '../services/client-jwk.service.js';
 
 const configJwksResponseSchema = {
   type: 'object',
@@ -19,13 +18,15 @@ const configJwksResponseSchema = {
   additionalProperties: true,
 } as const;
 
-function readLegacyEnvJwks(): PublicRsaJwk[] {
+async function readLegacyEnvJwks(): Promise<PublicRsaJwk[]> {
   if (!getEnv().CONFIG_JWKS_JSON) return [];
+  const { readPublicConfigJwks } = await import('../services/config-jwks.service.js');
   return readPublicConfigJwks().keys as unknown as PublicRsaJwk[];
 }
 
 async function readDbJwks(): Promise<PublicRsaJwk[]> {
   if (!getEnv().DATABASE_URL) return [];
+  const { listActiveJwks, jwkToPublic } = await import('../services/client-jwk.service.js');
   const rows = await listActiveJwks();
   return rows.map((row) => jwkToPublic(row.jwk));
 }
@@ -35,8 +36,7 @@ export function registerConfigJwksRoute(app: FastifyInstance): void {
     '/.well-known/jwks.json',
     { schema: { response: { 200: configJwksResponseSchema } } },
     async (_request, reply) => {
-      const envKeys = readLegacyEnvJwks();
-      const dbKeys = await readDbJwks();
+      const [envKeys, dbKeys] = await Promise.all([readLegacyEnvJwks(), readDbJwks()]);
 
       const seen = new Set<string>();
       const keys: PublicRsaJwk[] = [];

@@ -1,12 +1,9 @@
-import { runEnterpriseAuthorityTransaction } from '../services/enterprise-authority-transaction.service.js';
 import type { FastifyInstance, FastifyPluginAsync, FastifyRequest } from 'fastify';
 import fp from 'fastify-plugin';
 import type { Prisma, PrismaClient } from '@prisma/client';
 
 import { getEnv } from '../config/env.js';
 import { leaseAdminConnection } from '../db/admin-connection-lease.js';
-import { getAdminPrisma, getPrisma } from '../db/prisma.js';
-import { assertTenantEffectAuthority } from '../services/tenant-effect-authority.service.js';
 import {
   runInTransaction,
   runWithTenantContext as runWithContext,
@@ -50,44 +47,83 @@ const uninitializedWithTenantTx: FastifyRequest['withTenantTx'] = () => {
   throw new Error('request.withTenantTx accessed before onRequest hook ran');
 };
 
+type PrismaProviders = {
+  getPrisma: () => PrismaClient;
+  getAdminPrisma: () => PrismaClient;
+};
+
+let cachedPrismaProviders: PrismaProviders | undefined;
+
+async function loadPrismaProviders(): Promise<PrismaProviders> {
+  if (cachedPrismaProviders) return cachedPrismaProviders;
+  const mod = await import('../db/prisma.js');
+  cachedPrismaProviders = {
+    getPrisma: mod.getPrisma,
+    getAdminPrisma: mod.getAdminPrisma,
+  };
+  return cachedPrismaProviders;
+}
+
+async function requestWithTenantTx<T>(
+  this: FastifyRequest,
+  handler: (tx: Prisma.TransactionClient) => Promise<T>,
+  options?: TenantTxOptions,
+): Promise<T> {
+  const context = this.tenantContext;
+  if (!context) {
+    throw new Error(
+      'request.withTenantTx called before request.tenantContext was set. ' +
+        'Routes must populate tenantContext from request.config + access-token claims first.',
+    );
+  }
+  // Without a database, there is nothing to open a transaction on. Services called
+  // inside the handler check DATABASE_URL themselves and no-op; we invoke the handler
+  // with a stand-in tx so route code stays uniform across real-DB and DB-less paths
+  // (the latter only exists in specific unit tests that mock the service layer).
+  if (!getEnv().DATABASE_URL) {
+    return handler({} as Prisma.TransactionClient);
+  }
+  const [{ getPrisma }, { assertTenantEffectAuthority }] = await Promise.all([
+    loadPrismaProviders(),
+    import('../services/tenant-effect-authority.service.js'),
+  ]);
+  // Check out the admin connection for the authority reads before the tenant transaction
+  // holds the user epoch lock, and return it before the handler runs: a lock holder that
+  // waits for the admin pool can cycle with admin writers waiting for that lock (§10.16).
+  const authority = await leaseAdminConnection(this.adminDb);
+  try {
+    return await runWithContext({ context, prisma: getPrisma() }, async (tx) => {
+      await assertTenantEffectAuthority(this, context, tx, authority.db, options);
+      await authority.release();
+      return handler(tx);
+    });
+  } finally {
+    await authority.release();
+  }
+}
+
 const plugin: FastifyPluginAsync = async (app: FastifyInstance) => {
   app.decorateRequest('tenantContext', undefined);
   app.decorateRequest('adminDb', uninitializedAdminDb);
   app.decorateRequest('withTenantTx', uninitializedWithTenantTx);
 
-  app.addHook('onRequest', async (request) => {
-    if (getEnv().DATABASE_URL) {
-      request.adminDb = getAdminPrisma();
+  app.addHook('onRequest', (request, _reply, done) => {
+    request.withTenantTx = requestWithTenantTx;
+    if (!getEnv().DATABASE_URL) {
+      done();
+      return;
     }
-    request.withTenantTx = async (handler, options) => {
-      const context = request.tenantContext;
-      if (!context) {
-        throw new Error(
-          'request.withTenantTx called before request.tenantContext was set. ' +
-            'Routes must populate tenantContext from request.config + access-token claims first.',
-        );
-      }
-      // Without a database, there is nothing to open a transaction on. Services called
-      // inside the handler check DATABASE_URL themselves and no-op; we invoke the handler
-      // with a stand-in tx so route code stays uniform across real-DB and DB-less paths
-      // (the latter only exists in specific unit tests that mock the service layer).
-      if (!getEnv().DATABASE_URL) {
-        return handler({} as Prisma.TransactionClient);
-      }
-      // Check out the admin connection for the authority reads before the tenant transaction
-      // holds the user epoch lock, and return it before the handler runs: a lock holder that
-      // waits for the admin pool can cycle with admin writers waiting for that lock (§10.16).
-      const authority = await leaseAdminConnection(request.adminDb);
-      try {
-        return await runWithContext({ context, prisma: getPrisma() }, async (tx) => {
-          await assertTenantEffectAuthority(request, context, tx, authority.db, options);
-          await authority.release();
-          return handler(tx);
-        });
-      } finally {
-        await authority.release();
-      }
-    };
+    if (cachedPrismaProviders) {
+      request.adminDb = cachedPrismaProviders.getAdminPrisma();
+      done();
+      return;
+    }
+    loadPrismaProviders()
+      .then((providers) => {
+        request.adminDb = providers.getAdminPrisma();
+        done();
+      })
+      .catch((err) => done(err as Error));
   });
 };
 
@@ -142,14 +178,18 @@ export function runWithRequestAdminTransaction<T>(
 
 /** Membership removal must revoke cross-product sessions on BYPASSRLS, while
  * sharing the exact effect-authority and canonical locks used by tenant writes. */
-export function runWithOrgAdminEffectTransaction<T>(
+export async function runWithOrgAdminEffectTransaction<T>(
   request: FastifyRequest,
   handler: (tx: PrismaClient) => Promise<T>,
 ): Promise<T> {
   const context = request.tenantContext;
   if (!context) throw new Error('Organisation effect transaction requires tenantContext');
   if (!getEnv().DATABASE_URL) return handler(request.adminDb);
-  return runEnterpriseAuthorityTransaction(request.adminDb, async tx => {
+  const [{ runEnterpriseAuthorityTransaction }, { assertTenantEffectAuthority }] = await Promise.all([
+    import('../services/enterprise-authority-transaction.service.js'),
+    import('../services/tenant-effect-authority.service.js'),
+  ]);
+  return runEnterpriseAuthorityTransaction(request.adminDb, async (tx) => {
     await assertTenantEffectAuthority(request, context, tx as unknown as Prisma.TransactionClient, tx);
     return handler(tx);
   });

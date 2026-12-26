@@ -58,6 +58,7 @@ The tree below reflects the current `API/src` layout. It is a snapshot — when 
 /API
   /src
     app.ts                  — Fastify app setup, plugin and middleware registration
+    app-core.ts             — Shared Fastify base configuration, pooled CSP nonce, and security plugins
     server.ts               — Server entry point
     /cli
       provision-stripe-commercial-catalog.ts — Guarded Stripe catalog validation and local provisioning entry point
@@ -92,6 +93,8 @@ The tree below reflects the current `API/src` layout. It is a snapshot — when 
       user-access-token.ts          — Validates a user access token (no role requirement) for /avatar/me dual auth
     /routes
       index.ts              — Top-level route registration and global 404 handler
+      lazy-route-groups.ts  — Prefix-based single-flight lazy sub-app dispatcher for route groups
+      lazy-ws-routes.ts     — Lazy-loading WebSocket route stubs registered on the main HTTP server
       admin-ui.ts           — Serves the static admin SPA bundle
       config-jwks.ts        — GET /.well-known/jwks.json (public config JWT verification keys)
       /root
@@ -465,6 +468,7 @@ The tree below reflects the current `API/src` layout. It is a snapshot — when 
       error-auth-provider-explanations.ts — Auth-provider error explanations
       error-response.ts              — Public error-body builder
       errors.ts                      — Generic error factory (never leaks specifics)
+      fastify-lazy-schema.ts         — Lazy Fastify validator/serializer schema compiler wrapper
       hash.ts                        — Hashing helpers (domain + secret, tokens)
       http-url.ts                    — HTTP URL validation
       image-sniff.ts                 — Magic-byte PNG/JPEG/WebP sniffing (upload and proxy validation)
