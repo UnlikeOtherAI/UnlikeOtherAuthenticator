@@ -96,15 +96,37 @@ async function readAuthIndexHtml(): Promise<string> {
   return cachedIndexHtml;
 }
 
+function sanitizeEntrypointRequestUrl(
+  rawUrl: string | undefined,
+  trustedHandoffTarget?: string,
+): string | undefined {
+  if (rawUrl === undefined && !trustedHandoffTarget) return undefined;
+  const base = rawUrl ?? '/auth';
+  const qIdx = base.indexOf('?');
+  const pathPart = qIdx === -1 ? base : base.slice(0, qIdx);
+  const params = new URLSearchParams(qIdx === -1 ? '' : base.slice(qIdx + 1));
+  // Always delete decoded `handoff_target` so percent-encoded keys like `handoff%5ftarget`
+  // on `/auth` or any sub-route (`/auth/machines`, etc.) can never inject a handoff URI.
+  params.delete('handoff_target');
+  if (trustedHandoffTarget) {
+    params.set('handoff_target', trustedHandoffTarget);
+  }
+  const rest = params.toString();
+  return rest ? `${pathPart}?${rest}` : pathPart;
+}
+
 export async function renderAuthEntrypointHtml(params: {
   config: ClientConfig;
   configUrl: string;
   requestUrl?: string;
+  /** Internal-only server-synthesized custom-scheme handoff target (never from external query). */
+  trustedHandoffTarget?: string;
   // Per-request CSP script nonce from @fastify/helmet (reply.cspNonce.script). The global
   // script-src is 'self' + this nonce, so the bootstrap tag below is only executable when
   // it carries it. Optional so routes/tests that never set a nonce keep working.
   cspNonce?: string;
 }): Promise<string> {
+  const safeRequestUrl = sanitizeEntrypointRequestUrl(params.requestUrl, params.trustedHandoffTarget);
   // The built shell carries a placeholder title; the tab should name the product being signed
   // in to, not this service.
   // A replacer function, not a string: `$&`, `$'` and friends in a product name must stay literal.
@@ -116,14 +138,14 @@ export async function renderAuthEntrypointHtml(params: {
   const ssrHtml = await renderAuthAppSsr({
     config: params.config,
     configUrl: params.configUrl,
-    requestUrl: params.requestUrl,
+    requestUrl: safeRequestUrl,
     accessStatusEnabled,
   });
   if (ssrHtml) {
     base = injectSsrIntoRootDiv(base, ssrHtml);
   }
 
-  const requestUrl = params.requestUrl ?? '';
+  const requestUrl = safeRequestUrl ?? '';
   const qIdx = requestUrl.indexOf('?');
   const searchStr = qIdx !== -1 ? requestUrl.slice(qIdx) : '';
 
@@ -181,11 +203,11 @@ export async function sendDeepLinkHandoff(
 ): Promise<void> {
   const search = new URLSearchParams();
   search.set('config_url', params.configUrl);
-  search.set('handoff_target', params.target);
   const html = await renderAuthEntrypointHtml({
     config: params.config,
     configUrl: params.configUrl,
     requestUrl: `/auth?${search.toString()}`,
+    trustedHandoffTarget: params.target,
     cspNonce: reply.cspNonce?.script,
   });
   sendAuthHtml(reply, html);

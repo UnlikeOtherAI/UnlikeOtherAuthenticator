@@ -65,9 +65,38 @@ describe('SignedInPage handoff target validation', () => {
       'vbscript:msgbox(1)',
       'blob:https://example.com/123',
       'file:///etc/passwd',
+      'intent://evil.example/#Intent;scheme=https;S.browser_fallback_url=https://evil.example;end',
+      'microsoft-edge:https://evil.example',
+      'ftp://evil.example/file',
     ]) {
       const html = renderSignedIn(blocked);
       expect(html).not.toContain('<button');
+    }
+  });
+
+  it('ignores percent-encoded handoff%5ftarget from browser window.location.search', () => {
+    const previousWindow = (globalThis as { window?: unknown }).window;
+    (globalThis as { window?: unknown }).window = {
+      location: {
+        search: '?config_url=https%3A%2F%2Fclient.example.com%2Fcfg&handoff%5ftarget=kelpie%3A%2F%2Fauth%2Fcallback',
+        pathname: '/auth',
+        hash: '',
+      },
+    };
+    try {
+      const html = renderToString(
+        <ThemeProvider config={TEST_CONFIG} configUrl="">
+          <I18nProvider config={TEST_CONFIG} configUrl="">
+            <PopupProvider configUrl="" config={TEST_CONFIG}>
+              <SignedInPage />
+            </PopupProvider>
+          </I18nProvider>
+        </ThemeProvider>,
+      );
+      expect(html).not.toContain('<button');
+    } finally {
+      if (previousWindow === undefined) Reflect.deleteProperty(globalThis, 'window');
+      else (globalThis as { window?: unknown }).window = previousWindow;
     }
   });
 

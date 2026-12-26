@@ -9,7 +9,6 @@ import { getAppLogger } from '../utils/app-logger.js';
 import { OrgFeaturesSchema } from './config-org-features.schema.js';
 import { clientService, clientServiceContainsUrl } from '../utils/client-service.js';
 import { teamRedirectTemplateProblem } from '../utils/team-redirect-template.js';
-import { BCP47_LANGUAGE_TAG_PATTERN } from './translation.service.js';
 const CONFIG_JWT_ALLOWED_ALGS = ['RS256'] as const;
 const CONFIG_JWKS_CACHE_TTL_MS = 10 * 60 * 1000;
 const CONFIG_JWKS_CACHE_MAX_ENTRIES = 64;
@@ -116,10 +115,9 @@ const RequiredConfigSchema = z.object({
   enabled_auth_methods: z.array(z.string().min(1)).min(1),
   ui_theme: UiThemeSchema,
   // Brief: either single language or array of languages (dropdown enabled).
-  language_config: z.union([
-    z.string().trim().regex(BCP47_LANGUAGE_TAG_PATTERN),
-    z.array(z.string().trim().regex(BCP47_LANGUAGE_TAG_PATTERN)).min(1).max(50),
-  ]),
+  // Keep config validation permissive for deployed consumer configs; strict RFC 5646
+  // sanitization is enforced at /i18n and translation.service.ts before any AI prompt.
+  language_config: z.union([z.string().min(1), z.array(z.string().min(1)).min(1)]),
 });
 
 export type RequiredClientConfig = z.infer<typeof RequiredConfigSchema>;

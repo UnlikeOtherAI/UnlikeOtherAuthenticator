@@ -140,10 +140,11 @@ const PopupContext = createContext<PopupContextValue | null>(null);
 function readClientSearch(): string {
   if (typeof window === 'undefined') return '';
   const raw = window.location?.search ?? '';
-  if (!raw || !raw.includes('handoff_target')) return raw;
+  if (!raw) return raw;
   // `handoff_target` is strictly server-synthesized via SSR bootstrap or set in-memory by
-  // `redirectTo`, never trusted from the external browser URL.
+  // `redirectTo`, never trusted from the external browser URL (including percent-encoded names).
   const params = new URLSearchParams(raw);
+  if (!params.has('handoff_target')) return raw;
   params.delete('handoff_target');
   const rest = params.toString();
   return rest ? `?${rest}` : '';

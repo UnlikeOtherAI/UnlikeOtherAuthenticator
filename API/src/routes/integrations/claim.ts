@@ -34,17 +34,23 @@ const claimConfirmIpLimiter = createRateLimiter({
   keyBuilder: (request) => `integrations-claim-confirm:ip:${request.ip || 'unknown'}`,
 });
 const claimGlobalLimiter = createRateLimiter({
-  limit: 1000,
+  limit: 30_000,
   windowMs: 15 * 60 * 1000,
+  scope: 'global',
   keyBuilder: () => 'integrations-claim:global',
 });
 
-function sendHtml(reply: FastifyReply, status: number, html: string): void {
+function sendHtml(
+  reply: FastifyReply,
+  status: number,
+  html: string,
+  referrerPolicy: 'no-referrer' | 'strict-origin' = 'no-referrer',
+): void {
   reply.status(status);
   reply.header('Content-Type', 'text/html; charset=utf-8');
   reply.header('Cache-Control', 'no-store');
   reply.header('Pragma', 'no-cache');
-  reply.header('Referrer-Policy', 'no-referrer');
+  reply.header('Referrer-Policy', referrerPolicy);
   reply.send(html);
 }
 
@@ -74,7 +80,10 @@ export function registerIntegrationClaimRoutes(app: FastifyInstance): void {
     if (peek.state !== 'valid') return invalid(reply, peek.state);
 
     const confirmUrl = `/integrations/claim/${encodeURIComponent(token)}/confirm`;
-    sendHtml(reply, 200, renderClaimConfirmHtml({ confirmUrl }));
+    // Use `strict-origin` on the confirm GET so browsers send the real same-origin `Origin`
+    // header on the native `<form method="POST">` (whereas `no-referrer` causes `Origin: null`)
+    // while still keeping the token path out of outbound Referer headers.
+    sendHtml(reply, 200, renderClaimConfirmHtml({ confirmUrl }), 'strict-origin');
   });
 
   /**

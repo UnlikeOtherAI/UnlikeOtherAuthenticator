@@ -90,7 +90,11 @@ function normalizeTranslationResult(params: {
   return out;
 }
 
-export const BCP47_LANGUAGE_TAG_PATTERN = /^[a-zA-Z]{2,3}(?:-[a-zA-Z0-9]{2,8}){0,3}$/;
+// Allow standard RFC 5646 BCP-47 tags including singleton extensions and private-use
+// subtags (e.g. `de-CH-x-phonebk`, `de-DE-u-co-phonebk`) while rejecting whitespace,
+// quotes, punctuation, and prompt-injection payloads.
+export const BCP47_LANGUAGE_TAG_PATTERN = /^[a-zA-Z]{2,3}(?:-[a-zA-Z0-9]{1,8}){0,7}$/;
+const MAX_BCP47_TAG_LENGTH = 64;
 
 const OPENAI_TRANSLATION_TIMEOUT_MS = 10_000;
 const inFlightTranslations = new Map<string, Promise<TranslationFile>>();
@@ -182,8 +186,10 @@ export async function getAuthUiTranslationsWithDeps(
 ): Promise<TranslationFile> {
   const env = deps.env ?? getEnv();
   const source = deps.source ?? EN_SOURCE;
-  const lang = params.language.trim();
-  if (!lang || !BCP47_LANGUAGE_TAG_PATTERN.test(lang)) throw new AppError('BAD_REQUEST', 400);
+  const lang = params.language.trim().replace(/_/g, '-');
+  if (!lang || lang.length > MAX_BCP47_TAG_LENGTH || !BCP47_LANGUAGE_TAG_PATTERN.test(lang)) {
+    throw new AppError('BAD_REQUEST', 400);
+  }
   if (lang === 'en') return source;
 
   const sourceHash = sourceHashFor(source);

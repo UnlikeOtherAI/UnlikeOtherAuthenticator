@@ -19,6 +19,22 @@ const BLOCKED_HANDOFF_SCHEMES = new Set([
   'vbscript:',
   'blob:',
   'file:',
+  'intent:',
+  'microsoft-edge:',
+  'googlechrome:',
+  'firefox:',
+  'opera:',
+  'safari:',
+  'ftp:',
+  'ftps:',
+  'ws:',
+  'wss:',
+  'tel:',
+  'mailto:',
+  'sms:',
+  'about:',
+  'chrome:',
+  'edge:',
 ]);
 
 function parseSafeHandoffTarget(raw: string | null): URL | null {

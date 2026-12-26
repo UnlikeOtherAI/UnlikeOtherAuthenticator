@@ -220,7 +220,7 @@ const CERTIFICATE_PAGE_WIDTH = 595.28;
 const CERTIFICATE_PAGE_HEIGHT = 841.89;
 const CERTIFICATE_TOP_Y = 794;
 const CERTIFICATE_BOTTOM_Y = 38;
-const MAX_CERTIFICATE_PAGES = 3;
+const MAX_CERTIFICATE_PAGES = 16;
 
 interface CertificateWriter {
   document: PDFDocument;

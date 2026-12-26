@@ -71,10 +71,7 @@ function stripExternalOnlyParams(rawUrl: string): string {
   const qIdx = rawUrl.indexOf('?');
   if (qIdx === -1) return rawUrl;
 
-  const query = rawUrl.slice(qIdx + 1);
-  if (!query.includes('handoff_target')) return rawUrl;
-
-  const params = new URLSearchParams(query);
+  const params = new URLSearchParams(rawUrl.slice(qIdx + 1));
   if (!params.has('handoff_target')) return rawUrl;
 
   params.delete('handoff_target');

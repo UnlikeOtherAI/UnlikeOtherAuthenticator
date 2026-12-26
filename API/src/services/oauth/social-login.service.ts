@@ -42,6 +42,11 @@ export async function handlePublicSocialCallback(request: FastifyRequest, reply:
     const target = new URL(signed.context.redirect_uri);
     target.searchParams.set('error', 'access_denied');
     if (signed.context.state) target.searchParams.set('state', signed.context.state);
+    if (target.protocol === 'http:' || target.protocol === 'https:') {
+      reply.header('Cache-Control', 'no-store').header('Referrer-Policy', 'no-referrer');
+      reply.redirect(target.toString(), 303);
+      return;
+    }
     await sendDeepLinkHandoff(reply, { config, configUrl: 'urn:uoa:mcp', target: target.toString() });
     return;
   }
