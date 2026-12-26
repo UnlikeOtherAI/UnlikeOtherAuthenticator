@@ -130,10 +130,11 @@ function ipMatches(banValue: string, ip: string): boolean {
 
   const slashParts = ban.split('/');
   if (slashParts.length !== 2) return false;
-  const [network, bitsRaw] = slashParts;
-  if (!/^\d{1,3}$/.test(bitsRaw!)) return false;
+  const network = slashParts[0] ?? '';
+  const bitsRaw = slashParts[1] ?? '';
+  if (!/^\d{1,3}$/.test(bitsRaw)) return false;
   const bits = Number(bitsRaw);
-  const net = parseIpAddress(network!);
+  const net = parseIpAddress(network);
   const target = parseIpAddress(candidate);
   if (!net || !target || net.version !== target.version) return false;
   const totalBits = net.version === 4 ? 32 : 128;

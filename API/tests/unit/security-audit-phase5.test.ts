@@ -12,7 +12,7 @@ import { orgTeamEndpoints } from '../../src/routes/root/schema.org.js';
 import { renderAuthEntrypointHtml } from '../../src/services/auth-ui.service.js';
 import { matchesRule } from '../../src/services/ban-policy.service.js';
 import { applyRecurringAddonWebhook } from '../../src/services/billing-recurring-addon-webhook-apply.service.js';
-import { ClientConfigSchema, type ClientConfig } from '../../src/services/config.service.js';
+import { validateConfigFields, type ClientConfig } from '../../src/services/config.service.js';
 import { createRefreshTokenRotationPolicyGuard } from '../../src/services/refresh-token-rotation-policy.service.js';
 import { getAuthUiTranslationsWithDeps } from '../../src/services/translation.service.js';
 import { testUiTheme } from '../helpers/test-config.js';
@@ -200,7 +200,7 @@ describe('Phase 5 adversarial review hardening', () => {
   });
 
   it('accepts RFC 5646 extension/private-use language tags and keeps published teamRole schema aligned', async () => {
-    const parsed = ClientConfigSchema.parse({
+    const parsed = validateConfigFields({
       domain: 'client.example.com',
       redirect_urls: ['https://client.example.com/callback'],
       enabled_auth_methods: ['email_password'],

@@ -22,8 +22,9 @@ function expandIpv6Groups(raw: string): number[] | null {
     if (octets.length !== 4) return null;
     const nums = octets.map((o) => Number(o));
     if (nums.some((n) => !Number.isInteger(n) || n < 0 || n > 255)) return null;
-    const hi = ((nums[0]! << 8) | nums[1]!).toString(16);
-    const lo = ((nums[2]! << 8) | nums[3]!).toString(16);
+    const [n0 = 0, n1 = 0, n2 = 0, n3 = 0] = nums;
+    const hi = ((n0 << 8) | n1).toString(16);
+    const lo = ((n2 << 8) | n3).toString(16);
     value = `${value.slice(0, lastColon)}:${hi}:${lo}`;
   }
   const halves = value.split('::');
@@ -66,10 +67,12 @@ export function normalizeRateLimitIp(rawIp: string | undefined | null): string {
       groups[4] === 0 &&
       groups[5] === 0xffff
     ) {
-      const a = (groups[6]! >> 8) & 0xff;
-      const b = groups[6]! & 0xff;
-      const c = (groups[7]! >> 8) & 0xff;
-      const d = groups[7]! & 0xff;
+      const g6 = groups[6] ?? 0;
+      const g7 = groups[7] ?? 0;
+      const a = (g6 >> 8) & 0xff;
+      const b = g6 & 0xff;
+      const c = (g7 >> 8) & 0xff;
+      const d = g7 & 0xff;
       return `${a}.${b}.${c}.${d}`;
     }
     return `${groups
@@ -263,7 +266,7 @@ export function createKeyedRateLimiter({ limit, windowMs, maxEntries }: KeyedRat
 
 function normalizeIpv6InKey(key: string, request: FastifyRequest): string {
   if (!key) return key;
-  let rawIp = '';
+  let rawIp: string;
   try {
     rawIp = typeof request?.ip === 'string' ? request.ip.trim() : '';
   } catch {

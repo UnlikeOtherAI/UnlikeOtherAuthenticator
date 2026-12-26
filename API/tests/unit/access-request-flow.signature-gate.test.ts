@@ -143,11 +143,15 @@ describe('shared post-authentication signature gate', () => {
     expect(assertEmailDomainAllowedForLoginMock).toHaveBeenCalledWith({
       userId: 'user-1',
       domain: 'client.example.com',
+      orgId: 'org-1',
+      teamId: 'team-1',
     });
     expect(assertNotBannedAtLoginMock).toHaveBeenCalledWith({
       userId: 'user-1',
       domain: 'client.example.com',
       ip: '203.0.113.9',
+      orgId: 'org-1',
+      teamId: 'team-1',
     });
     expect(finalizeConfigAuthorizationWithSignaturesMock).toHaveBeenCalledWith(
       {

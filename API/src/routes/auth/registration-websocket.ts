@@ -13,6 +13,7 @@ import { registrationContext } from './registration-context.js';
 export function registerRegistrationWebSocket(app: FastifyInstance): void {
   const subscriptions = new Map<string, number>();
   const reservedSlots = new WeakMap<FastifyRequest, { id: string; release: () => void }>();
+  const releasedRequests = new WeakSet<FastifyRequest>();
   let total = 0;
 
   function reserveSlot(id: string): () => void {
@@ -36,6 +37,7 @@ export function registerRegistrationWebSocket(app: FastifyInstance): void {
     const pending = reservedSlots.get(request);
     if (!pending) return;
     reservedSlots.delete(request);
+    releasedRequests.add(request);
     pending.release();
   };
 
@@ -69,13 +71,13 @@ export function registerRegistrationWebSocket(app: FastifyInstance): void {
   }, (socket, request) => {
     const { id } = z.object({ id: z.string().uuid() }).parse(request.query);
     const params = { ...registrationContext(request), id, credential: request.cookies[registrationCookieName(id)] ?? '' };
-    const reserved = reservedSlots.get(request);
-    if (!reserved) {
+    if (releasedRequests.has(request)) {
       socket.close(1011);
       return;
     }
+    const reserved = reservedSlots.get(request);
     reservedSlots.delete(request);
-    const releaseSlot = reserved.release;
+    const releaseSlot = reserved?.release ?? reserveSlot(id);
     let checking = false;
     let recheck = false;
     let closed = false;
