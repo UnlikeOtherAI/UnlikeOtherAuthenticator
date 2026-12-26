@@ -130,15 +130,34 @@ describe.skipIf(!hasDatabase)('email invitation for an account that already exis
     const app = await createApp();
     await app.ready();
     try {
-      // Exactly what the invitation email's Accept button leads to: a token and
-      // a config_url, and nothing else.
-      const landing = await app.inject({
+      // GET renders the confirmation page without mutating memberships or burning the token.
+      const preview = await app.inject({
         method: 'GET',
         url:
           '/auth/email/link' +
           `?config_url=${encodeURIComponent(configUrl)}` +
           `&token=${encodeURIComponent(rawToken)}`,
         headers: { accept: 'text/html' },
+      });
+
+      expect(preview.statusCode, preview.body).toBe(200);
+      expect(preview.body).toContain('Join Hugo Team');
+      expect(preview.body).toContain('<form method="POST"');
+      const unconsumed = await handle!.prisma.teamInvite.findUnique({
+        where: { id: invite.id },
+        select: { acceptedAt: true },
+      });
+      expect(unconsumed?.acceptedAt).toBeNull();
+
+      // Submitting the confirmation form consumes the invitation and joins the team.
+      const landing = await app.inject({
+        method: 'POST',
+        url: `/auth/email/link?config_url=${encodeURIComponent(configUrl)}`,
+        headers: {
+          accept: 'text/html',
+          'content-type': 'application/x-www-form-urlencoded',
+        },
+        payload: `token=${encodeURIComponent(rawToken)}`,
       });
 
       expect(landing.statusCode, landing.body).toBe(200);
@@ -167,14 +186,15 @@ describe.skipIf(!hasDatabase)('email invitation for an account that already exis
       });
       expect(accepted?.acceptedAt).not.toBeNull();
 
-      // Single use: the same link cannot be replayed.
+      // Single use: the same token cannot be replayed.
       const replay = await app.inject({
-        method: 'GET',
-        url:
-          '/auth/email/link' +
-          `?config_url=${encodeURIComponent(configUrl)}` +
-          `&token=${encodeURIComponent(rawToken)}`,
-        headers: { accept: 'text/html' },
+        method: 'POST',
+        url: `/auth/email/link?config_url=${encodeURIComponent(configUrl)}`,
+        headers: {
+          accept: 'text/html',
+          'content-type': 'application/x-www-form-urlencoded',
+        },
+        payload: `token=${encodeURIComponent(rawToken)}`,
         remoteAddress: '203.0.113.20',
       });
       expect(replay.body).not.toContain('You’re in');

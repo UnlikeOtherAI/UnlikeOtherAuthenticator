@@ -283,7 +283,7 @@ export const emailSendRateLimiter = composeRateLimiters(
     windowMs: HOUR_MS,
     keyBuilder: (request) => {
       const domain = normalizePart(request.config?.domain);
-      return authIpDomainKey('email:send', request, domain);
+      return `email:send:domain:${domain}`;
     },
   }),
   globalRateLimiter('email:send', 60_000, HOUR_MS),

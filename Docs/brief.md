@@ -695,6 +695,7 @@ The following tighten ambiguities in the brief to prevent misinterpretation duri
 - There are **no admin overrides** for 2FA
 - There are **no support workflows** for lost devices
 - The only recovery path is **email-based 2FA reset**: user verifies email ownership, then 2FA is disabled so they can re-enroll
+- **2026-12-26 enterprise clarification:** Managed enterprise identities (accounts linked to an external IdP identity or under a verified corporate email domain) cannot use mailbox-based 2FA reset (`Docs/Auth/enterprise-sso.md`); issuance is silently suppressed and consumption fails closed with `INDEPENDENT_REAUTH_REQUIRED`. Managed identities recover through the platform-admin disable endpoint (`POST /internal/admin/users/:userId/2fa/disable`).
 
 ---
 
@@ -2543,7 +2544,7 @@ A user granted `SUPERUSER` on `ADMIN_AUTH_DOMAIN` (a **platform superuser**) is 
 
 Registered domains can opt into UOA-managed transactional email. Admin operators configure the mailing domain, from address, optional from name, and optional default reply-to on the domain detail page. SES registration returns DNS TXT and DKIM CNAME records for the operator to publish. Sending is enabled only after both SES verification and DKIM report `Success`.
 
-Customer backends send through `POST /email/send` with `X-UOA-Config-JWT: <signed config JWT>`. UOA verifies the config JWT from the request header, checks the domain's stored email config is enabled and verified, then sends the raw subject/text/html payload through the configured email provider. The public response remains generic for missing, invalid, disabled, unverified, or failed sends.
+Customer backends send through `POST /email/send` with `Authorization: Bearer SHA256(normalized domain + client secret)` and `X-UOA-Config-JWT: <signed config JWT>`. UOA binds the domain-hash bearer to the verified config JWT domain, checks the domain's stored email config is enabled and verified, then sends the raw subject/text/html payload through the configured email provider. The public response remains generic for missing, invalid, disabled, unverified, or failed sends.
 
 ## 2026-06 Admin Bans (deny list)
 

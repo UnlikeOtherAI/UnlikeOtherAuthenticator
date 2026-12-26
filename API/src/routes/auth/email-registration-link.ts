@@ -6,15 +6,12 @@ import { requireEnv } from '../../config/env.js';
 import { runInTransaction } from '../../db/tenant-context.js';
 import { configVerifier } from '../../middleware/config-verifier.js';
 import { validateRegistrationEmailLandingToken } from '../../services/auth-registration-email-link.service.js';
-import { resolveEmailInviteContinuation } from '../../services/email-invite-continuation.service.js';
-import {
-  renderInviteHtml,
-  renderInviteUnavailableHtml,
-  resolveInviteContinueUrl,
-} from '../../services/team-invite-page.service.js';
-import { resolveProductBrandName, resolveProductName } from '../../services/product-name.service.js';
-import { describeInviteDestination } from '../../services/team-invite-copy.js';
+import { renderInviteUnavailableHtml } from '../../services/team-invite-page.service.js';
 import { parseRequestAccessFlag } from '../../services/access-request-flow.service.js';
+import {
+  handleEmailInviteGetWithoutPkce,
+  registerAuthEmailLinkPostRoute,
+} from './email-registration-link.invite.js';
 import {
   renderAuthEntrypointHtml,
   sendAuthHtml,
@@ -41,7 +38,6 @@ import { tokenConsumeRateLimiter } from './rate-limit-keys.js';
 import { recordAuthFunnelStep } from '../../services/auth-funnel.service.js';
 import {
   buildAuthUrl,
-  buildInviteRegistrationAuthUrl,
   buildLoginAuthUrl,
   buildTeamChooserAuthUrl,
   buildTwoFaAuthUrl,
@@ -188,86 +184,16 @@ export function registerAuthEmailRegistrationLinkRoute(app: FastifyInstance): vo
       }
 
       if (!pkce) {
-        // An emailed invitation has no code verifier, so it can never end in an
-        // authorization code. Resolve what it should do instead — including for an
-        // invitee who already has an account, whose LOGIN_LINK token would otherwise
-        // fall through to a login restart that drops the invitation entirely.
-        // Both reads and the acceptance write run on the admin connection: row-level
-        // security refuses `domain_roles`/membership writes to the app role, and
-        // consuming an invitation is exactly such a write.
-        const continuation = await resolveEmailInviteContinuation(
-          { token, configUrl, config },
-          {
-            inviteDeps: { prisma: request.adminDb },
-            verifyDeps: { prisma: request.adminDb },
-          },
-        );
-        // Registration emails always carry PKCE, so only an invitation or a damaged link lands here.
-        await recordLinkOpened(continuation.kind === 'none' ? 'missing_pkce' : 'invite');
-
-        // F5: an invitation opened from a mailbox ends here, with no product session and no
-        // way back into the product unless UOA puts one on the page. Only a `redirect_url`
-        // the config itself lists may become that link; anything else is dropped.
-        const continueUrl = resolveInviteContinueUrl(config, redirect_url);
-        const productName = resolveProductName(config);
-
-        if (continuation.kind === 'registration') {
-          const html = await renderAuthEntrypointHtml({
-            config,
-            configUrl,
-            cspNonce: reply.cspNonce?.script,
-            requestUrl: buildInviteRegistrationAuthUrl(
-              configUrl,
-              token,
-              continuation.email,
-              continueUrl,
-              continuation.inviteName,
-            ),
-          });
-          sendAuthHtml(reply, html);
-          return;
-        }
-
-        if (continuation.kind === 'accepted') {
-          request.log.info('email invitation accepted for an existing account without PKCE');
-          const joined = describeInviteDestination(continuation.teamName, continuation.organisationName);
-          const brand = resolveProductBrandName(config);
-          const nextStep = brand
-            ? `Sign in to ${brand} to get started.`
-            : 'You can close this tab and sign in.';
-          reply
-            .header('Cache-Control', 'no-store, no-cache')
-            .header('Pragma', 'no-cache')
-            .header('Referrer-Policy', 'no-referrer')
-            .status(200)
-            .type('text/html; charset=utf-8')
-            .send(
-              renderInviteHtml({
-                title: 'You’re in',
-                body: continueUrl
-                  ? `You’ve joined ${joined}.`
-                  : `You’ve joined ${joined}. ${nextStep}`,
-                continueUrl: resolveInviteContinueUrl(config, redirect_url, continuation),
-                productName,
-              }),
-            );
-          return;
-        }
-
-        if (continuation.kind === 'unavailable') {
-          request.log.info(
-            { err: continuation.error },
-            'email invitation could not be accepted',
-          );
-          reply
-            .header('Cache-Control', 'no-store, no-cache')
-            .header('Pragma', 'no-cache')
-            .header('Referrer-Policy', 'no-referrer')
-            .status(400)
-            .type('text/html; charset=utf-8')
-            .send(renderInviteUnavailableHtml(continuation.error));
-          return;
-        }
+        const handled = await handleEmailInviteGetWithoutPkce({
+          request,
+          reply,
+          token,
+          config,
+          configUrl,
+          redirectUrl: redirect_url,
+          recordLinkOpened,
+        });
+        if (handled) return;
 
         request.log.info('email link omitted PKCE challenge; rendering login restart');
         const html = await renderAuthEntrypointHtml({
@@ -480,4 +406,6 @@ export function registerAuthEmailRegistrationLinkRoute(app: FastifyInstance): vo
       sendAuthHtml(reply, html);
     },
   );
+
+  registerAuthEmailLinkPostRoute(app);
 }

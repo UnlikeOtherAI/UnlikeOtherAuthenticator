@@ -243,7 +243,7 @@ export const emailEndpoints: EndpointSchema[] = [
     method: 'POST',
     path: '/email/send',
     description: 'Send a per-domain transactional email through UOA-managed email infrastructure',
-    auth: 'X-UOA-Config-JWT header containing a signed RS256 client config JWT',
+    auth: 'Authorization: Bearer SHA256(normalized domain + full per-domain client secret) AND X-UOA-Config-JWT header containing a signed RS256 client config JWT for the same domain',
     body: {
       to: 'email address (required)',
       subject: 'string (required)',
@@ -254,7 +254,7 @@ export const emailEndpoints: EndpointSchema[] = [
     response: {
       202: '{ ok: true }',
       '401/403':
-        'generic error for missing/invalid config JWT or unconfigured/unverified domain email',
+        'generic error for missing/invalid domain-hash bearer, invalid config JWT, or unconfigured/unverified domain email',
     },
   },
 ];

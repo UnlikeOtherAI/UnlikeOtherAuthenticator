@@ -8,8 +8,9 @@ import { EMAIL_TOKEN_TTL_MS } from '../config/constants.js';
 import { getEnv, requireEnv } from '../config/env.js';
 import { getAdminPrisma } from '../db/prisma.js';
 import { runEnterpriseAuthorityTransaction } from './enterprise-authority-transaction.service.js';
-import { AppError } from '../utils/errors.js';
+import { AppError, isAppError } from '../utils/errors.js';
 import { generateEmailToken, hashEmailToken } from '../utils/verification-token.js';
+import { assertMailboxCredentialAdmission } from './credential-admission.service.js';
 import { sendTwoFaResetEmail } from './email.service.js';
 import { revokeAllRefreshTokensForUser } from './refresh-token-revocation.service.js';
 import { resolveAdminPasswordIdentity } from './admin-password-identity.service.js';
@@ -19,12 +20,16 @@ import { lockAndReadVerificationTokenEpoch } from './verification-token-epoch.se
 type TwoFaResetRequestPrisma = {
   user: Pick<PrismaClient['user'], 'findMany' | 'findUnique'>;
   verificationToken: Pick<PrismaClient['verificationToken'], 'create'>;
+  externalIdentity?: Pick<PrismaClient['externalIdentity'], 'findFirst'>;
+  organisationEmailDomain?: Pick<PrismaClient['organisationEmailDomain'], 'findFirst'>;
 };
 
 type TwoFaResetConsumePrisma = Pick<PrismaClient, '$transaction'> & {
   $queryRaw: PrismaClient['$queryRaw'];
   user: Pick<PrismaClient['user'], 'findUnique' | 'update'>;
   verificationToken: Pick<PrismaClient['verificationToken'], 'findUnique' | 'updateMany'>;
+  externalIdentity?: Pick<PrismaClient['externalIdentity'], 'findFirst'>;
+  organisationEmailDomain?: Pick<PrismaClient['organisationEmailDomain'], 'findFirst'>;
 };
 
 type TwoFaResetDeps = {
@@ -150,6 +155,24 @@ export async function requestTwoFaReset(
     return;
   }
 
+  // Managed enterprise identities cannot reset their independent personal factor via mailbox
+  // control (Docs/Auth/enterprise-sso.md). Suppress token issuance silently with equalized timing.
+  if (prisma.externalIdentity && prisma.organisationEmailDomain) {
+    try {
+      await assertMailboxCredentialAdmission(existing.id, {
+        externalIdentity: prisma.externalIdentity,
+        organisationEmailDomain: prisma.organisationEmailDomain,
+        user: prisma.user,
+      });
+    } catch (err) {
+      if (isAppError(err) && err.message === 'INDEPENDENT_REAUTH_REQUIRED') {
+        await (deps?.consumeAccountFlowTimingBudget ?? consumeAccountFlowTimingBudget)();
+        return;
+      }
+      throw err;
+    }
+  }
+
   const token = deps?.generateEmailToken ? deps.generateEmailToken() : generateEmailToken();
   const sharedSecret = deps?.sharedSecret ?? requireEnv('SHARED_SECRET').SHARED_SECRET;
   const tokenHash = deps?.hashEmailToken
@@ -238,6 +261,7 @@ export async function resetTwoFaWithToken(
       now: decisionNow,
     });
 
+    await assertMailboxCredentialAdmission(epoch.userId, tx);
     await tx.user.update({
       where: { id: epoch.userId },
       data: {

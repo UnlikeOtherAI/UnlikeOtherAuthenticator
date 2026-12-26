@@ -75,7 +75,16 @@ function normalizeSearch(value: string): string {
   return value.startsWith('?') ? value : `?${value}`;
 }
 
-export function parsePopupQueryParams(search: string): PopupQueryParams {
+function parseHashSigningToken(hash: string | undefined): string | null {
+  if (!hash) return null;
+  const trimmed = hash.startsWith('#') ? hash.slice(1) : hash;
+  if (!trimmed) return null;
+  const hashParams = new URLSearchParams(trimmed);
+  const token = hashParams.get('signing_token');
+  return token && token.trim() ? token : null;
+}
+
+export function parsePopupQueryParams(search: string, hash?: string): PopupQueryParams {
   const s = normalizeSearch(search);
   if (!s) {
     return {
@@ -123,8 +132,10 @@ export function parsePopupQueryParams(search: string): PopupQueryParams {
   const state = params.get('state');
   const resource = params.get('resource');
   const scope = params.get('scope');
-  const signingToken =
-    params.get('flow') === 'signatures' ? params.get('signing_token') : null;
+  const isSignaturesFlow = params.get('flow') === 'signatures';
+  const signingToken = isSignaturesFlow
+    ? (parseHashSigningToken(hash) ?? params.get('signing_token'))
+    : null;
   const handoffTarget = params.get('handoff_target');
   // Phase 3c follow-up (design §4.3 Task 7 remainder): only trust `login_token` when the redirect
   // also carries the `flow=team_chooser` marker — mirrors how `twofa_token` is scoped by its

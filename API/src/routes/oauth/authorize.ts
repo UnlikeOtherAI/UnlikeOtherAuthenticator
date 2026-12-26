@@ -76,9 +76,13 @@ export function registerOAuthAuthorizeRoute(app: FastifyInstance): void {
       if (q.state !== undefined) sanitizedSearch.set('state', q.state);
       if (q.scope !== undefined) sanitizedSearch.set('scope', q.scope);
       if (q.resource !== undefined) sanitizedSearch.set('resource', q.resource);
-      if (q.flow === 'signatures' && q.signing_token) {
+      if (q.flow === 'signatures') {
         sanitizedSearch.set('flow', 'signatures');
-        sanitizedSearch.set('signing_token', q.signing_token);
+        // Keep 1-release fallback for legacy query-carried signing tokens while new
+        // redirects emit `#signing_token=` in the URL fragment.
+        if (q.signing_token) {
+          sanitizedSearch.set('signing_token', q.signing_token);
+        }
       }
       const html = await renderAuthEntrypointHtml({
         config,
@@ -88,7 +92,7 @@ export function registerOAuthAuthorizeRoute(app: FastifyInstance): void {
         requestUrl: `/oauth/authorize?${sanitizedSearch.toString()}`,
         cspNonce: reply.cspNonce?.script,
       });
-      if (q.signing_token) {
+      if (q.flow === 'signatures' || q.signing_token) {
         reply.header('Referrer-Policy', 'no-referrer');
       }
       sendAuthHtml(reply, html);

@@ -228,7 +228,12 @@ export async function createApp(options?: CreateAppOptions): Promise<FastifyInst
     'application/x-www-form-urlencoded',
     { parseAs: 'string' },
     (request, body, done) => {
-      if (request.url.startsWith('/sso/saml/') || request.url.startsWith('/auth/callback/apple')) {
+      if (
+        request.url.startsWith('/sso/saml/') ||
+        request.url.startsWith('/auth/callback/apple') ||
+        request.url.startsWith('/auth/email/team-invite') ||
+        request.url.startsWith('/auth/email/link')
+      ) {
         const values = new URLSearchParams(String(body));
         const parsed = Object.create(null) as Record<string, string>;
         for (const [key, value] of values) {

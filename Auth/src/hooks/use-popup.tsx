@@ -206,6 +206,8 @@ export function PopupProvider(props: {
   });
 
   const parsed = useMemo(() => parsePopupQueryParams(search), [search]);
+  const [fragmentSigningToken, setFragmentSigningToken] = useState<string | null>(null);
+  const effectiveSigningToken = fragmentSigningToken ?? parsed.signingToken;
   const [acceptedInvite, setAcceptedInvite] = useState(() => parsed.acceptedInvite ?? null);
   const storageKey = registrationStorageKey(props.configUrl, search);
   const [pendingRegistration, setPendingRegistration] = useState<PendingRegistration | null>(null);
@@ -248,13 +250,36 @@ export function PopupProvider(props: {
   }, []);
 
   useEffect(() => {
-    if (!parsed.signingToken || typeof window === 'undefined') return;
+    if (typeof window === 'undefined') return;
     const url = new URL(window.location.href);
-    if (url.searchParams.get('signing_token') !== parsed.signingToken) return;
-    url.searchParams.delete('signing_token');
-    if (url.searchParams.get('flow') === 'signatures') url.searchParams.delete('flow');
-    window.history.replaceState(window.history.state, '', `${url.pathname}${url.search}${url.hash}`);
-  }, [parsed.signingToken]);
+    const isSignatures =
+      url.searchParams.get('flow') === 'signatures' ||
+      new URLSearchParams(search.startsWith('?') ? search : `?${search}`).get('flow') === 'signatures';
+    const hashParams = new URLSearchParams(url.hash.startsWith('#') ? url.hash.slice(1) : url.hash);
+    const hashToken = isSignatures ? hashParams.get('signing_token') : null;
+    if (hashToken && hashToken.trim()) {
+      setFragmentSigningToken(hashToken);
+      setViewState('signatures');
+    }
+    const tokenToScrub = hashToken && hashToken.trim() ? hashToken : parsed.signingToken;
+    let changed = false;
+    if (hashToken && hashToken.trim()) {
+      hashParams.delete('signing_token');
+      const nextHash = hashParams.toString();
+      url.hash = nextHash ? `#${nextHash}` : '';
+      changed = true;
+    }
+    if (tokenToScrub && url.searchParams.get('signing_token') === tokenToScrub) {
+      url.searchParams.delete('signing_token');
+      changed = true;
+    }
+    if (changed && url.searchParams.get('flow') === 'signatures') {
+      url.searchParams.delete('flow');
+    }
+    if (changed) {
+      window.history.replaceState(window.history.state, '', `${url.pathname}${url.search}${url.hash}`);
+    }
+  }, [parsed.signingToken, search]);
 
   // Same cleanup for the sibling bridge tokens: once read into React state they must not
   // linger in window.location.search (browser history, screenshots, screen shares).
@@ -340,7 +365,7 @@ export function PopupProvider(props: {
       state: parsed.state,
       resource: parsed.resource,
       scope: parsed.scope,
-      signingToken: parsed.signingToken,
+      signingToken: effectiveSigningToken,
       handoffTarget,
       teamHint: parsed.teamHint,
       managementOrgId: parsed.managementOrgId,
@@ -399,7 +424,7 @@ export function PopupProvider(props: {
     parsed.state,
     parsed.resource,
     parsed.scope,
-    parsed.signingToken,
+    effectiveSigningToken,
     handoffTarget,
     parsed.teamHint,
     parsed.managementOrgId,

@@ -167,16 +167,6 @@ async function createPersonalTeamForExistingOrg(params: {
     },
   });
 
-  if (
-    params.orgMembership.role === 'member' &&
-    params.config.org_features?.org_roles?.includes('admin')
-  ) {
-    await params.tx.orgMember.update({
-      where: { id: params.orgMembership.id },
-      data: { role: 'admin' },
-    });
-  }
-
   return { orgId: params.orgMembership.orgId, teamId: team.id };
 }
 

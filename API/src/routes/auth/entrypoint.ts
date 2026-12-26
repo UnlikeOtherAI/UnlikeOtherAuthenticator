@@ -122,7 +122,8 @@ export function registerAuthEntrypointRoute(app: FastifyInstance): void {
           { prisma: request.adminDb },
         );
       }
-      if (typeof (request.query as Record<string, unknown>)?.signing_token === 'string') {
+      const rawQuery = request.query as Record<string, unknown> | undefined;
+      if (rawQuery?.flow === 'signatures' || typeof rawQuery?.signing_token === 'string') {
         reply.header('Referrer-Policy', 'no-referrer');
       }
       sendAuthHtml(reply, html);

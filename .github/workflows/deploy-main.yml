@@ -94,7 +94,7 @@ jobs:
           provenance: false
 
       - name: Generate SBOM (CycloneDX)
-        run: pnpm dlx @cyclonedx/cyclonedx-npm@2 --output-format json --output-file sbom.json --omit dev
+        run: pnpm dlx @cyclonedx/cyclonedx-npm@2.0.0 --output-format json --output-file sbom.json --omit dev
         continue-on-error: true
 
       - name: Upload SBOM artifact

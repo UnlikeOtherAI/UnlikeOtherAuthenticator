@@ -4127,10 +4127,12 @@ paths:
       operationId: sendEmail
       description: |
         Sends an email via the domain's configured SES mailing identity.
-        Requires a valid RS256 config JWT in the `X-UOA-Config-JWT` header.
+        Requires both the per-domain `Authorization: Bearer <domain-hash>` credential
+        and a matching RS256 config JWT in the `X-UOA-Config-JWT` header.
         Returns 202 on success (delivery is async).
       security:
-        - configJwt: []
+        - domainHashBearer: []
+          configJwt: []
       requestBody:
         required: true
         content:

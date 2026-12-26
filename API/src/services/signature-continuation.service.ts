@@ -119,7 +119,8 @@ function configSigningUrl(
   const url = new URL('/auth', deps?.publicBaseUrl ?? getPublicBaseUrl(continuationEnv(deps)));
   url.searchParams.set('config_url', configUrl);
   url.searchParams.set('flow', 'signatures');
-  url.searchParams.set('signing_token', token);
+  // Keep the short-lived signing capability out of HTTP access logs and Referer headers.
+  url.hash = `signing_token=${encodeURIComponent(token)}`;
   return url.toString();
 }
 
@@ -138,10 +139,10 @@ function publicSigningUrl(
   url.searchParams.set('code_challenge', input.codeChallenge);
   url.searchParams.set('code_challenge_method', 'S256');
   url.searchParams.set('flow', 'signatures');
-  url.searchParams.set('signing_token', token);
   if (input.state) url.searchParams.set('state', input.state);
   if (input.resource) url.searchParams.set('resource', input.resource);
   if (input.scope) url.searchParams.set('scope', input.scope);
+  url.hash = `signing_token=${encodeURIComponent(token)}`;
   return url.toString();
 }
 
