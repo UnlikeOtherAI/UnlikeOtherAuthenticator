@@ -68,79 +68,80 @@ async function validateSessionAssuranceInside(
   let ssoVerified = false;
   let derivedOriginRow: SessionAssurance | null = null;
   for (let depth = 0; row; depth++) {
-    if (depth >= 8 || visited.has(row.id) || row.revokedAt || row.expiresAt <= now ||
-      row.userId !== leaf.userId || row.credentialEpoch !== leaf.credentialEpoch ||
-      row.expiresAt < leaf.expiresAt || row.method !== leaf.method ||
-      row.clientDomain !== leaf.clientDomain || row.orgId !== leaf.orgId || row.teamId !== leaf.teamId ||
-      row.connectionId !== leaf.connectionId || row.externalIdentityId !== leaf.externalIdentityId ||
-      row.authenticatedAt?.getTime() !== leaf.authenticatedAt?.getTime() || row.observedAt.getTime() !== leaf.observedAt.getTime() ||
-      row.mfaSource !== leaf.mfaSource || row.acr !== leaf.acr || !sameAmr(row.amr, leaf.amr)) reject();
-    if (row.observedAt.getTime() > now.getTime() + 120000 ||
-      (row.authenticatedAt && row.authenticatedAt.getTime() > now.getTime() + 120000)) reject();
-    if (row.teamId && !row.orgId) reject();
-    if (row.method === 'sso' && (!row.connectionId || !row.externalIdentityId)) reject();
-    visited.add(row.id);
+    const current: SessionAssurance = row;
+    if (depth >= 8 || visited.has(current.id) || current.revokedAt || current.expiresAt <= now ||
+      current.userId !== leaf.userId || current.credentialEpoch !== leaf.credentialEpoch ||
+      current.expiresAt < leaf.expiresAt || current.method !== leaf.method ||
+      current.clientDomain !== leaf.clientDomain || current.orgId !== leaf.orgId || current.teamId !== leaf.teamId ||
+      current.connectionId !== leaf.connectionId || current.externalIdentityId !== leaf.externalIdentityId ||
+      current.authenticatedAt?.getTime() !== leaf.authenticatedAt?.getTime() || current.observedAt.getTime() !== leaf.observedAt.getTime() ||
+      current.mfaSource !== leaf.mfaSource || current.acr !== leaf.acr || !sameAmr(current.amr, leaf.amr)) reject();
+    if (current.observedAt.getTime() > now.getTime() + 120000 ||
+      (current.authenticatedAt && current.authenticatedAt.getTime() > now.getTime() + 120000)) reject();
+    if (current.teamId && !current.orgId) reject();
+    if (current.method === 'sso' && (!current.connectionId || !current.externalIdentityId)) reject();
+    visited.add(current.id);
 
     const checkUser = depth === 0;
-    const checkOrg = Boolean(row.orgId) && depth === 0;
-    const checkTeam = Boolean(row.teamId) && depth === 0;
-    const checkSso = row.method === 'sso' && !ssoVerified;
+    const checkOrg = Boolean(current.orgId) && depth === 0;
+    const checkTeam = Boolean(current.teamId) && depth === 0;
+    const checkSso = current.method === 'sso' && !ssoVerified;
     const [user, family, member, policy, team, connection, identity, nextRow, originRow] = await Promise.all([
       checkUser
-        ? db.user.findUnique({ where: { id: row.userId }, select: { lifecycleStatus: true, accountExpiresAt: true, tokenVersion: true, email: true } })
+        ? db.user.findUnique({ where: { id: current.userId }, select: { lifecycleStatus: true, accountExpiresAt: true, tokenVersion: true, email: true } })
         : Promise.resolve(null),
-      db.refreshToken.findFirst({ where: { familyId: row.familyId, userId: row.userId,
-        domain: row.clientDomain, orgId: row.orgId, teamId: row.teamId,
+      db.refreshToken.findFirst({ where: { familyId: current.familyId, userId: current.userId,
+        domain: current.clientDomain, orgId: current.orgId, teamId: current.teamId,
         revokedAt: null, expiresAt: { gt: now } }, select: { id: true, expiresAt: true } }),
-      checkOrg && row.orgId
-        ? db.orgMember.findUnique({ where: { orgId_userId: { orgId: row.orgId, userId: row.userId } },
+      checkOrg && current.orgId
+        ? db.orgMember.findUnique({ where: { orgId_userId: { orgId: current.orgId, userId: current.userId } },
             select: { status: true, org: { select: { lifecycleStatus: true } } } })
         : Promise.resolve(null),
-      checkOrg && row.orgId
-        ? db.orgSsoPolicy.findUnique({ where: { clientDomain_orgId: { clientDomain: row.clientDomain, orgId: row.orgId } } })
+      checkOrg && current.orgId
+        ? db.orgSsoPolicy.findUnique({ where: { clientDomain_orgId: { clientDomain: current.clientDomain, orgId: current.orgId } } })
         : Promise.resolve(null),
-      checkTeam && row.teamId
-        ? db.team.findFirst({ where: { id: row.teamId, orgId: row.orgId ?? undefined,
-            AND: [activeTeamAuthorityWhere(row.userId)] }, select: { id: true } })
+      checkTeam && current.teamId
+        ? db.team.findFirst({ where: { id: current.teamId, orgId: current.orgId ?? undefined,
+            AND: [activeTeamAuthorityWhere(current.userId)] }, select: { id: true } })
         : Promise.resolve(null),
-      checkSso && row.connectionId
-        ? db.orgSsoConnection.findUnique({ where: { id: row.connectionId } })
+      checkSso && current.connectionId
+        ? db.orgSsoConnection.findUnique({ where: { id: current.connectionId } })
         : Promise.resolve(null),
-      checkSso && row.externalIdentityId
-        ? db.externalIdentity.findUnique({ where: { id: row.externalIdentityId } })
+      checkSso && current.externalIdentityId
+        ? db.externalIdentity.findUnique({ where: { id: current.externalIdentityId } })
         : Promise.resolve(null),
-      row.parentId ? db.sessionAssurance.findUnique({ where: { id: row.parentId } }) : Promise.resolve(null),
-      !row.parentId && row.derivedFromId
-        ? db.sessionAssurance.findUnique({ where: { id: row.derivedFromId } })
+      current.parentId ? db.sessionAssurance.findUnique({ where: { id: current.parentId } }) : Promise.resolve(null),
+      !current.parentId && current.derivedFromId
+        ? db.sessionAssurance.findUnique({ where: { id: current.derivedFromId } })
         : Promise.resolve(null),
     ]);
 
     if (checkUser) {
-      if (!user || !isActiveUser(user) || user.tokenVersion !== row.credentialEpoch) reject();
+      if (!user || !isActiveUser(user) || user.tokenVersion !== current.credentialEpoch) reject();
       verifiedUserEmail = user.email;
     }
-    if (!family || family.expiresAt < row.expiresAt) reject();
+    if (!family || family.expiresAt < current.expiresAt) reject();
     if (checkOrg) {
       if (member?.status !== 'ACTIVE' || member.org.lifecycleStatus !== 'ACTIVE') reject();
-      if ((policy?.generation ?? 0) !== row.policyGeneration) reject();
-    } else if (row.orgId && row.policyGeneration !== leaf.policyGeneration) {
+      if ((policy?.generation ?? 0) !== current.policyGeneration) reject();
+    } else if (current.orgId && current.policyGeneration !== leaf.policyGeneration) {
       reject();
     }
     if (checkTeam && !team) reject();
     if (checkSso) {
-      if (!connection || connection.status !== 'active' || connection.clientDomain !== row.clientDomain ||
-        connection.orgId !== row.orgId || connection.revision !== row.connectionRevision ||
-        connection.generation !== row.connectionGeneration || identity?.status !== 'ACTIVE' ||
-        identity.connectionId !== connection.id || identity.userId !== row.userId) reject();
-      await assertEnterpriseProvisioningActive(connection.id, identity.id, row.userId, db, {
+      if (!connection || connection.status !== 'active' || connection.clientDomain !== current.clientDomain ||
+        connection.orgId !== current.orgId || connection.revision !== current.connectionRevision ||
+        connection.generation !== current.connectionGeneration || identity?.status !== 'ACTIVE' ||
+        identity.connectionId !== connection.id || identity.userId !== current.userId) reject();
+      await assertEnterpriseProvisioningActive(connection.id, identity.id, current.userId, db, {
         domainClaimId: identity.domainClaimId,
         clientDomain: identity.clientDomain,
         orgId: identity.orgId,
       });
       ssoVerified = true;
     }
-    if (!row.parentId) {
-      if (row.derivedFromId) derivedOriginRow = originRow;
+    if (!current.parentId) {
+      if (current.derivedFromId) derivedOriginRow = originRow;
       break;
     }
     if (!nextRow) reject();
