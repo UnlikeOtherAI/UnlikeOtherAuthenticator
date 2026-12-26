@@ -500,7 +500,9 @@ Only an active platform superuser can allow shared inference for a specific team
 in Team detail → Access. The switch starts off. Changes are audited. Nessie reads
 the current generation through its authenticated domain on each assignment and
 dispatch. Re-enabling the switch issues a fresh generation. This grants no
-machine, membership or account access. Personal subscriptions remain private.
+machine, membership or account access. In an allowed team an agent's owner may put
+that one agent on their own Codex sign-in, after confirming it in Nessie. Every other
+personal subscription remains private.
 
 ### Operator permission for DeepTest Nessie inference
 
