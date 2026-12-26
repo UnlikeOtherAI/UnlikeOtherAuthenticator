@@ -188,7 +188,7 @@ export async function verifyBillingActor(
             where: { ...activeAuthorityUserWhere(), id: actor.sub, tokenVersion: actor.tv },
             select: { id: true },
           });
-          if (!user) throw new AppError('FORBIDDEN', 403, 'BILLING_SUBJECT_NOT_ENTITLED');
+          if (!user) throw new AppError('UNAUTHORIZED', 401, 'AUTHENTICATION_FAILED');
         }
       }
     }

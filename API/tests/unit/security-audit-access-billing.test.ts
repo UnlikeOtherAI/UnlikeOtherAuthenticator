@@ -190,7 +190,7 @@ describe('Security audit hardening: RBAC, billing, signatures, facebook proof, H
         },
         { now: () => now, prisma: staleUserPrisma },
       ),
-    ).rejects.toMatchObject({ statusCode: 403, message: 'BILLING_SUBJECT_NOT_ENTITLED' });
+    ).rejects.toMatchObject({ statusCode: 401, message: 'AUTHENTICATION_FAILED' });
 
     const tx = {
       user: { findFirst: vi.fn().mockResolvedValue(null) },
