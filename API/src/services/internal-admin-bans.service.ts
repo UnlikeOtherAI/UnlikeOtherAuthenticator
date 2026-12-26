@@ -4,8 +4,27 @@ import { getEnv } from '../config/env.js';
 import { getAdminPrisma } from '../db/prisma.js';
 import { normalizeDomain } from '../utils/domain.js';
 import { AppError } from '../utils/errors.js';
+import {
+  revokeRefreshTokenFamiliesForUserOrganisation,
+  revokeRefreshTokenFamiliesForUserTeam,
+  revokeRefreshTokensForUserDomain,
+} from './refresh-token-revocation.service.js';
 
-type BanPrisma = Pick<PrismaClient, 'ban' | 'organisation' | 'team'>;
+type BanPrisma = Pick<PrismaClient, 'ban' | 'organisation' | 'team'> &
+  Partial<
+    Pick<
+      PrismaClient,
+      | '$queryRaw'
+      | '$executeRaw'
+      | '$transaction'
+      | 'refreshToken'
+      | 'user'
+      | 'domainRole'
+      | 'orgMember'
+      | 'sessionAssurance'
+      | 'orgRevocationEvent'
+    >
+  >;
 
 type BanDeps = { prisma?: BanPrisma };
 
@@ -151,6 +170,37 @@ export async function createAdminBan(
     },
     include: banInclude,
   })) as BanRow;
+
+  // Immediately terminate active refresh families & enterprise assurances for targeted user/email bans
+  // (excluding domain SUPERUSERs who bypass bans).
+  if (
+    (input.type === 'USER' || input.type === 'EMAIL') &&
+    typeof prisma.refreshToken?.updateMany === 'function' &&
+    typeof prisma.user?.findMany === 'function' &&
+    typeof prisma.$queryRaw === 'function'
+  ) {
+    const matchedUsers = await prisma.user.findMany({
+      where:
+        input.type === 'USER'
+          ? { id: value, lifecycleStatus: 'ACTIVE' }
+          : { email: { equals: value, mode: 'insensitive' }, lifecycleStatus: 'ACTIVE' },
+      select: {
+        id: true,
+        domainRoles: { where: { domain }, select: { role: true } },
+      },
+    });
+    const revPrisma = prisma as unknown as PrismaClient;
+    for (const user of matchedUsers) {
+      if (user.domainRoles.some((r) => r.role === 'SUPERUSER')) continue;
+      if (teamId) {
+        await revokeRefreshTokenFamiliesForUserTeam(user.id, teamId, { prisma: revPrisma });
+      } else if (orgId) {
+        await revokeRefreshTokenFamiliesForUserOrganisation(user.id, orgId, { prisma: revPrisma });
+      } else {
+        await revokeRefreshTokensForUserDomain(user.id, domain, { prisma: revPrisma });
+      }
+    }
+  }
   return toRecord(row);
 }
 

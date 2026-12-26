@@ -133,10 +133,7 @@ describe('ensureUserHasRequiredTeam', () => {
         }),
       }),
     );
-    expect(tx.orgMember.update).toHaveBeenCalledWith({
-      where: { id: 'org-member-1' },
-      data: { role: 'admin' },
-    });
+    expect(tx.orgMember.update).not.toHaveBeenCalled();
     expect(placement).toEqual({ orgId: 'org-1', teamId: 'team-1' });
   });
 

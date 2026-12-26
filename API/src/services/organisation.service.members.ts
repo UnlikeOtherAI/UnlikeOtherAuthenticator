@@ -129,7 +129,8 @@ export async function addOrganisationMember(
       if (existingTeamMembership) {
         await tx.teamMember.update({
           where: { id: existingTeamMembership.id },
-          data: { status: 'ACTIVE', statusChangedAt: now },
+          // Reset teamRole/guestDomain on reactivation so removed default-team admins/owners cannot resurrect privileges.
+          data: { teamRole: 'member', guestDomain: null, status: 'ACTIVE', statusChangedAt: now },
         });
       } else {
         await tx.teamMember.create({

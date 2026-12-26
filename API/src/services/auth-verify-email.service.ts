@@ -11,6 +11,8 @@ import { getAppLogger } from '../utils/app-logger.js';
 import { normalizeDomain } from '../utils/domain.js';
 import { AppError } from '../utils/errors.js';
 import { hashEmailToken } from '../utils/verification-token.js';
+import { assertNotBannedAtLogin } from './ban-policy.service.js';
+import { assertEmailDomainAllowedForLogin } from './login-domain-policy.service.js';
 import { hashPassword } from './password.service.js';
 import { ensureDomainRoleForUser, isAdminSuperuserBootstrap } from './domain-role.service.js';
 import { isEmailAuthMethodAllowed, isNewUserEmailRegistrationAllowed } from './auth-register.service.js';
@@ -380,6 +382,18 @@ export async function verifyEmailToken(
         teamId: team.teamId,
       };
     }
+
+    // Re-check email allowlist and admin bans inside the transaction before committing
+    // account creation, invite acceptance, or token consumption so banned principals
+    // cannot redeem pre-minted email links to create accounts or join teams.
+    await assertEmailDomainAllowedForLogin(
+      { userId, domain: params.config.domain, orgId: acceptedInvite?.orgId, teamId: acceptedInvite?.teamId },
+      { prisma: tx as unknown as PrismaClient },
+    );
+    await assertNotBannedAtLogin(
+      { userId, domain: params.config.domain, orgId: acceptedInvite?.orgId, teamId: acceptedInvite?.teamId, ip: null },
+      { prisma: tx as unknown as PrismaClient },
+    );
 
     const updated = await tx.verificationToken.updateMany({
       where: {

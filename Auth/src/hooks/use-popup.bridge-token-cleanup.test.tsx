@@ -54,6 +54,30 @@ describe('PopupProvider — bridge tokens are stripped from the URL once parsed'
     expect(window.location.search).not.toContain('login_token');
   });
 
+  it('hydrates signing_token from #signing_token= fragment and scrubs it from the address bar', async () => {
+    let observedToken: string | null = null;
+    let observedView: string | null = null;
+    function Probe() {
+      const popup = usePopup();
+      observedToken = popup.signingToken;
+      observedView = popup.view;
+      return null;
+    }
+
+    await mountWithSearch(
+      '?config_url=https%3A%2F%2Fclient.example.com%2Fauth-config&flow=signatures#signing_token=frag-cap-123',
+      {
+        initialSearch: '?config_url=https%3A%2F%2Fclient.example.com%2Fauth-config&flow=signatures',
+        child: <Probe />,
+      },
+    );
+
+    expect(observedToken).toBe('frag-cap-123');
+    expect(observedView).toBe('signatures');
+    expect(window.location.hash).toBe('');
+    expect(window.location.search).not.toContain('flow=signatures');
+  });
+
   it('removes twofa_token and twofa_setup_token', async () => {
     await mountWithSearch('?twofa_token=twofa.jwt&twofa_setup_token=setup.jwt');
 

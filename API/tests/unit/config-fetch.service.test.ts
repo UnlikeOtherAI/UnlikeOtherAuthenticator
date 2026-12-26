@@ -78,7 +78,7 @@ describe('fetchConfigJwtFromUrl', () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
-  it.each(['2001:db8::1', '64:ff9c::1'])(
+  it.each(['2606:2800:220:1:248:1893:25c8:1946', '64:ff9c::1'])(
     'allows unblocked IPv6 config URLs (%s)',
     async (address) => {
       const fetchMock = vi.fn().mockResolvedValue(new Response('config.jwt.value', { status: 200 }));

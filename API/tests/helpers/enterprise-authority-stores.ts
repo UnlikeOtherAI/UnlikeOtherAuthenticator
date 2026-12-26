@@ -6,6 +6,8 @@ export function enterpriseAuthorityStores() {
   return {
     $executeRaw: vi.fn().mockResolvedValue(0),
     domainRole: { findMany: vi.fn().mockResolvedValue([]) },
+    externalIdentity: { findFirst: vi.fn().mockResolvedValue(null) },
+    organisationEmailDomain: { findFirst: vi.fn().mockResolvedValue(null) },
     orgMember: { findMany: vi.fn().mockResolvedValue([]) },
     organisation: { findUniqueOrThrow: vi.fn().mockResolvedValue({ domain: 'client.example.com' }) },
     team: { findUniqueOrThrow: vi.fn().mockResolvedValue({ orgId: 'org-1', org: { domain: 'client.example.com' } }) },

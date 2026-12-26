@@ -7,6 +7,7 @@ import { createRateLimiter } from '../../middleware/rate-limiter.js';
 import { getCurrentSignatureStatus } from '../../services/signature-access.service.js';
 import { normalizeDomain } from '../../utils/domain.js';
 import { AppError } from '../../utils/errors.js';
+import { backendConfigIngressRateLimiter } from '../auth/rate-limit-keys.js';
 
 const QuerySchema = z.object({ config_url: z.string().trim().min(1).max(2048) }).strict();
 const BodySchema = z.object({ user_id: z.string().trim().min(1).max(200) }).strict();
@@ -21,7 +22,15 @@ const statusRateLimit = createRateLimiter({
 export function registerDomainSignatureRoutes(app: FastifyInstance): void {
   app.post(
     '/domain/signatures/status',
-    { preHandler: [configVerifier, requireDomainHashAuth, statusRateLimit] },
+    {
+      preHandler: [
+        backendConfigIngressRateLimiter,
+        requireDomainHashAuth,
+        configVerifier,
+        requireDomainHashAuth,
+        statusRateLimit,
+      ],
+    },
     async (request, reply) => {
       QuerySchema.parse(request.query);
       const { user_id: userId } = BodySchema.parse(request.body);

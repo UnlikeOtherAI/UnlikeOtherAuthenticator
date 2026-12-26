@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { localPhoneNumberRentalType, type BillingSmsQuoteRequestV1 } from '@unlikeotherai/billing-statement-protocol';
+import { readBoundedResponseText } from './billing-ledger-http.service.js';
 import { AppError } from '../utils/errors.js';
 
 const money = z.string().regex(/^\d+(?:\.\d+)?$/).max(80);
@@ -93,8 +94,7 @@ export class BillingSmsProvider {
           `${sid}:${secret}`,
         ).toString('base64')}` },
       });
-      const body = await response.text();
-      if (body.length > 1_000_000) throw unavailable();
+      const body = await readBoundedResponseText(response, 1_000_000, unavailable);
       if (allowMissing && response.status === 404) {
         const error = z.object({ code: z.literal(20404) }).safeParse(JSON.parse(body));
         if (error.success) return null;

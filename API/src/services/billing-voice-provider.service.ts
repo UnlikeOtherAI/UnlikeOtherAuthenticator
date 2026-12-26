@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { Prisma } from '@prisma/client';
 import { AppError } from '../utils/errors.js';
+import { readBoundedResponseText } from './billing-ledger-http.service.js';
 import type { SmsProviderConfiguration } from './billing-sms-provider.service.js';
 
 const money = z.string().regex(/^\d+(?:\.\d{1,18})?$/).max(60);
@@ -25,8 +26,8 @@ export class BillingVoiceProvider {
         signal: AbortSignal.timeout(15000), headers: {
           authorization: `Basic ${Buffer.from(`${sid}:${secret}`).toString('base64')}`,
         } });
-      const text = await response.text();
-      if (!response.ok || text.length > 1000000) throw unavailable();
+      if (!response.ok) throw unavailable();
+      const text = await readBoundedResponseText(response, 1_000_000, unavailable);
       return JSON.parse(text) as unknown;
     } catch { throw unavailable(); }
   }

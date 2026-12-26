@@ -3,6 +3,7 @@ import { fetch } from 'undici';
 
 import { TOTP_QR_LOGO_DEADLINE_MS, TOTP_QR_LOGO_MAX_BYTES } from '../config/constants.js';
 import { getAppLogger } from '../utils/app-logger.js';
+import { sniffRasterImageType } from '../utils/image-sniff.js';
 import { AppError } from '../utils/errors.js';
 import {
   closeSsrfAgent,
@@ -37,10 +38,16 @@ function assertOtpAuthUri(value: string): string {
   return trimmed;
 }
 
+const SAFE_RASTER_DATA_URI = /^data:image\/(?:png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/;
+
 async function inlineLogoUrl(logoUrl: string, deps?: LogoFetchDeps): Promise<string> {
   const trimmed = logoUrl.trim();
   if (!trimmed) return '';
-  if (trimmed.startsWith('data:image/')) return trimmed;
+  if (trimmed.startsWith('data:')) {
+    return SAFE_RASTER_DATA_URI.test(trimmed) && trimmed.length <= TOTP_QR_LOGO_MAX_BYTES * 2
+      ? trimmed
+      : '';
+  }
 
   // A malformed or non-HTTPS logo URL is a caller (config) error, not a fetch failure, so it
   // keeps throwing INVALID_LOGO_URL. Everything past this point is a logo the guard refused or
@@ -163,13 +170,15 @@ async function requestLogoImage(
   try {
     if (!res.ok) throw new AppError('BAD_REQUEST', 400, 'LOGO_FETCH_FAILED');
 
-    const contentType = res.headers.get('content-type')?.split(';')[0]?.trim() || 'image/png';
-    if (!contentType.startsWith('image/')) throw new AppError('BAD_REQUEST', 400, 'LOGO_FETCH_FAILED');
-
     const bytes = await readCappedLogoBody(res, TOTP_QR_LOGO_MAX_BYTES);
     if (!bytes || bytes.length === 0) throw new AppError('BAD_REQUEST', 400, 'LOGO_FETCH_FAILED');
 
-    return `data:${contentType};base64,${bytes.toString('base64')}`;
+    // Derive MIME strictly from magic-byte raster sniffing; never trust the remote Content-Type
+    // header or inline active SVG markup into the generated QR document.
+    const sniffedMime = sniffRasterImageType(bytes);
+    if (!sniffedMime) throw new AppError('BAD_REQUEST', 400, 'LOGO_FETCH_FAILED');
+
+    return `data:${sniffedMime};base64,${bytes.toString('base64')}`;
   } finally {
     await releaseLogoBody(res);
   }

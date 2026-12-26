@@ -206,4 +206,64 @@ describe('browser-bound pending registration', () => {
     expect(await db.prisma.authorizationCode.count({ where: { userId: user.id } })).toBe(1);
     expect((await status(flow)).json()).toEqual({ status: 'complete' });
   });
+
+  it('OPUS-W1: existing-account LOGIN_LINK never auto-authorizes from a different device; requires same-browser link or 6-char code', async () => {
+    const existingEmail = 'existing-login-link@example.com';
+    await db.prisma.user.create({
+      data: {
+        email: existingEmail,
+        userKey: existingEmail,
+        passwordHash: 'hash',
+      },
+    });
+
+    sequence += 1;
+    const startCrossDevice = await app.inject({
+      method: 'POST',
+      url: `/auth/registration/start?${query}`,
+      payload: { email: existingEmail },
+      headers: { origin, 'x-forwarded-for': `192.0.2.${sequence}` },
+    });
+    expect(startCrossDevice.statusCode, startCrossDevice.body).toBe(200);
+    const crossFlow: Flow = {
+      id: startCrossDevice.json().registration_id as string,
+      cookie: String(startCrossDevice.headers['set-cookie']).split(';')[0],
+      email: existingEmail,
+      message: mailbox.messages.at(-1)!,
+    };
+
+    // Another device clicking the link verifies email delivery only; it must NOT authorize the requesting browser.
+    const crossClick = await link(crossFlow, '');
+    expect(crossClick.statusCode, crossClick.body).toBe(200);
+    expect(crossClick.json()).toEqual({ status: 'verified' });
+    const afterCrossClick = await status(crossFlow);
+    expect(afterCrossClick.json()).toEqual({ status: 'verified' });
+    expect(afterCrossClick.json()).not.toHaveProperty('token');
+
+    // Entering the emailed 6-character code in the requesting browser authorizes the existing-account sign-in.
+    const codeAuth = await code(crossFlow);
+    expect(codeAuth.statusCode, codeAuth.body).toBe(200);
+    expect(codeAuth.json()).toMatchObject({ status: 'authorized', token_type: 'LOGIN_LINK' });
+
+    // Same-browser link click continues to authorize directly in one step.
+    sequence += 1;
+    const startSameBrowser = await app.inject({
+      method: 'POST',
+      url: `/auth/registration/start?${query}`,
+      payload: { email: existingEmail },
+      headers: { origin, 'x-forwarded-for': `192.0.2.${sequence}` },
+    });
+    expect(startSameBrowser.statusCode, startSameBrowser.body).toBe(200);
+    const sameFlow: Flow = {
+      id: startSameBrowser.json().registration_id as string,
+      cookie: String(startSameBrowser.headers['set-cookie']).split(';')[0],
+      email: existingEmail,
+      message: mailbox.messages.at(-1)!,
+    };
+    expect((await link(sameFlow, sameFlow.cookie)).statusCode).toBe(200);
+    expect((await status(sameFlow)).json()).toMatchObject({
+      status: 'authorized',
+      token_type: 'LOGIN_LINK',
+    });
+  });
 });

@@ -88,6 +88,7 @@ describe('GET /teams/:teamId/avatar global rate limit', () => {
       const { createRateLimiter } = await import('../../src/middleware/rate-limiter.js');
       const probe = createRateLimiter({
         keyBuilder: () => 'public:team-avatar:global',
+        scope: 'global',
         limit: REQUESTS,
         windowMs: 60 * 60 * 1000,
       });

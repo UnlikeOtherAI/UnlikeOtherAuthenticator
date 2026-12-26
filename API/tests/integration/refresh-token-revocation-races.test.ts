@@ -105,7 +105,7 @@ describe.skipIf(!hasDatabase)('refresh versus logout and credential revocation',
         configUrl,
         orgId: null,
         teamId: null,
-        twoFaCompleted: false,
+        twoFaCompleted: true,
       },
       { prisma: handle.prisma, refreshTokenTtlSeconds: 3600, sharedSecret },
     );

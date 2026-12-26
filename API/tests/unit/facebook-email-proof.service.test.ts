@@ -93,6 +93,19 @@ describe('Facebook email proof', () => {
     await consumeFacebookEmailProof({ id, prisma });
     await expect(consumeFacebookEmailProof({ id, prisma })).rejects.toThrow();
   });
+
+  it('allows verification and load on the fifth final attempt after four wrong codes', async () => {
+    const { row, prisma } = proofStore();
+    for (let attempt = 1; attempt <= 4; attempt += 1) {
+      await expect(verifyFacebookEmailProof({ cookie: { id, nonce }, code: '000000', prisma }))
+        .rejects.toThrow();
+      expect(row.attempts).toBe(attempt);
+    }
+    const completed = await verifyFacebookEmailProof({ cookie: { id, nonce }, code: '123456', prisma });
+    expect(row.attempts).toBe(5);
+    await expect(loadVerifiedFacebookProof({ id, stateJwt: completed.stateJwt, cookie: { id, nonce }, prisma }))
+      .resolves.toMatchObject({ email: 'person@example.com', emailVerified: true });
+  });
 });
 
 it('binds native mailbox proof to its existing flow without minting website state', async () => {

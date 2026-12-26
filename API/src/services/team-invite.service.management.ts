@@ -10,6 +10,7 @@ import { sendTeamInviteEmail } from './email.service.js';
 import { resolveInviterName } from './invite-inviter-label.service.js';
 import { selectRedirectUrl } from './authorization-code.service.js';
 import { GUEST_ROLE } from './role-grants.js';
+import { productTeamInviteWhere } from './guest-membership.js';
 import {
   ACTIONABLE_TEAM_INVITE_WHERE,
   TEAM_INVITE_SELECT,
@@ -285,6 +286,7 @@ export async function listTeamInvites(
       orgId: org.id,
       teamId: team.id,
       identityErasedAt: null,
+      AND: [productTeamInviteWhere(normalizeDomain(params.domain))],
     },
     orderBy: { createdAt: 'desc' },
     select: TEAM_INVITE_SELECT,
@@ -331,6 +333,7 @@ export async function getTeamInvite(
       orgId: org.id,
       teamId: team.id,
       identityErasedAt: null,
+      AND: [productTeamInviteWhere(normalizeDomain(params.domain))],
     },
     select: TEAM_INVITE_SELECT,
   });

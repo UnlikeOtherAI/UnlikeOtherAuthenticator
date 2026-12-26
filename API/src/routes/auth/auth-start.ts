@@ -68,6 +68,7 @@ export function registerAuthStartRoute(app: FastifyInstance): void {
 
       if (email && request.config && request.configUrl) {
         const funnelDomain = request.config.domain;
+        let registrationBlocked = false;
         try {
           const result = await requestRegistrationInstructions(
             {
@@ -79,10 +80,14 @@ export function registerAuthStartRoute(app: FastifyInstance): void {
               requestAccess: parseRequestAccessFlag(request_access),
               codeChallenge: pkce.codeChallenge,
               codeChallengeMethod: pkce.codeChallengeMethod,
+              ip: request.ip ?? null,
             },
             { prisma: request.adminDb },
           );
           const delivery = result.status === 'existing_user' ? 'existing_user_inline' : result.delivery;
+          if (delivery === 'blocked') {
+            registrationBlocked = true;
+          }
           if (delivery) {
             await recordAuthFunnelStep(
               { domain: funnelDomain, step: 'registration_email', outcome: delivery },
@@ -105,7 +110,7 @@ export function registerAuthStartRoute(app: FastifyInstance): void {
           );
         }
 
-        if (request.config.login_flow?.email_code_enabled) {
+        if (!registrationBlocked && request.config.login_flow?.email_code_enabled) {
           try {
             await issueLoginCode(
               {

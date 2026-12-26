@@ -15,6 +15,7 @@ import {
   assertDatabaseEnabled,
   auditOrg,
   getOrganisationMember,
+  parseOrgLimit,
   requireOrgCapability,
   resolveOrgActor,
   resolveOrganisation,
@@ -166,14 +167,24 @@ export async function reactivateOrganisationMember(
   });
   if (!member) throw new AppError('NOT_FOUND', 404);
 
+  const maxMembers = parseOrgLimit(params.config);
   const now = new Date();
   await runInTransaction(prisma, async (tx) => {
+    await lockOrganisationMemberships(tx, org.id, [userId, ...(actorUserId ? [actorUserId] : [])]);
+    await requireOrgMemberManager(tx, { orgId: org.id, actorUserId, config: params.config });
     await lockTeamMembershipRows({ userId, orgId: org.id }, { prisma: tx });
     const lockedMember = await tx.orgMember.findFirst({
       where: { orgId: org.id, userId, status: 'DEACTIVATED' },
       select: { id: true },
     });
     if (!lockedMember) throw new AppError('NOT_FOUND', 404);
+    const activeUser = await tx.user.findUnique({
+      where: { lifecycleStatus: 'ACTIVE', id: userId },
+      select: { id: true },
+    });
+    if (!activeUser) throw new AppError('BAD_REQUEST', 400);
+    const activeCount = await tx.orgMember.count({ where: { orgId: org.id, status: 'ACTIVE' } });
+    if (activeCount >= maxMembers) throw new AppError('BAD_REQUEST', 400);
 
     await tx.orgMember.update({
       where: { id: lockedMember.id },

@@ -65,7 +65,8 @@ deliberately not fixed in that pass. Each needs a decision that is not the
 auditor's to make. See `Docs/Reviews/security-review-2026-08-19.md` for the full
 audit, including the findings that were refuted.
 
-### B1. Rate-limit state is per-process, so every budget divides by replica count — Medium
+### B1. Rate-limit state is per-process, so every budget divides by replica count — Low (downgraded 2026-12-26; blocking before a second replica)
+- **2026-12-26 update:** Production runs on a single Scaleway instance and single container (`Docs/deploy.md:20-22`), so budgets do not currently divide across replicas. No Redis dependency is needed today; keep this entry as a launch blocker before scaling past 1 replica.
 - **Found:** 2026-08-19. Previously raised as C1 in `security-review-2026-04-20.md`; the limiters
   were added, the shared store was not.
 - **Location:** `API/src/middleware/rate-limiter.ts:28` — `const windows = new Map<string, WindowState>();`
@@ -139,3 +140,13 @@ audit, including the findings that were refuted.
 - **Mitigating:** the party receiving the access token from `/auth/token` already authenticated with the bearer, so echoing it back to *that* caller discloses nothing new. The exposure is duration and spread — a long-lived token carrying a credential that is only remediable by rotation, plus a cleartext column.
 - **The decision to make:** either (a) the bearer legitimately doubles as the client identifier, in which case soften the `domain-hash-auth.ts` declaration so the stated invariant matches reality — and accept that `/domain/debug` was fixed against an invariant the codebase does not hold; or (b) it does not, in which case the legacy path should carry the non-secret domain (or the `ClientDomain` id) the way the confidential profile carries `azp`, and `RefreshToken.clientId` should store a digest. Option (b) changes an access-token claim that relying parties may read, so it needs the same coordinated-release treatment as B2.
 - **Do not close this by editing the comment alone** without deciding which of the two is true.
+
+---
+
+## Deferred from the 2026-12-26 security audit
+
+### CRYPTO-3. HKDF key separation for persisted HMAC digests — Low (deferred to next `SHARED_SECRET` rotation)
+- **Found:** 2026-12-26 whole-repo security audit.
+- **Evidence:** Several persisted HMAC-SHA256 digests (`verification_tokens`, `refresh_tokens`, domain/telephone digests) derive directly from raw `SHARED_SECRET` with distinct domain-separation prefixes rather than HKDF-derived per-purpose subkeys.
+- **Why deferred:** Re-deriving keys for existing columns would invalidate live refresh tokens, pending email/verification tokens, and domain digests.
+- **Rule & Migration Plan:** Any **new** persisted HMAC digest added after 2026-12-26 must derive its key via HKDF-SHA256 from `SHARED_SECRET` with a dedicated `info` label. Migrate existing persisted digests cleanly during the next planned `SHARED_SECRET` rotation with dual-verify support.

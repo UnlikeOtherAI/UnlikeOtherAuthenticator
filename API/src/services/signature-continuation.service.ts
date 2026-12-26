@@ -15,20 +15,11 @@ import { AppError } from '../utils/errors.js';
 import { buildRedirectToUrl, issueAuthorizationCode } from './authorization-code.service.js';
 import { lockAuthorizationOriginForDecision } from './authorization-origin-lock.service.js';
 import { issueOAuthCode, type IssueOAuthCodeInput } from './oauth/oauth-code.service.js';
+import { assertNotBannedAtLogin } from './ban-policy.service.js';
+import { assertEmailDomainAllowedForLogin } from './login-domain-policy.service.js';
 import { evaluateSignaturePolicy } from './signature-policy.service.js';
-import {
-  hashSigningContinuationToken,
-  lockAndRequireSigningContinuationForDecision,
-  type SigningContinuationCapabilityDeps,
-} from './signing-continuation-capability.service.js';
-
-export {
-  hashSigningContinuationToken,
-  lockAndRequireSigningContinuationForDecision,
-  recordSigningContinuationFailure,
-  requireActiveSigningContinuation,
-  withEpochValidSigningContinuationRead,
-} from './signing-continuation-capability.service.js';
+import { hashSigningContinuationToken, lockAndRequireSigningContinuationForDecision, type SigningContinuationCapabilityDeps } from './signing-continuation-capability.service.js';
+export { hashSigningContinuationToken, lockAndRequireSigningContinuationForDecision, recordSigningContinuationFailure, requireActiveSigningContinuation, withEpochValidSigningContinuationRead } from './signing-continuation-capability.service.js';
 
 type ConfigCodeIssuer = typeof issueAuthorizationCode;
 type PublicCodeIssuer = typeof issueOAuthCode;
@@ -128,7 +119,8 @@ function configSigningUrl(
   const url = new URL('/auth', deps?.publicBaseUrl ?? getPublicBaseUrl(continuationEnv(deps)));
   url.searchParams.set('config_url', configUrl);
   url.searchParams.set('flow', 'signatures');
-  url.searchParams.set('signing_token', token);
+  // Keep the short-lived signing capability out of HTTP access logs and Referer headers.
+  url.hash = `signing_token=${encodeURIComponent(token)}`;
   return url.toString();
 }
 
@@ -147,10 +139,10 @@ function publicSigningUrl(
   url.searchParams.set('code_challenge', input.codeChallenge);
   url.searchParams.set('code_challenge_method', 'S256');
   url.searchParams.set('flow', 'signatures');
-  url.searchParams.set('signing_token', token);
   if (input.state) url.searchParams.set('state', input.state);
   if (input.resource) url.searchParams.set('resource', input.resource);
   if (input.scope) url.searchParams.set('scope', input.scope);
+  url.hash = `signing_token=${encodeURIComponent(token)}`;
   return url.toString();
 }
 
@@ -308,6 +300,8 @@ export async function finalizePublicOAuthAuthorizationWithSignatures(
     await finalizeAuthenticationEvidence({ id: input.authenticationEvidenceId, userId: input.userId,
       credentialEpoch: input.credentialEpoch, config, configUrl: 'urn:uoa:mcp', redirectUrl: input.redirectUrl,
       codeChallenge: input.codeChallenge, twoFaCompleted: input.twoFaCompleted }, tx);
+    await assertEmailDomainAllowedForLogin({ userId: input.userId, domain }, { prisma: tx as unknown as PrismaClient });
+    await assertNotBannedAtLogin({ userId: input.userId, domain, ip: null }, { prisma: tx as unknown as PrismaClient });
     const policy = await evaluateSignaturePolicy(
       { domain, userId: input.userId, now: currentTime(deps) },
       { prisma: tx },

@@ -345,7 +345,7 @@ describe('GET /auth/email/link', () => {
     await app.close();
   });
 
-  it('accepts the invitation for an existing account when an invitation has no PKCE challenge', async () => {
+  it('renders a read-only POST confirmation page on GET and accepts via POST for an existing account without PKCE', async () => {
     validateRegistrationEmailLandingTokenMock.mockResolvedValue('LOGIN_LINK');
     getTeamInviteLandingDataMock.mockResolvedValue({
       tokenType: 'LOGIN_LINK',
@@ -365,7 +365,7 @@ describe('GET /auth/email/link', () => {
     const app = await createApp();
     await app.ready();
 
-    const res = await app.inject({
+    const landing = await app.inject({
       method: 'GET',
       url:
         '/auth/email/link?' +
@@ -375,19 +375,37 @@ describe('GET /auth/email/link', () => {
       remoteAddress: '203.0.113.10',
     });
 
-    // The invitation is consumed here: without a code verifier there is no
-    // product session to hand back, and a login restart would drop it entirely.
-    expect(res.statusCode).toBe(200);
-    expect(res.headers['content-type']).toContain('text/html');
-    expect(res.body).toContain('You’re in');
-    expect(res.body).toContain('Hugo_org');
+    // GET must not mutate memberships or burn the token (link scanners/prefetchers).
+    expect(landing.statusCode).toBe(200);
+    expect(landing.headers['content-type']).toContain('text/html');
+    expect(landing.headers['referrer-policy']).toBe('strict-origin');
+    expect(landing.body).toContain('<form method="POST"');
+    expect(landing.body).toContain('Join Hugo');
+    expect(verifyEmailTokenMock).not.toHaveBeenCalled();
+
+    const accepted = await app.inject({
+      method: 'POST',
+      url: '/auth/email/link?config_url=https%3A%2F%2Fclient.example.com%2Fauth-config',
+      headers: {
+        accept: 'text/html',
+        'content-type': 'application/x-www-form-urlencoded',
+        origin: 'http://127.0.0.1:3000',
+      },
+      payload: 'token=existing-account-invite-token',
+      remoteAddress: '203.0.113.10',
+    });
+
+    expect(accepted.statusCode).toBe(200);
+    expect(accepted.headers['content-type']).toContain('text/html');
+    expect(accepted.body).toContain('You’re in');
+    expect(accepted.body).toContain('Hugo_org');
     expect(verifyEmailTokenMock).toHaveBeenCalledTimes(1);
     expect(renderAuthEntrypointHtmlMock).not.toHaveBeenCalled();
 
     await app.close();
   });
 
-  it('reports an unusable invitation instead of a login restart that would drop it', async () => {
+  it('reports an unusable invitation on POST instead of a login restart that would drop it', async () => {
     validateRegistrationEmailLandingTokenMock.mockResolvedValue('LOGIN_LINK');
     getTeamInviteLandingDataMock.mockResolvedValue({
       tokenType: 'LOGIN_LINK',
@@ -402,12 +420,14 @@ describe('GET /auth/email/link', () => {
     await app.ready();
 
     const res = await app.inject({
-      method: 'GET',
-      url:
-        '/auth/email/link?' +
-        'config_url=https%3A%2F%2Fclient.example.com%2Fauth-config' +
-        '&token=revoked-invite-token',
-      headers: { accept: 'text/html' },
+      method: 'POST',
+      url: '/auth/email/link?config_url=https%3A%2F%2Fclient.example.com%2Fauth-config',
+      headers: {
+        accept: 'text/html',
+        'content-type': 'application/x-www-form-urlencoded',
+        origin: 'http://127.0.0.1:3000',
+      },
+      payload: 'token=revoked-invite-token',
       remoteAddress: '203.0.113.11',
     });
 

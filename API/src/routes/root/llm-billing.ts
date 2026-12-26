@@ -127,7 +127,10 @@ captured read assertion being spent at a funding or cancellation endpoint inside
 still accept the single legacy audience
 \`\${PUBLIC_BASE_URL}/billing/v1/effective-tariff\` everywhere and log each use;
 \`enforce\` refuses it. Move to per-endpoint audiences now — they are accepted in both
-modes.
+modes. For shared-path credit-budget writes (\`PUT\` / \`DELETE /billing/v1/credit-budgets\`),
+include a signed \`budget_request\` claim matching the exact HTTP method and request fields;
+mismatches are always refused (\`403 BUDGET_REQUEST_MISMATCH\`), while omitted claims warn
+under \`warn\` and refuse (\`403 BUDGET_REQUEST_CLAIM_REQUIRED\`) under \`enforce\`.
 
 The response is \`{ snapshot, payload }\`. \`snapshot\` is an RS256 JWT with
 \`typ=uoa-tariff+jwt\`, \`iss=PUBLIC_BASE_URL\`, \`aud=actor_issuer\`, and a five-minute

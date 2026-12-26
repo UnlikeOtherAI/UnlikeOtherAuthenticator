@@ -25,6 +25,9 @@ describe('UOA-owned direct product access', () => {
     const verifyActor = vi.fn().mockResolvedValue({});
     const upsert = vi.fn().mockResolvedValue({});
     const tx = {
+      user: {
+        findFirst: vi.fn().mockResolvedValue({ id: 'user_1' }),
+      },
       billingService: {
         findFirst: vi.fn().mockResolvedValue({ id: credential.service.id }),
       },
@@ -75,6 +78,7 @@ describe('UOA-owned direct product access', () => {
             some: {
               userId: 'user_1',
               status: MembershipStatus.ACTIVE,
+              OR: [{ teamRole: { not: 'guest' } }, { guestDomain: 'api.deepwater.example' }],
             },
           },
         }),
@@ -98,6 +102,9 @@ describe('UOA-owned direct product access', () => {
     const verifyActor = vi.fn().mockResolvedValue({});
     const upsert = vi.fn();
     const tx = {
+      user: {
+        findFirst: vi.fn().mockResolvedValue({ id: 'user_1' }),
+      },
       billingService: {
         findFirst: vi.fn().mockResolvedValue({ id: credential.service.id }),
       },
@@ -241,5 +248,37 @@ describe('UOA-owned direct product access', () => {
         }),
       }),
     );
+  });
+
+  it('excludes guests invited by another product from direct team billing access listings', async () => {
+    const findMany = vi.fn().mockResolvedValue([
+      {
+        serviceId: 'service_nessie',
+        userId: 'guest_nessie',
+        service: { identifier: 'nessie', name: 'Nessie', active: true },
+        appKey: { actorIssuer: 'https://api.nessie.example' },
+        user: { teamMembers: [{ teamRole: 'guest', guestDomain: 'api.nessie.example' }] },
+      },
+      {
+        serviceId: 'service_deepwater',
+        userId: 'guest_nessie',
+        service: { identifier: 'deepwater', name: 'DeepWater', active: true },
+        appKey: { actorIssuer: 'https://api.deepwater.example' },
+        user: { teamMembers: [{ teamRole: 'guest', guestDomain: 'api.nessie.example' }] },
+      },
+    ]);
+    const result = await listDirectTeamBillingServiceAccess(
+      { organisationId: 'org_1', teamId: 'team_1' },
+      { prisma: { billingServiceAccess: { findMany } } as never },
+    );
+
+    expect(result).toEqual([
+      {
+        serviceId: 'service_nessie',
+        product: 'nessie',
+        name: 'Nessie',
+        userIds: ['guest_nessie'],
+      },
+    ]);
   });
 });

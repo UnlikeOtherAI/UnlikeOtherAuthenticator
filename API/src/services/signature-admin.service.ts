@@ -6,6 +6,7 @@ import { runInTransaction } from '../db/tenant-context.js';
 import { normalizeDomain } from '../utils/domain.js';
 import { AppError } from '../utils/errors.js';
 import { writeSignatureAdminAudit } from './signature-admin-audit.service.js';
+import { lockSignaturePolicyForDecision } from './signature-policy-lock.service.js';
 
 type SignatureAdminPrisma = Pick<
   PrismaClient,
@@ -22,6 +23,15 @@ type SignatureAdminDeps = { prisma?: SignatureAdminPrisma; env?: Env; now?: () =
 
 function prismaClient(deps?: SignatureAdminDeps): SignatureAdminPrisma {
   return deps?.prisma ?? (getAdminPrisma() as unknown as SignatureAdminPrisma);
+}
+
+async function lockSignaturePolicyIfSupported(
+  tx: { $executeRaw?: PrismaClient['$executeRaw'] },
+  domain: string,
+): Promise<void> {
+  if (typeof tx.$executeRaw === 'function') {
+    await lockSignaturePolicyForDecision(tx as Pick<PrismaClient, '$executeRaw'>, domain);
+  }
 }
 
 function now(deps?: SignatureAdminDeps): Date {
@@ -113,6 +123,12 @@ export async function updateSignatureSettings(
   const prisma = prismaClient(deps);
   return runInTransaction(prisma as unknown as PrismaClient, async (tx) => {
     await requireDomain(tx as unknown as SignatureAdminPrisma, domain);
+    await tx.domainSignatureSettings.upsert({
+      where: { domain },
+      create: { domain, enabled: false },
+      update: {},
+    });
+    await lockSignaturePolicyIfSupported(tx, domain);
     const existing = await tx.domainSignatureSettings.findUnique({ where: { domain } });
     if (params.enabled) {
       const activeRequiredCount = await tx.agreement.count({
@@ -191,6 +207,11 @@ export async function createAgreement(
       create: { domain, enabled: false },
       update: {},
     });
+    await lockSignaturePolicyIfSupported(tx, domain);
+    const settings = await tx.domainSignatureSettings.findUnique({ where: { domain } });
+    if (settings?.enabled && params.requiredForAccess) {
+      throw new AppError('BAD_REQUEST', 409, 'AGREEMENT_PUBLISHED_VERSION_REQUIRED');
+    }
     const agreement = await tx.agreement.create({
       data: {
         domain,
@@ -233,10 +254,21 @@ export async function updateAgreement(
   const domain = normalizeDomain(params.domain);
   const prisma = prismaClient(deps);
   return runInTransaction(prisma as unknown as PrismaClient, async (tx) => {
+    await lockSignaturePolicyIfSupported(tx, domain);
     const existing = await tx.agreement.findFirst({
       where: { id: params.agreementId, domain },
     });
     if (!existing) throw new AppError('NOT_FOUND', 404, 'AGREEMENT_NOT_FOUND');
+    if (params.title !== existing.title) {
+      // Evidence manifests cryptographically commit `agreement.title`; renaming after publication
+      // would break verification for historical signatures.
+      const nonDraftVersions = await tx.agreementVersion.count({
+        where: { agreementId: existing.id, status: { not: 'DRAFT' } },
+      });
+      if (nonDraftVersions > 0) {
+        throw new AppError('BAD_REQUEST', 409, 'PUBLISHED_VERSION_IMMUTABLE');
+      }
+    }
     const settings = await tx.domainSignatureSettings.findUnique({ where: { domain } });
     if (settings?.enabled && params.requiredForAccess && !existing.requiredForAccess) {
       const published = await tx.agreementVersion.count({

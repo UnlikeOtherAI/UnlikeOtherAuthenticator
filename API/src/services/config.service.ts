@@ -11,10 +11,8 @@ import { clientService, clientServiceContainsUrl } from '../utils/client-service
 import { teamRedirectTemplateProblem } from '../utils/team-redirect-template.js';
 const CONFIG_JWT_ALLOWED_ALGS = ['RS256'] as const;
 const CONFIG_JWKS_CACHE_TTL_MS = 10 * 60 * 1000;
-type ConfigJwksCacheEntry = {
-  expiresAt: number;
-  jwks: ReturnType<typeof createRemoteJWKSet>;
-};
+const CONFIG_JWKS_CACHE_MAX_ENTRIES = 64;
+type ConfigJwksCacheEntry = { expiresAt: number; jwks: ReturnType<typeof createRemoteJWKSet> };
 const configJwksCache = new Map<string, ConfigJwksCacheEntry>();
 export { fetchConfigJwtFromUrl } from './config-fetch.service.js';
 const RedirectUrlSchema = z
@@ -117,6 +115,8 @@ const RequiredConfigSchema = z.object({
   enabled_auth_methods: z.array(z.string().min(1)).min(1),
   ui_theme: UiThemeSchema,
   // Brief: either single language or array of languages (dropdown enabled).
+  // Keep config validation permissive for deployed consumer configs; strict RFC 5646
+  // sanitization is enforced at /i18n and translation.service.ts before any AI prompt.
   language_config: z.union([z.string().min(1), z.array(z.string().min(1)).min(1)]),
 });
 
@@ -382,17 +382,14 @@ function getConfigJwks(jwksUrl: string): ReturnType<typeof createRemoteJWKSet> {
   }
 
   const cached = configJwksCache.get(cacheKey);
-  if (cached) {
-    return cached.jwks;
+  if (cached) return cached.jwks;
+  const jwks = createRemoteJWKSet(parsed, { cacheMaxAge: CONFIG_JWKS_CACHE_TTL_MS });
+  while (configJwksCache.size >= CONFIG_JWKS_CACHE_MAX_ENTRIES) {
+    const oldest = configJwksCache.keys().next().value;
+    if (oldest === undefined) break;
+    configJwksCache.delete(oldest);
   }
-
-  const jwks = createRemoteJWKSet(parsed, {
-    cacheMaxAge: CONFIG_JWKS_CACHE_TTL_MS,
-  });
-  configJwksCache.set(cacheKey, {
-    expiresAt: now + CONFIG_JWKS_CACHE_TTL_MS,
-    jwks,
-  });
+  configJwksCache.set(cacheKey, { expiresAt: now + CONFIG_JWKS_CACHE_TTL_MS, jwks });
   return jwks;
 }
 

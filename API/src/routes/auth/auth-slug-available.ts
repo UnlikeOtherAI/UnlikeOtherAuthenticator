@@ -3,8 +3,11 @@ import { z } from 'zod';
 
 import { LOGIN_SESSION_AUDIENCE } from '../../config/constants.js';
 import { requireEnv } from '../../config/env.js';
+import { runInTransaction } from '../../db/tenant-context.js';
 import { configVerifier } from '../../middleware/config-verifier.js';
 import { createRateLimiter } from '../../middleware/rate-limiter.js';
+import { lockAndAssertAuthenticationEpochShared } from '../../services/authentication-epoch.service.js';
+import { assertIndependentChooserMutation } from '../../services/authentication-evidence.service.js';
 import { assertLoginOrganization } from '../../services/login-organization.service.js';
 import { verifyLoginSession } from '../../services/login-session.service.js';
 import { activeAuthorityUserWhere } from '../../services/organisation-team-authority.service.js';
@@ -76,34 +79,48 @@ export function registerAuthSlugAvailableRoute(app: FastifyInstance): void {
 
       const reservedLabels = config.hostnames?.reserved_labels;
 
-      if (org_id) {
-        if (!config.org_features?.enabled || !config.org_features.allow_user_create_team) {
-          throw new AppError('UNAUTHORIZED', 401, 'AUTHENTICATION_FAILED');
-        }
-        assertLoginOrganization(config, org_id);
-        const policy = await resolveProductTeamPolicy({ domain: config.domain }, { prisma: request.adminDb });
-        const membership = await request.adminDb.orgMember.findFirst({
-          where: {
-            orgId: org_id,
+      const result = await runInTransaction(request.adminDb, async (tx) => {
+        await lockAndAssertAuthenticationEpochShared(
+          {
             userId: session.userId,
-            status: 'ACTIVE',
-            user: activeAuthorityUserWhere(),
-            org: {
-              lifecycleStatus: 'ACTIVE',
-              ...(policy.scope === 'all_active_memberships' ? {} : { domain: normalizeDomain(config.domain) }),
-            },
+            domain: session.domain,
+            credentialEpoch: session.credentialEpoch,
           },
-          select: { role: true, org: { select: { ownerId: true } } },
-        });
-        const effectiveRole = membership?.org.ownerId === session.userId ? 'owner' : membership?.role;
-        if (!membership || !configRoleHoldsCapability(config, 'org', effectiveRole, 'teams.manage')) {
+          { prisma: tx },
+        );
+        await assertIndependentChooserMutation(session, tx);
+
+        if (org_id) {
+          if (!config.org_features?.enabled || !config.org_features.allow_user_create_team) {
+            throw new AppError('UNAUTHORIZED', 401, 'AUTHENTICATION_FAILED');
+          }
+          assertLoginOrganization(config, org_id);
+          const policy = await resolveProductTeamPolicy({ domain: config.domain }, { prisma: tx });
+          const membership = await tx.orgMember.findFirst({
+            where: {
+              orgId: org_id,
+              userId: session.userId,
+              status: 'ACTIVE',
+              user: activeAuthorityUserWhere(),
+              org: {
+                lifecycleStatus: 'ACTIVE',
+                ...(policy.scope === 'all_active_memberships' ? {} : { domain: normalizeDomain(config.domain) }),
+              },
+            },
+            select: { role: true, org: { select: { ownerId: true } } },
+          });
+          const effectiveRole = membership?.org.ownerId === session.userId ? 'owner' : membership?.role;
+          if (!membership || !configRoleHoldsCapability(config, 'org', effectiveRole, 'teams.manage')) {
+            throw new AppError('UNAUTHORIZED', 401, 'AUTHENTICATION_FAILED');
+          }
+          return checkTeamSlugAvailability({ orgId: org_id, slug, reservedLabels }, { prisma: tx });
+        }
+
+        if (!config.org_features?.enabled || !config.org_features.allow_user_create_org) {
           throw new AppError('UNAUTHORIZED', 401, 'AUTHENTICATION_FAILED');
         }
-      }
-
-      const result = org_id
-        ? await checkTeamSlugAvailability({ orgId: org_id, slug, reservedLabels })
-        : await checkOrgSlugAvailability({ domain: config.domain, slug, reservedLabels });
+        return checkOrgSlugAvailability({ domain: config.domain, slug, reservedLabels }, { prisma: tx });
+      });
 
       reply.status(200).send({ ok: true, ...result });
     },

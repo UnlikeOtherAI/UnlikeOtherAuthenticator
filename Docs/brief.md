@@ -15,6 +15,8 @@ have no effect. An explicit approval authorizes that original flow; it cannot
 prove that the mailbox owner personally initiated it. Replay cannot transfer
 approval to another flow. Existing expiry, attempt and completion gates remain.
 
+**2026-12-26 existing-account addendum:** Cross-device link auto-authorization applies only to new-account registrations (`VerificationToken.userId` is null). When the pending flow targets an existing account (`LOGIN_LINK`, `userId` non-null), confirming the email link from a different device marks `emailVerifiedAt` and `linkUsedAt` only and leaves the initiating browser in `verified` state until either the same browser confirms with its registration cookie or the user enters the emailed six-character code.
+
 ## Browser-bound registration verification (2026-10-22)
 
 The hosted email registration screen offers one verification link and a six-character
@@ -695,6 +697,7 @@ The following tighten ambiguities in the brief to prevent misinterpretation duri
 - There are **no admin overrides** for 2FA
 - There are **no support workflows** for lost devices
 - The only recovery path is **email-based 2FA reset**: user verifies email ownership, then 2FA is disabled so they can re-enroll
+- **2026-12-26 enterprise clarification:** Managed enterprise identities (accounts linked to an external IdP identity or under a verified corporate email domain) cannot use mailbox-based 2FA reset (`Docs/Auth/enterprise-sso.md`); issuance is silently suppressed and consumption fails closed with `INDEPENDENT_REAUTH_REQUIRED`. Managed identities recover through the platform-admin disable endpoint (`POST /internal/admin/users/:userId/2fa/disable`).
 
 ---
 
@@ -1779,14 +1782,7 @@ the backend for domain X", and it is the only authentication `GET
 /org/organisations`, the bulk branch of `POST .../teams/:teamId/invitations`, and
 the access-request family have ever had.
 
-`GET /org/organisations` is **backend-only**: it lists a whole domain, so there is
-no acting user for it to scope to (`GET /org/me` is the user-scoped read). It
-therefore REFUSES a present `X-UOA-Access-Token` with `401
-ACCESS_TOKEN_NOT_ALLOWED` — valid, malformed or blank alike — rather than
-ignoring one. Ignoring it is what previously let a partner BFF's blank forwarded
-session token, i.e. an anonymous visitor, read the entire domain's organisation
-list. Being backend-only, it also requires `backend_org_management` like every
-other tokenless `/org/*` call.
+`GET /org/organisations` and the `/org/organisations/:orgId/teams/:teamId/access-requests*` family are **backend-only**: there is no acting user for them to scope to (`GET /org/me` is the user-scoped read). They therefore REFUSE a present `X-UOA-Access-Token` (or `X-UOA-Subject-Assertion`) with `401 ACCESS_TOKEN_NOT_ALLOWED` — valid, malformed or blank alike — rather than ignoring one, and require `org_features.backend_org_management: true` like every other tokenless `/org/*` call. (During the staged rollout, the access-request family logs violations under `ORG_ACCESS_REQUESTS_BACKEND_MODE=warn` before enforcing.)
 
 Backend mode is **opt-in per domain** via `org_features.backend_org_management`
 (default `false`). While the flag is `false`, a missing `X-UOA-Access-Token` is
@@ -2543,7 +2539,7 @@ A user granted `SUPERUSER` on `ADMIN_AUTH_DOMAIN` (a **platform superuser**) is 
 
 Registered domains can opt into UOA-managed transactional email. Admin operators configure the mailing domain, from address, optional from name, and optional default reply-to on the domain detail page. SES registration returns DNS TXT and DKIM CNAME records for the operator to publish. Sending is enabled only after both SES verification and DKIM report `Success`.
 
-Customer backends send through `POST /email/send` with `X-UOA-Config-JWT: <signed config JWT>`. UOA verifies the config JWT from the request header, checks the domain's stored email config is enabled and verified, then sends the raw subject/text/html payload through the configured email provider. The public response remains generic for missing, invalid, disabled, unverified, or failed sends.
+Customer backends send through `POST /email/send` with `Authorization: Bearer SHA256(normalized domain + client secret)` and `X-UOA-Config-JWT: <signed config JWT>`. UOA binds the domain-hash bearer to the verified config JWT domain, checks the domain's stored email config is enabled and verified, then sends the raw subject/text/html payload through the configured email provider. The public response remains generic for missing, invalid, disabled, unverified, or failed sends.
 
 ## 2026-06 Admin Bans (deny list)
 

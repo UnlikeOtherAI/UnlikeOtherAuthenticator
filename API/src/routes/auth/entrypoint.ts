@@ -71,10 +71,7 @@ function stripExternalOnlyParams(rawUrl: string): string {
   const qIdx = rawUrl.indexOf('?');
   if (qIdx === -1) return rawUrl;
 
-  const query = rawUrl.slice(qIdx + 1);
-  if (!query.includes('handoff_target')) return rawUrl;
-
-  const params = new URLSearchParams(query);
+  const params = new URLSearchParams(rawUrl.slice(qIdx + 1));
   if (!params.has('handoff_target')) return rawUrl;
 
   params.delete('handoff_target');
@@ -124,6 +121,10 @@ export function registerAuthEntrypointRoute(app: FastifyInstance): void {
           { domain: request.config.domain, step: 'flow_started', outcome: 'shown' },
           { prisma: request.adminDb },
         );
+      }
+      const rawQuery = request.query as Record<string, unknown> | undefined;
+      if (rawQuery?.flow === 'signatures' || typeof rawQuery?.signing_token === 'string') {
+        reply.header('Referrer-Policy', 'no-referrer');
       }
       sendAuthHtml(reply, html);
     },

@@ -31,7 +31,8 @@
  */
 import type { FastifyRequest } from 'fastify';
 
-import { verifyDomainAuthToken } from '../services/domain-secret.service.js';
+import { getEnv } from '../config/env.js';
+import * as domainSecretService from '../services/domain-secret.service.js';
 import { normalizeDomain } from '../utils/domain.js';
 import { AppError } from '../utils/errors.js';
 
@@ -115,7 +116,37 @@ async function domainHashAuth(request: RequestWithConfig) {
   await verifyDomainHashAuth(request, domain);
 }
 
+const DOMAIN_HASH_TOKEN_PATTERN = /^[a-f0-9]{64}$/i;
+
 async function domainHashAuthForVerifiedConfig(request: RequestWithConfig) {
+  if (!request.config) {
+    // Pre-config fast-fail path: reject missing, malformed, or unknown domain-hash bearers
+    // before `configVerifier` spends bulkhead slots or performs outbound HTTPS fetches.
+    // Never populate `domainAuthClientId` / `domainAuthClientDomainId` here — only the
+    // post-config pass binds caller identity to the verified config domain.
+    const token = parseAuthHeader(getAuthorizationToken(request));
+    if (!token || !DOMAIN_HASH_TOKEN_PATTERN.test(token)) {
+      throw new AppError('UNAUTHORIZED', 401);
+    }
+    const queryDomain = normalizeDomainInput(
+      (request.query as { domain?: unknown } | undefined)?.domain,
+    );
+    if (queryDomain) {
+      await domainSecretService.verifyDomainAuthToken({ domain: queryDomain, token });
+      return;
+    }
+    if (
+      getEnv().DATABASE_URL &&
+      typeof domainSecretService.hasActiveDomainAuthToken === 'function'
+    ) {
+      const active = await domainSecretService.hasActiveDomainAuthToken(token);
+      if (!active) {
+        throw new AppError('UNAUTHORIZED', 401);
+      }
+    }
+    return;
+  }
+
   const domain = resolveVerifiedConfigDomain(request);
   if (!domain) {
     throw new AppError('BAD_REQUEST', 400);
@@ -131,7 +162,7 @@ async function verifyDomainHashAuth(request: FastifyRequest, domain: string) {
     throw new AppError('UNAUTHORIZED', 401);
   }
 
-  const result = await verifyDomainAuthToken({ domain, token });
+  const result = await domainSecretService.verifyDomainAuthToken({ domain, token });
   request.domainAuthClientId = result.clientId;
   request.domainAuthClientDomainId = result.clientDomainId;
 }

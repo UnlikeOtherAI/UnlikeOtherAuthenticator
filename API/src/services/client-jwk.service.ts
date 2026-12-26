@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto';
+import { createHash, createPublicKey } from 'node:crypto';
 
 import type { Prisma, PrismaClient } from '@prisma/client';
 import { importJWK, type JWK, type KeyLike } from 'jose';
@@ -23,8 +23,8 @@ export const PublicRsaJwkSchema = z
     kid: z.string().trim().min(1).max(256),
     n: z.string().trim().min(1),
     e: z.string().trim().min(1),
-    alg: z.string().trim().min(1).optional(),
-    use: z.string().trim().min(1).optional(),
+    alg: z.literal('RS256').optional(),
+    use: z.literal('sig').optional(),
   })
   .passthrough()
   .superRefine((key, ctx) => {
@@ -242,8 +242,40 @@ export async function deactivateJwk(
   });
 }
 
+const MIN_RSA_MODULUS_BITS = 2048;
+const MAX_RSA_MODULUS_BITS = 8192;
+
+function assertValidRsaKeyLength(jwk: PublicRsaJwk): void {
+  let modulusLength: number | undefined;
+  try {
+    modulusLength = createPublicKey({
+      key: { kty: 'RSA', n: jwk.n, e: jwk.e },
+      format: 'jwk',
+    }).asymmetricKeyDetails?.modulusLength;
+  } catch {
+    throw new AppError('BAD_REQUEST', 400, 'INVALID_JWK');
+  }
+  if (
+    typeof modulusLength !== 'number' ||
+    modulusLength < MIN_RSA_MODULUS_BITS ||
+    modulusLength > MAX_RSA_MODULUS_BITS
+  ) {
+    throw new AppError('BAD_REQUEST', 400, 'INVALID_JWK');
+  }
+}
+
 export async function importClientJwkKey(jwk: PublicRsaJwk): Promise<KeyLike> {
-  const key = await importJWK(jwk as unknown as JWK, jwk.alg ?? 'RS256');
+  if (
+    (jwk.alg !== undefined && jwk.alg !== 'RS256') ||
+    (jwk.use !== undefined && jwk.use !== 'sig')
+  ) {
+    throw new AppError('BAD_REQUEST', 400, 'INVALID_JWK');
+  }
+  assertValidRsaKeyLength(jwk);
+  const key = await importJWK(
+    { kty: 'RSA', kid: jwk.kid, n: jwk.n, e: jwk.e, alg: 'RS256', use: 'sig' } as JWK,
+    'RS256',
+  );
   if (!isKeyLike(key)) {
     throw new AppError('BAD_REQUEST', 400, 'INVALID_JWK');
   }

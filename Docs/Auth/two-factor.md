@@ -107,11 +107,14 @@ interactive step and exchange.
 
 The resulting refresh family stores that `twoFaCompleted` decision as immutable
 assurance; every ordinary rotation and explicit team-switch successor copies
-it exactly. Legacy rows migrate to `false`. The custom team-switch grant
-re-resolves the prospective Organisation policy and current enrollment under the
-same product-policy/refresh/membership lock hierarchy. If that target requires
-proof the family does not carry, it returns the production-safe, non-consuming
-`403 INTERACTION_REQUIRED`; the product must restart interactive authorization.
+it exactly. Legacy rows migrate to `false`. Both ordinary confidential refresh
+rotation (`grant_type=refresh_token`) and the custom team-switch/team-session grants
+re-resolve the effective Organisation/domain 2FA policy and current enrollment under
+the product-policy/refresh/membership lock hierarchy before any rotation write. When a
+family lacks proof that policy or enrollment now requires, ordinary refresh fails
+without consuming or revoking the family with `401 INVALID_REFRESH_TOKEN`, while
+team-switch/team-session return the production-safe, non-consuming `403 INTERACTION_REQUIRED`;
+in both cases the product must restart interactive authorization.
 It must never infer recent proof from `twoFaLastAcceptedCounter`, because that
 counter is anti-replay state rather than a session- or target-bound capability.
 Admin Organisation policy changes take the exclusive product-policy fence, so a

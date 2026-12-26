@@ -1,7 +1,7 @@
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 
-import { createRateLimiter } from '../../middleware/rate-limiter.js';
+import { createRateLimiter, normalizeRateLimitIp } from '../../middleware/rate-limiter.js';
 import {
   PUBLIC_TEAM_LOOKUP_MAX_IDS,
   lookupPublicTeams,
@@ -23,12 +23,13 @@ export const PUBLIC_TEAM_LOOKUP_IP_LIMIT_PER_MINUTE = 1_200;
 export const PUBLIC_TEAM_LOOKUP_GLOBAL_LIMIT_PER_MINUTE = 6_000;
 
 const ipRateLimit = createRateLimiter({
-  keyBuilder: (request: FastifyRequest) => `public:team-lookup:${request.ip ?? 'unknown'}`,
+  keyBuilder: (request: FastifyRequest) => `public:team-lookup:${normalizeRateLimitIp(request.ip)}`,
   limit: PUBLIC_TEAM_LOOKUP_IP_LIMIT_PER_MINUTE,
   windowMs: WINDOW_MS,
 });
 const globalRateLimit = createRateLimiter({
   keyBuilder: () => 'public:team-lookup:global',
+  scope: 'global',
   limit: PUBLIC_TEAM_LOOKUP_GLOBAL_LIMIT_PER_MINUTE,
   windowMs: WINDOW_MS,
 });

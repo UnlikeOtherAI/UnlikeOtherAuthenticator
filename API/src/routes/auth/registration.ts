@@ -7,7 +7,12 @@ import { requireSameOriginBrowserRequest } from '../../middleware/same-origin-br
 import { pendingRegistrationState, startPendingRegistration, verifyPendingRegistrationCode, verifyPendingRegistrationLink } from '../../services/pending-registration.service.js';
 import { registrationCookieName, REGISTRATION_TTL_MS } from '../../services/registration-credentials.js';
 import { renderRegistrationLinkPage } from '../../services/registration-link-page.service.js';
-import { registerRateLimiter, tokenConsumeRateLimiter, verifyCodeRateLimiter } from './rate-limit-keys.js';
+import {
+  registerRateLimiter,
+  registrationStatusRateLimiter,
+  tokenConsumeRateLimiter,
+  verifyCodeRateLimiter,
+} from './rate-limit-keys.js';
 import { registrationContext } from './registration-context.js';
 import { recordAuthFunnelStep } from '../../services/auth-funnel.service.js';
 
@@ -40,7 +45,7 @@ export function registerPendingRegistrationRoutes(app: FastifyInstance): void {
   });
 
   app.get('/auth/registration/status', {
-    preHandler: [requireSameOriginBrowserRequest, configVerifier],
+    preHandler: [requireSameOriginBrowserRequest, registrationStatusRateLimiter, configVerifier],
   }, async (request, reply) => {
     const { id } = z.object({ id: idSchema }).parse(request.query);
     reply.header('Cache-Control', 'no-store');
@@ -68,7 +73,7 @@ export function registerPendingRegistrationRoutes(app: FastifyInstance): void {
     preHandler: [requireSameOriginBrowserRequest, tokenConsumeRateLimiter],
   }, async (request, reply) => {
     const { token } = z.object({ token: z.string().regex(/^[A-Za-z0-9_-]{43}$/) }).strict().parse(request.body);
-    await verifyPendingRegistrationLink(token, request.adminDb);
+    await verifyPendingRegistrationLink(token, request.adminDb, request.cookies);
     reply.header('Cache-Control', 'no-store');
     return { status: 'verified' };
   });

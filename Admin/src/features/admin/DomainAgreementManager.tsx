@@ -185,6 +185,7 @@ export function DomainAgreementManager({ agreements, domain, enabled, refresh }:
       ) : null}
 
       <AgreementDialog
+        enforced={enabled}
         initial={agreementDialog === 'new' ? null : agreementDialog}
         isOpen={agreementDialog !== null}
         onClose={() => setAgreementDialog(null)}

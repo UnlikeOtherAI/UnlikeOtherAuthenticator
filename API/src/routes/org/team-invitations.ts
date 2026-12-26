@@ -70,6 +70,12 @@ async function requireInvitationManager(
   });
 }
 
+const inviteTeamRateLimiter = createRateLimiter({
+  limit: 20,
+  windowMs: 60 * 60 * 1000,
+  keyBuilder: keyInviteTeamRateLimit,
+});
+
 export function registerTeamInvitationRoutes(app: FastifyInstance): void {
   app.post(
     '/org/organisations/:orgId/teams/:teamId/invitations',
@@ -80,11 +86,7 @@ export function registerTeamInvitationRoutes(app: FastifyInstance): void {
         parseDomainContextHook,
         requireOrgFeatures,
         requireOrgRole(),
-        createRateLimiter({
-          limit: 20,
-          windowMs: 60 * 60 * 1000,
-          keyBuilder: keyInviteTeamRateLimit,
-        }),
+        inviteTeamRateLimiter,
       ],
     },
     async (request, reply) => {
@@ -272,11 +274,7 @@ export function registerTeamInvitationRoutes(app: FastifyInstance): void {
         parseDomainContextHook,
         requireOrgFeatures,
         requireOrgRole(),
-        createRateLimiter({
-          limit: 20,
-          windowMs: 60 * 60 * 1000,
-          keyBuilder: keyInviteTeamRateLimit,
-        }),
+        inviteTeamRateLimiter,
       ],
     },
     async (request, reply) => {
@@ -313,11 +311,7 @@ export function registerTeamInvitationRoutes(app: FastifyInstance): void {
         parseDomainContextHook,
         requireOrgFeatures,
         requireOrgBackendOnly(),
-        createRateLimiter({
-          limit: 20,
-          windowMs: 60 * 60 * 1000,
-          keyBuilder: keyInviteTeamRateLimit,
-        }),
+        inviteTeamRateLimiter,
       ],
     },
     async (request, reply) => {
@@ -370,11 +364,7 @@ export function registerTeamInvitationRoutes(app: FastifyInstance): void {
         parseDomainContextHook,
         requireOrgFeatures,
         requireOrgBackendOnly(),
-        createRateLimiter({
-          limit: 20,
-          windowMs: 60 * 60 * 1000,
-          keyBuilder: keyInviteTeamRateLimit,
-        }),
+        inviteTeamRateLimiter,
       ],
     },
     async (request, reply) => {

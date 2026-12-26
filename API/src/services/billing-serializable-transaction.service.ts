@@ -22,7 +22,9 @@ type CreditRetryExhaustedMessage =
 function isRetryableTransactionError(error: unknown): boolean {
   const candidate = error as { code?: unknown; meta?: { code?: unknown } } | null;
   return (
-    candidate?.code === 'P2034' || (candidate?.code === 'P2010' && candidate.meta?.code === '40001')
+    candidate?.code === 'P2034' ||
+    (candidate?.code === 'P2010' &&
+      (candidate.meta?.code === '40001' || candidate.meta?.code === '40P01'))
   );
 }
 

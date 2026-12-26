@@ -29,18 +29,21 @@ export async function admitEnterpriseIdentity(input: { connection: OrgSsoConnect
   if (external && (!user || user.lifecycleStatus !== 'ACTIVE')) denied('SSO_IDENTITY_UNAVAILABLE');
   if (!external) {
     if (!identity.email || !identity.emailVerified) denied('SSO_VERIFIED_EMAIL_REQUIRED');
+    const normalizedEmail = identity.email.trim().toLowerCase();
+    const emailParts = normalizedEmail.split('@');
+    if (emailParts.length !== 2 || !emailParts[0] || !emailParts[1]) denied('SSO_VERIFIED_EMAIL_REQUIRED');
     // An email match only asks the person to prove their existing account. It
     // never chooses that account, transfers membership, or mutates its profile.
-    const existing = await tx.user.findMany({ where: { email: identity.email }, select: { id: true }, take: 100 });
+    const existing = await tx.user.findMany({ where: { email: normalizedEmail }, select: { id: true }, take: 100 });
     if (existing.length) return { kind: 'link_required' as const, candidateUserIds: existing.map((row) => row.id) };
-    const domain = identity.email.split('@')[1]?.toLowerCase();
+    const domain = emailParts[1];
     const claim = domain ? await tx.organisationEmailDomain.findFirst({ where: {
       clientDomain: connection.clientDomain, orgId: connection.orgId, emailDomain: domain,
       status: 'VERIFIED', verifiedAt: { not: null }, lastVerifiedAt: { gt: new Date(Date.now() - 86400000) },
     } }) : null;
     // Contractor exceptions never permit a domain-less automatic account creation.
     if (!claim || !policy.jitEnabled || !policy.defaultTeamId) denied('SSO_JIT_NOT_ALLOWED');
-    const canonical = buildUserIdentity({ userScope: input.config.user_scope, email: identity.email, domain: connection.clientDomain });
+    const canonical = buildUserIdentity({ userScope: input.config.user_scope, email: normalizedEmail, domain: connection.clientDomain });
     await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`enterprise-user-key:${canonical.userKey}`},0))`;
     const raced = await tx.user.findUnique({ where: { userKey: canonical.userKey }, select: { id: true } });
     if (raced) return { kind: 'link_required' as const, candidateUserIds: [raced.id] };

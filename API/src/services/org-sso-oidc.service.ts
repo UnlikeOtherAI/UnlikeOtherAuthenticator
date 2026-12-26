@@ -62,9 +62,17 @@ export function validateEnterpriseOidcClaims(connection: OrgSsoConnection, paylo
   }
   const groups = config.groups_claim ? z.array(z.string().min(1).max(256)).max(1000)
     .parse(payload[config.groups_claim] ?? []) : [];
+  // Treat missing, null, empty, or malformed email claims as absent rather than rejecting
+  // the assertion so already-linked users (matched by sub/oid) are never locked out while
+  // unlinked admission still refuses any missing/unverified email.
+  const parsedEmail =
+    typeof payload.email === 'string'
+      ? z.string().trim().email().max(320).safeParse(payload.email)
+      : null;
+  const normalizedEmail = parsedEmail?.success ? parsedEmail.data.toLowerCase() : undefined;
   return { groups: [...new Set(groups)], issuer: config.issuer, tenant: config.tenant.value, subject,
-    ...(typeof payload.email === 'string' ? { email: payload.email } : {}),
-    emailVerified: payload.email_verified === true, authenticatedAt: authTime === null ? null : new Date(authTime * 1000),
+    ...(normalizedEmail ? { email: normalizedEmail } : {}),
+    emailVerified: normalizedEmail !== undefined && payload.email_verified === true, authenticatedAt: authTime === null ? null : new Date(authTime * 1000),
     observedAt: now, sessionExpiresAt: new Date(payload.exp * 1000),
     amr: Array.isArray(payload.amr) && payload.amr.every((a) => typeof a === 'string') ? payload.amr as string[] : [],
     ...(typeof payload.acr === 'string' ? { acr: payload.acr } : {}) };

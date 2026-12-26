@@ -210,8 +210,8 @@ export const orgInvitationEndpoints: EndpointSchema[] = [
   {
     method: 'GET',
     path: '/org/organisations/:orgId/teams/:teamId/access-requests',
-    description: 'List access requests for the configured team',
-    auth: 'domain hash bearer token',
+    description: 'List access requests for the configured team (backend-only)',
+    auth: 'domain hash bearer token + verified config with org_features.backend_org_management: true (must not carry X-UOA-Access-Token or X-UOA-Subject-Assertion; warn-logged during staged rollout)',
     query: {
       config_url: 'string (required)',
       domain: 'string (required) — must match the config domain for domain-hash auth',
@@ -224,8 +224,8 @@ export const orgInvitationEndpoints: EndpointSchema[] = [
   {
     method: 'POST',
     path: '/org/organisations/:orgId/teams/:teamId/access-requests/:requestId/approve',
-    description: 'Approve an access request and add the user to the configured team',
-    auth: 'domain hash bearer token',
+    description: 'Approve an access request and add the user to the configured team (backend-only)',
+    auth: 'domain hash bearer token + verified config with org_features.backend_org_management: true (must not carry X-UOA-Access-Token or X-UOA-Subject-Assertion; warn-logged during staged rollout)',
     query: {
       config_url: 'string (required)',
       domain: 'string (required) — must match the config domain for domain-hash auth',
@@ -238,8 +238,8 @@ export const orgInvitationEndpoints: EndpointSchema[] = [
   {
     method: 'POST',
     path: '/org/organisations/:orgId/teams/:teamId/access-requests/:requestId/reject',
-    description: 'Reject an access request for the configured team',
-    auth: 'domain hash bearer token',
+    description: 'Reject an access request for the configured team (backend-only)',
+    auth: 'domain hash bearer token + verified config with org_features.backend_org_management: true (must not carry X-UOA-Access-Token or X-UOA-Subject-Assertion; warn-logged during staged rollout)',
     query: {
       config_url: 'string (required)',
       domain: 'string (required) — must match the config domain for domain-hash auth',

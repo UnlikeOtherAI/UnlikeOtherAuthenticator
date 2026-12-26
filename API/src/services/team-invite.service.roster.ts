@@ -20,6 +20,8 @@ import {
   type OrgActorProvenance,
 } from './organisation.service.base.js';
 import { configRoleHoldsCapability } from './role-grants.js';
+import { productTeamInviteWhere } from './guest-membership.js';
+import { normalizeDomain } from '../utils/domain.js';
 import {
   ACTIONABLE_TEAM_INVITE_WHERE,
   TEAM_INVITE_SELECT,
@@ -260,6 +262,7 @@ export async function listPendingInvitations(
     ...ACTIONABLE_TEAM_INVITE_WHERE,
     orgId: scope.org.id,
     team: { lifecycleStatus: 'ACTIVE' as const },
+    AND: [productTeamInviteWhere(normalizeDomain(params.domain))],
     ...(requestedTeamId
       ? { teamId: requestedTeamId }
       : scope.teamIds === null

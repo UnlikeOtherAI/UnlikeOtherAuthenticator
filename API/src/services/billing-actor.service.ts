@@ -20,6 +20,7 @@ import type { VerifiedBillingAppKey } from './billing-app-key.service.js';
 import { credentialArtifactSource } from './credential-artifact.service.js';
 import { authorizeCredentialSurfaceWhenAvailable } from './credential-route-registry.service.js';
 import { assertOrgAccessPolicy } from './org-sso-policy.service.js';
+import { activeAuthorityUserWhere } from './organisation-team-authority.service.js';
 
 export const BILLING_ACTOR_MAX_TTL_SECONDS = 60;
 export const BILLING_ACTOR_CLOCK_TOLERANCE_SECONDS = 5;
@@ -76,12 +77,14 @@ export async function verifyBillingActor(
       actor.financial_scope !== 'organisation' ||
       !ORGANISATION_FINANCIAL_ENDPOINTS.has(params.endpoint)
     ) {
-      throw new AppError('UNAUTHORIZED',401,'INVALID_BILLING_ACTOR');
+      throw new AppError('UNAUTHORIZED', 401, 'INVALID_BILLING_ACTOR');
     }
     await requireBillingManager(params.request, deps?.prisma as PrismaClient | undefined);
-    const user = await (deps?.prisma ?? getAdminPrisma()).user.findFirst({where:{id:actor.sub,
-      lifecycleStatus:'ACTIVE',tokenVersion:actor.tv},select:{id:true}});
-    if (!user) throw new AppError('FORBIDDEN',403,'BILLING_SUBJECT_NOT_ENTITLED');
+    const user = await (deps?.prisma ?? getAdminPrisma()).user.findFirst({
+      where: { ...activeAuthorityUserWhere(), id: actor.sub, tokenVersion: actor.tv },
+      select: { id: true },
+    });
+    if (!user) throw new AppError('FORBIDDEN', 403, 'BILLING_SUBJECT_NOT_ENTITLED');
   }
 
   // Audience is checked after the signature so an unauthenticated caller learns
@@ -176,6 +179,18 @@ export async function verifyBillingActor(
         orgId: actor.organisation_id,
         teamId: custodyTeam,
       }, deps?.prisma);
+      if (actor.team_id !== null) {
+        // Enforce live credential epoch and active account standing on team-scoped actors after
+        // assurance verification so revoked sessions cannot replay assertions without an extra tv check.
+        const userDb = deps?.prisma ?? (getEnv().DATABASE_URL ? getAdminPrisma() : undefined);
+        if (userDb && typeof (userDb as { user?: { findFirst?: unknown } }).user?.findFirst === 'function') {
+          const user = await userDb.user.findFirst({
+            where: { ...activeAuthorityUserWhere(), id: actor.sub, tokenVersion: actor.tv },
+            select: { id: true },
+          });
+          if (!user) throw new AppError('UNAUTHORIZED', 401, 'AUTHENTICATION_FAILED');
+        }
+      }
     }
   }
   return actor;

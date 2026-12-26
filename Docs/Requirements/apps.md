@@ -289,7 +289,7 @@ Configurable per App:
 
 To avoid multiple round trips, the SDK can request everything it needs in one call at app launch:
 
-**Authentication:** signed RS256 config JWT via `config_url`, using the same verifier as `/auth/login` and `/auth/register`. UOA fetches the config JWT from `config_url`, verifies the signature, validates the payload, and requires the config `domain` to match the `config_url` hostname. If `userId` is provided and belongs to the App's org, per-user flag overrides and kill-switch test targeting are applied. Without `userId`, flags resolve to App defaults.
+**Authentication:** signed RS256 config JWT via `config_url`, using the same verifier as `/auth/login` and `/auth/register`. UOA fetches the config JWT from `config_url`, verifies the signature, validates the payload, and requires the config `domain` to match the `config_url` hostname. Optional `userId`/`teamId` targeting (per-user flag overrides and kill-switch test targeting) is applied **only** when the caller also presents a valid `X-UOA-Access-Token` for the verified config domain whose `sub` matches `userId` (or supplies `sub` when only `teamId` is requested). Without a matching verified token, UOA silently resolves anonymous App defaults without returning an error.
 
 ```
 GET /apps/startup

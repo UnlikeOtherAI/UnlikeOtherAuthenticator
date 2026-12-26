@@ -130,6 +130,7 @@ describe('POST /public/teams/lookup', () => {
       const { createRateLimiter } = await import('../../src/middleware/rate-limiter.js');
       const probe = createRateLimiter({
         keyBuilder: () => 'public:team-lookup:global',
+        scope: 'global',
         limit: REQUESTS,
         windowMs: 60 * 1000,
       });

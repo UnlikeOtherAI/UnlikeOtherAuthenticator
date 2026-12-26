@@ -1,6 +1,6 @@
 import { assertIndependentSourceStillAdmitted } from './credential-admission.service.js';
 import { AsyncLocalStorage } from 'node:async_hooks';
-import { createHash, randomBytes } from 'node:crypto';
+import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import type { Prisma, PrismaClient, SessionAssurance } from '@prisma/client';
 
 import { getAdminPrisma } from '../db/prisma.js';
@@ -21,6 +21,12 @@ export type AccountRequirement = 'global_account_control' | 'enterprise_org_acce
 const context = new AsyncLocalStorage<SessionAssurance>();
 export const hashAssuranceReference = (value: string): string =>
   createHash('sha256').update(value).digest('hex');
+
+export function equalAssuranceHash(expected: string, candidate: string): boolean {
+  const expectedBuf = Buffer.from(expected, 'utf8');
+  const candidateBuf = Buffer.from(candidate, 'utf8');
+  return expectedBuf.length === candidateBuf.length && timingSafeEqual(expectedBuf, candidateBuf);
+}
 
 export function withSessionAssurance<T>(assurance: SessionAssurance, run: () => Promise<T>): Promise<T> {
   return context.run(assurance, run);

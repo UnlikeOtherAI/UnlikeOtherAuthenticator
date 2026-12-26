@@ -97,6 +97,6 @@ export function registerLlmRoute(app: FastifyInstance): void {
       '## Stripe Identity KYC and organisation contracts\n' +
       'UOA is the sole authority for per-user Stripe Identity KYC and organisation-scoped authorization contracts (such as deeptest_authorization). ' +
       'Products read GET /org/kyc/status (self and optional active org_id member states), start verification via POST /org/kyc/sessions with {return_url}, and refresh via POST /org/kyc/refresh; Stripe Identity webhooks arrive on POST /billing/v1/stripe/webhook. ' +
-      'Organisation contracts use GET /org/organisations/:orgId/contracts/:contractKey, POST .../sign (requiring active org membership and verified KYC; returns 403 KYC_REQUIRED otherwise), and POST .../ask.\n');
+      'Organisation contracts use GET /org/organisations/:orgId/contracts/:contractKey (returning viewer_can_sign alongside document/agreement/viewer_kyc), POST .../sign (requiring active org membership with org-scope organisation.manage authority and verified KYC; returns 403 ACCESS_DENIED or 403 KYC_REQUIRED otherwise), and POST .../ask (target must hold org-scope organisation.manage).\n');
   });
 }

@@ -513,6 +513,7 @@ describe('invite approval workflow (Phase 4 Task 4)', () => {
     };
     (prisma as unknown as { teamInvite: { findFirst: ReturnType<typeof vi.fn> } }).teamInvite.findFirst =
       vi.fn().mockResolvedValue(inviteRow);
+    prisma.teamInvite.updateMany.mockResolvedValue({ count: 1 });
     prisma.teamInvite.update.mockResolvedValue({ ...inviteRow, approvalStatus: 'APPROVED' });
 
     const deps = inviteDeps(prisma);
@@ -529,10 +530,14 @@ describe('invite approval workflow (Phase 4 Task 4)', () => {
     );
 
     expect(result.approvalStatus).toBe('approved');
-    expect(prisma.teamInvite.update).toHaveBeenCalledWith({
-      where: { id: 'invite-1' },
+    expect(prisma.teamInvite.updateMany).toHaveBeenCalledWith({
+      where: expect.objectContaining({
+        id: 'invite-1',
+        approvalStatus: 'PENDING',
+        acceptedAt: null,
+        revokedAt: null,
+      }),
       data: { approvalStatus: 'APPROVED' },
-      select: expect.any(Object),
     });
     expect(deps.sendTeamInviteEmail).toHaveBeenCalledTimes(1);
     // The e-mail names the member who asked to invite, not the admin who approved it.
@@ -571,6 +576,7 @@ describe('invite approval workflow (Phase 4 Task 4)', () => {
     };
     (prisma as unknown as { teamInvite: { findFirst: ReturnType<typeof vi.fn> } }).teamInvite.findFirst =
       vi.fn().mockResolvedValue(inviteRow);
+    prisma.teamInvite.updateMany.mockResolvedValue({ count: 1 });
     prisma.teamInvite.update.mockResolvedValue({ ...inviteRow, approvalStatus: 'DENIED' });
 
     const result = await denyInvite(

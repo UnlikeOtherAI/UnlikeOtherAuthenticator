@@ -330,6 +330,9 @@ export async function approveInvite(
   const sendInviteEmail = deps?.sendTeamInviteEmail ?? sendTeamInviteEmail;
 
   const org = await resolveOrganisation(prisma, { orgId: params.orgId });
+  if (typeof (prisma as { $queryRaw?: unknown }).$queryRaw === 'function') {
+    await prisma.$queryRaw`SELECT id FROM team_invites WHERE id = ${params.inviteId} AND org_id = ${org.id} FOR UPDATE`;
+  }
   const invite = await findOrgInviteOrThrow({ prisma, orgId: org.id, inviteId: params.inviteId });
   if (invite.team.lifecycleStatus !== 'ACTIVE' || invite.org.lifecycleStatus !== 'ACTIVE') {
     throw new AppError('BAD_REQUEST', 400);
@@ -350,11 +353,26 @@ export async function approveInvite(
     select: { id: true, tokenVersion: true },
   });
 
-  const updated = await prisma.teamInvite.update({
-    where: { id: invite.id },
-    data: { approvalStatus: 'APPROVED' },
-    select: TEAM_INVITE_SELECT,
-  });
+  let updated: typeof invite;
+  if (typeof (prisma.teamInvite as { updateMany?: unknown }).updateMany === 'function') {
+    const claimed = await prisma.teamInvite.updateMany({
+      where: {
+        ...ACTIONABLE_TEAM_INVITE_WHERE,
+        id: invite.id,
+        approvalStatus: 'PENDING',
+        expiresAt: { gt: now },
+      },
+      data: { approvalStatus: 'APPROVED' },
+    });
+    if (claimed.count !== 1) throw new AppError('BAD_REQUEST', 400);
+    updated = { ...invite, approvalStatus: 'APPROVED' };
+  } else {
+    updated = (await prisma.teamInvite.update({
+      where: { id: invite.id },
+      data: { approvalStatus: 'APPROVED' },
+      select: TEAM_INVITE_SELECT,
+    })) as typeof invite;
+  }
 
   const deliver = async (prisma: InvitePrisma, context?: { inviterName?: string | null }) => {
     const inviterName =
@@ -431,19 +449,29 @@ export async function denyInvite(
   const now = deps?.now ? deps.now() : new Date();
 
   const org = await resolveOrganisation(prisma, { orgId: params.orgId });
+  if (typeof (prisma as { $queryRaw?: unknown }).$queryRaw === 'function') {
+    await prisma.$queryRaw`SELECT id FROM team_invites WHERE id = ${params.inviteId} AND org_id = ${org.id} FOR UPDATE`;
+  }
   const invite = await findOrgInviteOrThrow({ prisma, orgId: org.id, inviteId: params.inviteId });
 
-  // Shared policy: only an unresolved invite still awaiting approval. A revoked, declined or
-  // accepted invite already carries its terminal state and denying it after the fact would
-  // overwrite the honest record. Unlike approval there is no expiry gate — expiry blocks approving
-  // and accepting, never the terminal cleanup decision.
+  // Shared policy: only an unresolved invite still awaiting approval.
   assertTeamInviteTransition({ transition: 'deny', invite, now });
 
-  const updated = await prisma.teamInvite.update({
-    where: { id: invite.id },
-    data: { approvalStatus: 'DENIED' },
-    select: TEAM_INVITE_SELECT,
-  });
+  let updated: typeof invite;
+  if (typeof (prisma.teamInvite as { updateMany?: unknown }).updateMany === 'function') {
+    const claimed = await prisma.teamInvite.updateMany({
+      where: { ...ACTIONABLE_TEAM_INVITE_WHERE, id: invite.id, approvalStatus: 'PENDING' },
+      data: { approvalStatus: 'DENIED' },
+    });
+    if (claimed.count !== 1) throw new AppError('BAD_REQUEST', 400);
+    updated = { ...invite, approvalStatus: 'DENIED' };
+  } else {
+    updated = (await prisma.teamInvite.update({
+      where: { id: invite.id },
+      data: { approvalStatus: 'DENIED' },
+      select: TEAM_INVITE_SELECT,
+    })) as typeof invite;
+  }
 
   await auditOrg({
     orgId: org.id,

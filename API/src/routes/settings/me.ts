@@ -163,10 +163,12 @@ export function registerUserSettingsMeRoutes(app: FastifyInstance): void {
       const { namespace, key } = KeyParamsSchema.parse(request.params);
       const body = PutBodySchema.parse(request.body);
 
+      const entries = Object.create(null) as Record<string, unknown>;
+      entries[key] = body.value;
       const result = await updateUserSettings({
         userId: actingUserId(request),
         namespace,
-        entries: { [key]: body.value },
+        entries,
       });
 
       noStore(reply);
@@ -174,7 +176,7 @@ export function registerUserSettingsMeRoutes(app: FastifyInstance): void {
         ok: true,
         namespace: result.namespace,
         key,
-        value: result.settings[key],
+        value: Object.hasOwn(result.settings, key) ? result.settings[key] : undefined,
         updated_at: result.updatedAt?.toISOString() ?? null,
       };
     },

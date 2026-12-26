@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import type { FastifyRequest } from 'fastify';
 
 import { sharedAttemptLimit } from './credential-attempts.js';
-import { createRateLimiter } from '../../middleware/rate-limiter.js';
+import { createRateLimiter, normalizeRateLimitIp } from '../../middleware/rate-limiter.js';
 import { TOKEN_EXCHANGE_GRANT_TYPE } from '../../services/confidential-token-exchange.service.js';
 
 const MINUTE_MS = 60 * 1000;
@@ -10,7 +10,13 @@ const HOUR_MS = 60 * MINUTE_MS;
 type RateLimiter = ReturnType<typeof createRateLimiter>;
 
 function getRequestIp(request: FastifyRequest): string {
-  return request.ip || 'unknown';
+  try {
+    return normalizeRateLimitIp(request.ip);
+  } catch {
+    // Synthetic WebSocket upgrades (e.g. injectWS) lack a TCP socket remoteAddress,
+    // which causes proxy-addr under trustProxy to throw when resolving request.ip.
+    return normalizeRateLimitIp(request.raw?.socket?.remoteAddress);
+  }
 }
 
 function normalizePart(value: unknown): string {
@@ -63,10 +69,10 @@ function ipRateLimiter(prefix: string, limit: number, windowMs: number): RateLim
 // work. The global number is deliberately sized so that tripping it (~1,000 req/s per instance)
 // costs the attacker more than the cheap service-wide 429 costs us — below that volume the flood
 // must exhaust CPU or the database before it can deny service through this limiter.
-function globalRateLimiter(prefix: string, limit: number): RateLimiter {
+function globalRateLimiter(prefix: string, limit: number, windowMs = MINUTE_MS): RateLimiter {
   return createRateLimiter({
     limit,
-    windowMs: MINUTE_MS,
+    windowMs,
     scope: 'global',
     keyBuilder: () => `${prefix}:global`,
   });
@@ -191,12 +197,30 @@ function isConfidentialTokenExchange(request: FastifyRequest): boolean {
   return bodyString(request, 'grant_type') === TOKEN_EXCHANGE_GRANT_TYPE;
 }
 
+const confidentialTokenExchangeIngressLimiter = composeRateLimiters(
+  ipRateLimiter('auth:token-exchange-ingress', 1_200, MINUTE_MS),
+  globalRateLimiter('auth:token-exchange-ingress', 60_000),
+);
+
+export const backendConfigIngressRateLimiter = composeRateLimiters(
+  ipRateLimiter('auth:backend-config-ingress', 600, MINUTE_MS),
+  globalRateLimiter('auth:backend-config-ingress', 60_000),
+);
+
+export const registrationStatusRateLimiter = composeRateLimiters(
+  ipRateLimiter('auth:registration-status', 120, MINUTE_MS),
+  globalRateLimiter('auth:registration-status', 60_000),
+);
+
 /** Preserve the legacy 10/min/IP guard without placing confidential callers
- * behind one shared-egress bucket before they authenticate. */
+ * behind one shared-egress bucket before they authenticate, while still bounding
+ * unauthenticated floods ahead of configVerifier. */
 export async function tokenExchangePreAuthRateLimiter(request: FastifyRequest): Promise<void> {
-  if (!isConfidentialTokenExchange(request)) {
-    await tokenExchangeRateLimiter(request);
+  if (isConfidentialTokenExchange(request)) {
+    await confidentialTokenExchangeIngressLimiter(request);
+    return;
   }
+  await tokenExchangeRateLimiter(request);
 }
 
 /** Confidential callers reach this guard only after config and domain-hash auth.
@@ -253,14 +277,17 @@ export const revokeRateLimiter = createRateLimiter({
   },
 });
 
-export const emailSendRateLimiter = createRateLimiter({
-  limit: 60,
-  windowMs: HOUR_MS,
-  keyBuilder: (request) => {
-    const domain = normalizePart(request.config?.domain);
-    return authIpDomainKey('email:send', request, domain);
-  },
-});
+export const emailSendRateLimiter = composeRateLimiters(
+  createRateLimiter({
+    limit: 60,
+    windowMs: HOUR_MS,
+    keyBuilder: (request) => {
+      const domain = normalizePart(request.config?.domain);
+      return `email:send:domain:${domain}`;
+    },
+  }),
+  globalRateLimiter('email:send', 60_000, HOUR_MS),
+);
 
 export const emailTeamInviteOpenRateLimiter = composeRateLimiters(
   ipRateLimiter('auth:email-team-invite-open', 30, MINUTE_MS),

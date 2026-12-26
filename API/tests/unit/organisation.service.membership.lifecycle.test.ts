@@ -114,10 +114,15 @@ describe('Organisation service: member lifecycle (deactivate/reactivate)', () =>
     const prisma = makePrismaMock();
 
     prisma.organisation.findFirst.mockResolvedValue(baseOrg);
-    prisma.orgMember.findFirst
-      .mockResolvedValueOnce({ id: 'm-owner', orgId: 'org-1', userId: 'u-owner', role: 'owner' })
-      .mockResolvedValueOnce({ id: 'member-target' })
-      .mockResolvedValue({ id: 'member-target' });
+    prisma.orgMember.findFirst.mockImplementation((args: { where: { userId: string } }) =>
+      Promise.resolve(
+        args.where.userId === 'u-owner'
+          ? { id: 'm-owner', orgId: 'org-1', userId: 'u-owner', role: 'owner' }
+          : { id: 'member-target', orgId: 'org-1', userId: 'u-member', role: 'member' },
+      ),
+    );
+    prisma.user.findUnique.mockResolvedValue({ id: 'u-member', lifecycleStatus: 'ACTIVE' });
+    prisma.orgMember.count.mockResolvedValue(1);
     prisma.orgMember.update.mockResolvedValue({ id: 'member-target', status: 'ACTIVE' });
     prisma.teamMember.updateMany.mockResolvedValue({ count: 1 });
 

@@ -684,8 +684,10 @@ model VerificationToken {
   @@map("verification_tokens")
 }
 
-// Browser ownership and mailbox proof are independent. A cross-device link never
-// grants browserAuthorizedAt; only the emailed code or a same-browser link can.
+// Browser ownership and mailbox proof are tracked independently. New-account
+// registration links may authorize the initiating browser cross-device, while
+// existing-account LOGIN_LINK flows require the original registration cookie or
+// the emailed six-character code before browserAuthorizedAt is granted.
 model PendingRegistration {
   id                    String    @id
   domain                String

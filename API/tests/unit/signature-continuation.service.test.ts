@@ -161,7 +161,9 @@ describe('signature authorization gate', () => {
     expect(result.status).toBe('signing_required');
     if (result.status !== 'signing_required') throw new Error('unexpected outcome');
     expect(result.redirectTo).toContain('https://auth.example.com/auth?');
-    expect(result.redirectTo).toContain(`signing_token=${encodeURIComponent(result.signingToken)}`);
+    expect(result.redirectTo).toContain('flow=signatures');
+    expect(result.redirectTo).toContain(`#signing_token=${encodeURIComponent(result.signingToken)}`);
+    expect(new URL(result.redirectTo).searchParams.has('signing_token')).toBe(false);
     const data = prisma.signingContinuation.create.mock.calls[0]?.[0].data;
     expect(data).toMatchObject({
       userId: 'user-1',

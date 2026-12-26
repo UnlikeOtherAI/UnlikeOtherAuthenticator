@@ -19,7 +19,8 @@ const PROOF_CODE_PREFIX = 'facebook-proof:';
 
 export type FacebookProofState = SocialState | { native_flow_id: string };
 
-type ProofPrisma = Pick<PrismaClient, 'facebookEmailProof'>;
+type ProofPrisma = Pick<PrismaClient, 'facebookEmailProof'> &
+  Partial<Pick<PrismaClient, '$transaction' | '$queryRaw'>>;
 export type FacebookProofCookie = { id: string; nonce: string };
 
 function failed(): AppError {
@@ -113,7 +114,7 @@ async function loadProof(params: {
   if (!params.cookie) throw failed();
   const proof = await params.prisma.facebookEmailProof.findUnique({ where: { id: params.cookie.id } });
   if (!proof || proof.usedAt || proof.expiresAt.getTime() <= Date.now() ||
-      proof.attempts >= LOGIN_CODE_MAX_ATTEMPTS ||
+      (!params.requireVerified && proof.attempts >= LOGIN_CODE_MAX_ATTEMPTS) ||
       (params.requireVerified && !proof.verifiedAt) ||
       (params.completionStateJwt !== undefined && proof.completionStateJwt !== params.completionStateJwt) ||
       !equalHash(proof.browserHash, hashScoped(`${params.cookie.id}:${params.cookie.nonce}`))) {
@@ -127,53 +128,91 @@ export async function verifyFacebookEmailProof(params: {
   code: string;
   prisma: ProofPrisma;
 }): Promise<{ stateJwt: string; nonce: string; inviteToken: string | null; id: string }> {
-  const proof = await loadProof({ cookie: params.cookie, prisma: params.prisma, requireVerified: false });
-  if (proof.verifiedAt) throw failed();
-  const candidate = hashScoped(`${proof.id}:${params.code}`);
-  if (!equalHash(proof.codeHash, candidate)) {
-    await params.prisma.facebookEmailProof.updateMany({
-      where: { id: proof.id, usedAt: null, verifiedAt: null, attempts: { lt: LOGIN_CODE_MAX_ATTEMPTS } },
+  if (!params.cookie) throw failed();
+  const cookie = params.cookie;
+  const expectedBrowserHash = hashScoped(`${cookie.id}:${cookie.nonce}`);
+
+  const runAttempt = async (db: Pick<PrismaClient, 'facebookEmailProof'> & Partial<Pick<PrismaClient, '$queryRaw'>>) => {
+    if (typeof db.$queryRaw === 'function') {
+      await db.$queryRaw`SELECT id FROM facebook_email_proofs WHERE id = ${cookie.id} FOR UPDATE`;
+    }
+    const now = new Date();
+    const proof = await db.facebookEmailProof.findUnique({ where: { id: cookie.id } });
+    if (
+      !proof ||
+      proof.usedAt ||
+      proof.verifiedAt ||
+      proof.expiresAt.getTime() <= now.getTime() ||
+      proof.attempts >= LOGIN_CODE_MAX_ATTEMPTS ||
+      !equalHash(proof.browserHash, expectedBrowserHash)
+    ) {
+      return null;
+    }
+    // Atomically consume an attempt slot under the row lock before checking the code so
+    // concurrent brute-force requests cannot bypass LOGIN_CODE_MAX_ATTEMPTS.
+    const claimed = await db.facebookEmailProof.updateMany({
+      where: {
+        id: proof.id,
+        browserHash: proof.browserHash,
+        usedAt: null,
+        verifiedAt: null,
+        attempts: { lt: LOGIN_CODE_MAX_ATTEMPTS },
+        expiresAt: { gt: now },
+      },
       data: { attempts: { increment: 1 } },
     });
-    throw failed();
-  }
-  const state = JSON.parse(proof.stateJson) as FacebookProofState;
-  const nonce = generateSocialStateNonce();
-  const env = getEnv();
-  const baseUrl = (env.PUBLIC_BASE_URL ?? `http://${env.HOST}:${env.PORT}`).replace(/\/+$/, '');
-  // Native proof continues its existing browser-bound database flow, never a website JWT.
-  const stateJwt = 'native_flow_id' in state ? state.native_flow_id : await signSocialState({
-    provider: 'facebook',
-    configUrl: state.config_url,
-    redirectUrl: state.redirect_url,
-    state: state.state,
-    managementOrgId: state.management_org_id,
-    machineRequestId: state.machine_request_id,
-    machineManagement: state.machine_management,
-    requestAccess: state.request_access,
-    teamInvite: state.team_invite === true,
-    codeChallenge: state.code_challenge,
-    codeChallengeMethod: state.code_challenge_method,
-    teamHint: state.team_hint,
-    nonce,
-    sharedSecret: requireEnv('SHARED_SECRET').SHARED_SECRET,
-    audience: getAuthServiceIdentifier(),
-    baseUrlForIssuer: baseUrl,
-  });
-  const updated = await params.prisma.facebookEmailProof.updateMany({
-    where: {
-      id: proof.id,
-      browserHash: proof.browserHash,
-      codeHash: proof.codeHash,
-      usedAt: null,
-      verifiedAt: null,
-      attempts: { lt: LOGIN_CODE_MAX_ATTEMPTS },
-      expiresAt: { gt: new Date() },
-    },
-    data: { verifiedAt: new Date(), completionStateJwt: stateJwt },
-  });
-  if (updated.count !== 1) throw failed();
-  return { stateJwt, nonce, inviteToken: proof.inviteToken, id: proof.id };
+    if (claimed.count !== 1) return null;
+
+    const candidate = hashScoped(`${proof.id}:${params.code}`);
+    if (!equalHash(proof.codeHash, candidate)) {
+      return null;
+    }
+
+    const state = JSON.parse(proof.stateJson) as FacebookProofState;
+    const nonce = generateSocialStateNonce();
+    const env = getEnv();
+    const baseUrl = (env.PUBLIC_BASE_URL ?? `http://${env.HOST}:${env.PORT}`).replace(/\/+$/, '');
+    // Native proof continues its existing browser-bound database flow, never a website JWT.
+    const stateJwt = 'native_flow_id' in state ? state.native_flow_id : await signSocialState({
+      provider: 'facebook',
+      configUrl: state.config_url,
+      redirectUrl: state.redirect_url,
+      state: state.state,
+      managementOrgId: state.management_org_id,
+      machineRequestId: state.machine_request_id,
+      machineManagement: state.machine_management,
+      requestAccess: state.request_access,
+      teamInvite: state.team_invite === true,
+      codeChallenge: state.code_challenge,
+      codeChallengeMethod: state.code_challenge_method,
+      teamHint: state.team_hint,
+      nonce,
+      sharedSecret: requireEnv('SHARED_SECRET').SHARED_SECRET,
+      audience: getAuthServiceIdentifier(),
+      baseUrlForIssuer: baseUrl,
+    });
+    const verified = await db.facebookEmailProof.updateMany({
+      where: {
+        id: proof.id,
+        browserHash: proof.browserHash,
+        codeHash: proof.codeHash,
+        usedAt: null,
+        verifiedAt: null,
+        expiresAt: { gt: now },
+      },
+      data: { verifiedAt: now, completionStateJwt: stateJwt },
+    });
+    if (verified.count !== 1) return null;
+    return { stateJwt, nonce, inviteToken: proof.inviteToken, id: proof.id };
+  };
+
+  // Return null on mismatch inside $transaction so failed attempt increments always commit.
+  const result =
+    typeof params.prisma.$transaction === 'function'
+      ? await params.prisma.$transaction((tx) => runAttempt(tx))
+      : await runAttempt(params.prisma);
+  if (!result) throw failed();
+  return result;
 }
 
 export async function loadVerifiedFacebookProof(params: {

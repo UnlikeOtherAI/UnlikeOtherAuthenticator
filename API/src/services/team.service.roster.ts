@@ -32,7 +32,8 @@ import {
   resolveTeamRoleVocabulary,
   roleHoldsCapability,
 } from './role-grants.js';
-import { assertNamedGuestRosterRead } from './guest-membership.js';
+import { assertNamedGuestRosterRead, productTeamMemberWhere } from './guest-membership.js';
+import { normalizeDomain } from '../utils/domain.js';
 
 const TEAM_ROSTER_SELECT = {
   id: true,
@@ -324,22 +325,20 @@ export async function listTeamMembers(
     : undefined;
   const statusWhere = status === 'all' ? {} : { status };
   const subjectWhere = subjectIds ? { userId: { in: subjectIds } } : {};
+  const guestScopeWhere = productTeamMemberWhere(normalizeDomain(params.domain));
   const [rows, total] = await Promise.all([
     prisma.teamMember.findMany({
-      where: { teamId: team.id, ...statusWhere, ...subjectWhere, ...rosterKeysetWhere(cursor, direction) },
+      where: { teamId: team.id, ...statusWhere, ...subjectWhere, AND: [guestScopeWhere], ...rosterKeysetWhere(cursor, direction) },
       orderBy: rosterOrder(direction),
       take: limit + 1,
       select: TEAM_ROSTER_SELECT,
     }),
-    prisma.teamMember.count({ where: { teamId: team.id, ...statusWhere, ...subjectWhere } }),
+    prisma.teamMember.count({ where: { teamId: team.id, ...statusWhere, ...subjectWhere, AND: [guestScopeWhere] } }),
   ]);
 
   const hasMore = rows.length > limit;
   const pageRows = rows.slice(0, limit);
   const displayRows = direction === 'backward' ? [...pageRows].reverse() : pageRows;
-  // Load visible user profiles on the same tenant-scoped client instead of a required
-  // Prisma relation include: under users_select RLS, a member whose user row belongs to
-  // another domain is legitimately invisible and must not crash the entire roster page.
   const userIds = [...new Set(displayRows.map((row) => row.userId))];
   const [visibleUsers, memberships] = userIds.length > 0
     ? await Promise.all([
@@ -439,6 +438,7 @@ export async function findTeamMemberCandidates(
   const candidateWhere = {
     orgId: org.id,
     status: 'ACTIVE' as const,
+    role: { not: GUEST_ROLE },
     user: {
       lifecycleStatus: 'ACTIVE' as const,
       AND: [

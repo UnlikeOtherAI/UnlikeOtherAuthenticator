@@ -23,8 +23,8 @@ function createFakeDb() {
     ['u2', { id: 'u2', name: 'Bob Engineer', email: 'bob@example.com' }],
     ['u3', { id: 'u3', name: 'Carol Outside', email: 'carol@other.com' }],
   ]);
-  const orgs = new Map<string, { id: string; name: string }>([
-    ['org1', { id: 'org1', name: 'Northwind Ltd' }],
+  const orgs = new Map<string, { id: string; name: string; lifecycleStatus: string }>([
+    ['org1', { id: 'org1', name: 'Northwind Ltd', lifecycleStatus: 'ACTIVE' }],
   ]);
   const memberships = new Map<string, { orgId: string; userId: string; status: string; role: string }>([
     ['org1:u1', { orgId: 'org1', userId: 'u1', status: 'ACTIVE', role: 'owner' }],
@@ -226,6 +226,29 @@ describe('KYC verification and organisation contracts', () => {
       },
     };
 
+    // Ordinary org member cannot sign an org contract or be targeted as a signer (RBAC-3).
+    await expect(
+      signOrgContract(
+        {
+          orgId: 'org1',
+          contractKey: 'deeptest_authorization',
+          callerUserId: 'u2',
+          signerRole: 'Engineer',
+          contractVersion: '1.0',
+          authorityDeclared: true,
+          scopeDeclared: true,
+        },
+        { prisma: db.prisma },
+      ),
+    ).rejects.toMatchObject({ message: 'ACCESS_DENIED', statusCode: 403 });
+
+    await expect(
+      askOrgContractSigner(
+        { orgId: 'org1', contractKey: 'deeptest_authorization', callerUserId: 'u1', targetUserId: 'u2' },
+        { prisma: db.prisma },
+      ),
+    ).rejects.toMatchObject({ message: 'ACCESS_DENIED', statusCode: 403 });
+
     // Signing before KYC is refused with KYC_REQUIRED.
     await expect(
       signOrgContract(
@@ -294,6 +317,7 @@ describe('KYC verification and organisation contracts', () => {
       { prisma: db.prisma },
     );
     expect(signed.agreement.state).toBe('signed');
+    expect(signed.viewer_can_sign).toBe(true);
     if (signed.agreement.state === 'signed') {
       expect(signed.agreement.signer_role).toBe('Managing Director');
       expect(signed.agreement.signed_by_user_id).toBe('u1');
@@ -331,5 +355,6 @@ describe('KYC verification and organisation contracts', () => {
     );
     expect(statusForBob.agreement.state).toBe('signed');
     expect(statusForBob.viewer_kyc.state).toBe('none');
+    expect(statusForBob.viewer_can_sign).toBe(false);
   });
 });

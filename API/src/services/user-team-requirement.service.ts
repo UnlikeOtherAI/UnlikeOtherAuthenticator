@@ -13,6 +13,7 @@ import {
 } from './organisation.service.base.js';
 import { deriveUniqueTeamSlug, parseMaxTeamsPerOrg } from './team.service.base.js';
 import { withAutomaticOrganisationSlug } from './organisation-slug-admission.service.js';
+import { GUEST_ROLE } from './role-grants.js';
 
 type UserTeamRequirementPrisma = PrismaClient;
 type UserTeamRequirementTx = Prisma.TransactionClient;
@@ -166,16 +167,6 @@ async function createPersonalTeamForExistingOrg(params: {
     },
   });
 
-  if (
-    params.orgMembership.role === 'member' &&
-    params.config.org_features?.org_roles?.includes('admin')
-  ) {
-    await params.tx.orgMember.update({
-      where: { id: params.orgMembership.id },
-      data: { role: 'admin' },
-    });
-  }
-
   return { orgId: params.orgMembership.orgId, teamId: team.id };
 }
 
@@ -235,9 +226,8 @@ export async function ensureUserHasRequiredTeam(
       }));
     }
 
-    // Lifecycle tombstones are an intentional denial, not an absence to heal
-    // around. Creating a new team here would bypass deactivation/removal.
-    if (orgMembership.status !== 'ACTIVE') return null;
+    // Lifecycle tombstones and external guests are never auto-healed into new teams.
+    if (orgMembership.status !== 'ACTIVE' || orgMembership.role === GUEST_ROLE) return null;
 
     // An existing organisation with no current teams is an explicit Create team
     // recovery. A login must not silently create a team after the last deletion.

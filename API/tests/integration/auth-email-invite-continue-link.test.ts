@@ -116,12 +116,15 @@ describe.skipIf(!hasDatabase)('invitation terminal page continue link', () => {
     return rawToken;
   }
 
-  function landingUrl(token: string, redirectUrl?: string): string {
-    const query = new URLSearchParams();
-    query.set('config_url', configUrl);
-    query.set('token', token);
-    if (redirectUrl) query.set('redirect_url', redirectUrl);
-    return `/auth/email/link?${query.toString()}`;
+  function acceptFormBody(token: string, redirectUrl?: string): string {
+    const body = new URLSearchParams();
+    body.set('token', token);
+    if (redirectUrl) body.set('redirect_url', redirectUrl);
+    return body.toString();
+  }
+
+  function postActionUrl(): string {
+    return `/auth/email/link?config_url=${encodeURIComponent(configUrl)}`;
   }
 
   it('carries the consumed invitation target into an opted-in product without issuing a code', async () => {
@@ -136,8 +139,12 @@ describe.skipIf(!hasDatabase)('invitation terminal page continue link', () => {
     });
     const app = await createApp();
     try {
-      const response = await app.inject({ method: 'GET', url: landingUrl(token, allowedRedirectUrl),
-        headers: { accept: 'text/html' } });
+      const response = await app.inject({
+        method: 'POST',
+        url: postActionUrl(),
+        headers: { accept: 'text/html', 'content-type': 'application/x-www-form-urlencoded' },
+        payload: acceptFormBody(token, allowedRedirectUrl),
+      });
       expect(response.statusCode, response.body).toBe(200);
       expect(response.body).toContain(`href="${allowedRedirectUrl}?uoa_invite_org=${target.orgId}&amp;uoa_invite_team=${target.teamId}"`);
       expect(response.body).not.toContain('?code=');
@@ -162,9 +169,10 @@ describe.skipIf(!hasDatabase)('invitation terminal page continue link', () => {
     await app.ready();
     try {
       const allowed = await app.inject({
-        method: 'GET',
-        url: landingUrl(allowedToken, allowedRedirectUrl),
-        headers: { accept: 'text/html' },
+        method: 'POST',
+        url: postActionUrl(),
+        headers: { accept: 'text/html', 'content-type': 'application/x-www-form-urlencoded' },
+        payload: acceptFormBody(allowedToken, allowedRedirectUrl),
       });
       expect(allowed.statusCode, allowed.body).toBe(200);
       expect(allowed.body).toContain('You’re in');
@@ -174,9 +182,10 @@ describe.skipIf(!hasDatabase)('invitation terminal page continue link', () => {
       // An unlisted target is dropped, not rendered and not rejected: the invitation is still
       // accepted, the page simply reads exactly as it does without the parameter.
       const unlisted = await app.inject({
-        method: 'GET',
-        url: landingUrl(unlistedToken, 'https://evil.example.com/phish'),
-        headers: { accept: 'text/html' },
+        method: 'POST',
+        url: postActionUrl(),
+        headers: { accept: 'text/html', 'content-type': 'application/x-www-form-urlencoded' },
+        payload: acceptFormBody(unlistedToken, 'https://evil.example.com/phish'),
         remoteAddress: '203.0.113.21',
       });
       expect(unlisted.statusCode, unlisted.body).toBe(200);
@@ -187,9 +196,10 @@ describe.skipIf(!hasDatabase)('invitation terminal page continue link', () => {
 
       // No redirect_url at all: unchanged behaviour, and never the config's first entry.
       const plain = await app.inject({
-        method: 'GET',
-        url: landingUrl(plainToken),
-        headers: { accept: 'text/html' },
+        method: 'POST',
+        url: postActionUrl(),
+        headers: { accept: 'text/html', 'content-type': 'application/x-www-form-urlencoded' },
+        payload: acceptFormBody(plainToken),
         remoteAddress: '203.0.113.22',
       });
       expect(plain.statusCode, plain.body).toBe(200);

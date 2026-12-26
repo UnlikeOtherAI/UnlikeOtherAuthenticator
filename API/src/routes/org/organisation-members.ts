@@ -268,10 +268,10 @@ export function registerOrganisationMemberRoutes(app: FastifyInstance) {
       const userId = getUserIdFromParams(request.params);
 
       setTenantContextFromRequest(request, { orgId, userId: tenantUserId(request) });
-      await request.withTenantTx((tx) =>
+      await runWithOrgAdminEffectTransaction(request, (tx) =>
         reactivateOrganisationMember(
           { orgId, domain, ...orgCaller(request), userId, config },
-          { prisma: asPrismaClient(tx) },
+          { prisma: tx },
         ),
       );
 

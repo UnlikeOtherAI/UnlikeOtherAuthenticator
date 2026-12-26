@@ -22,6 +22,27 @@ it('guards agreement edits during save and keeps the exact metadata payload', as
   expect(close).toHaveBeenCalledOnce();
 });
 
+it('defaults new agreements to optional and disables required toggle when enforcement is enabled', async () => {
+  const onSave = vi.fn().mockResolvedValue(undefined);
+  const close = vi.fn();
+  const user = userEvent.setup();
+  render(<AgreementDialog enforced isOpen initial={null} onSave={onSave} onClose={close} />);
+  const checkbox = screen.getByLabelText(/Required for access/) as HTMLInputElement;
+  expect(checkbox.checked).toBe(false);
+  expect(checkbox.disabled).toBe(true);
+  expect(screen.getByText(/upload and publish a version first/i)).toBeTruthy();
+  await user.type(screen.getByLabelText('Agreement title'), 'Privacy Policy');
+  await user.click(screen.getByRole('button', { name: 'Save agreement' }));
+  await waitFor(() =>
+    expect(onSave).toHaveBeenCalledWith({
+      title: 'Privacy Policy',
+      description: null,
+      displayOrder: 0,
+      requiredForAccess: false,
+    }),
+  );
+});
+
 it('protects a selected upload even before metadata changes', async () => {
   const close = vi.fn(); const user = userEvent.setup();
   render(<AgreementVersionDialog isOpen initial={null} onSave={vi.fn()} onClose={close} />);

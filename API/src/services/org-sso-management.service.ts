@@ -5,7 +5,7 @@ import type { Prisma, PrismaClient } from '@prisma/client';
 import { getAdminPrisma } from '../db/prisma.js';
 import { getPublicBaseUrl, requireEnv } from '../config/env.js';
 import { AppError } from '../utils/errors.js';
-import { hashAssuranceReference } from './session-assurance.service.js';
+import { equalAssuranceHash, hashAssuranceReference } from './session-assurance.service.js';
 import { enterpriseReadiness } from './org-sso-policy.service.js';
 import { sealEnterpriseSecret } from './enterprise-secret.service.js';
 import { resolveEnterpriseConfiguration, enterprisePresets } from './org-sso-configuration.service.js';
@@ -79,7 +79,7 @@ export async function exchangeManagementContinuation(continuation: string, initi
   return prisma.$transaction(async (tx) => {
     const row = await tx.orgSsoManagementSession.findUnique({ where: { tokenHash: hashAssuranceReference(continuation) } });
     if (!row || !row.initiatingBrowserHash || !initiatingBrowser ||
-      row.initiatingBrowserHash !== hashAssuranceReference(initiatingBrowser)) failure();
+      !equalAssuranceHash(row.initiatingBrowserHash, hashAssuranceReference(initiatingBrowser))) failure();
     await lockEnterpriseScope(tx, row.clientDomain, row.orgId);
     await assertManagementOwner(row, tx);
     if (row.exchangedAt) failure();
@@ -103,7 +103,7 @@ export async function managementSession(cookie: string | undefined, csrf?: strin
   const [id, browser, extra] = (cookie ?? '').split('.');
   if (!id || !browser || extra) failure();
   const row = await db.orgSsoManagementSession.findUnique({ where: { id } });
-  if (!row?.exchangedAt || !row.browserHash || row.browserHash !== hashAssuranceReference(browser)) failure();
+  if (!row?.exchangedAt || !row.browserHash || !equalAssuranceHash(row.browserHash, hashAssuranceReference(browser))) failure();
   if (mutation) {
     const expected = Buffer.from(csrfFor(browser));
     const provided = Buffer.from(csrf ?? '');

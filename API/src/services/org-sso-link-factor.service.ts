@@ -1,12 +1,12 @@
 import { randomBytes } from 'node:crypto';
-import type { Prisma } from '@prisma/client';
+import { Prisma } from '@prisma/client';
 import { getAdminPrisma } from '../db/prisma.js';
 import { requireEnv } from '../config/env.js';
 import { LOGIN_SESSION_AUDIENCE } from '../config/constants.js';
 import { AppError } from '../utils/errors.js';
 import type { ClientConfig } from './config.service.js';
 import { requireEnterpriseLink, completeEnterpriseLink } from './org-sso-account-link.service.js';
-import { hashAssuranceReference } from './session-assurance.service.js';
+import { equalAssuranceHash, hashAssuranceReference } from './session-assurance.service.js';
 import { recordIndependentAuthentication, requireAuthenticationEvidence } from './authentication-evidence.service.js';
 import { buildUserIdentity } from './user-scope.service.js';
 import { verifyTwoFactorForLogin } from './twofactor-login.service.js';
@@ -29,6 +29,9 @@ async function createChallenge(input: LinkInput, principal: { id: string; tokenV
   return { ok: true, personal_factor_required: true, challenge, expires_at: expiresAt.toISOString() };
 }
 
+const LINK_FACTOR_WINDOW_MS = 60 * 60 * 1000;
+const LINK_FACTOR_MAX_ATTEMPTS_PER_HOUR = 24;
+
 /** Hints never prove an account or disclose its canonical subject/epoch in a JWT. */
 export async function startLinkPersonalFactor(input: LinkInput & { email: string }) {
   return getAdminPrisma().$transaction(async (tx) => {
@@ -36,7 +39,8 @@ export async function startLinkPersonalFactor(input: LinkInput & { email: string
     const identity = buildUserIdentity({ userScope: input.config.user_scope, email: input.email, domain: input.config.domain });
     const user = await tx.user.findUnique({ where: { userKey: identity.userKey },
       select: { id: true, tokenVersion: true, twoFaEnabled: true, lifecycleStatus: true } });
-    return createChallenge(input, user?.twoFaEnabled && user.lifecycleStatus === 'ACTIVE' ? user : null, null, tx);
+    const eligible = user?.twoFaEnabled && user.lifecycleStatus === 'ACTIVE' ? user : null;
+    return createChallenge(input, eligible, null, tx);
   });
 }
 
@@ -72,7 +76,7 @@ export async function verifyLinkPersonalFactor(input: LinkInput & { challenge: s
     await lockProductTeamPolicyShared(tx);
     const { link, context } = await requireEnterpriseLink(input, tx);
     const challenge = await tx.orgSsoPersonalFactorChallenge.findUnique({ where: { tokenHash: hashAssuranceReference(input.challenge) } });
-    if (!challenge || challenge.linkIntentId !== link.id || challenge.browserHash !== link.browserHash) return null;
+    if (!challenge || challenge.linkIntentId !== link.id || !equalAssuranceHash(challenge.browserHash, link.browserHash)) return null;
     const attempt = await tx.orgSsoPersonalFactorChallenge.updateMany({ where: { id: challenge.id, consumedAt: null,
       expiresAt: { gt: new Date() }, attempts: { lt: 6 } }, data: { attempts: { increment: 1 } } });
     if (attempt.count !== 1 || !challenge.userId || challenge.credentialEpoch === null) return null;
@@ -80,6 +84,16 @@ export async function verifyLinkPersonalFactor(input: LinkInput & { challenge: s
     try {
       await lockAndAssertAuthenticationEpoch({ userId: challenge.userId, domain: input.config.domain,
         credentialEpoch: challenge.credentialEpoch }, { prisma: tx });
+      // Serialize verify-time hourly attempt accounting per user so pre-created challenges
+      // or concurrent bursts cannot exceed 24 total TOTP guesses/hour, without letting
+      // unauthenticated start floods lock out the legitimate account owner.
+      await tx.$queryRaw(Prisma.sql`SELECT pg_advisory_xact_lock(hashtextextended(${`sso-link-factor:${challenge.userId}`}, 0))::text`);
+      const windowStart = new Date(Date.now() - LINK_FACTOR_WINDOW_MS);
+      const recent = await tx.orgSsoPersonalFactorChallenge.aggregate({
+        where: { userId: challenge.userId, createdAt: { gte: windowStart } },
+        _sum: { attempts: true },
+      });
+      if ((recent._sum.attempts ?? 0) > LINK_FACTOR_MAX_ATTEMPTS_PER_HOUR) return null;
       if (challenge.authenticationEvidenceId) await requireAuthenticationEvidence({ id: challenge.authenticationEvidenceId,
         userId: challenge.userId, credentialEpoch: challenge.credentialEpoch, clientDomain: input.config.domain }, tx);
       await verifyTwoFactorForLogin({ userId: challenge.userId, code: input.code }, { prisma: tx });

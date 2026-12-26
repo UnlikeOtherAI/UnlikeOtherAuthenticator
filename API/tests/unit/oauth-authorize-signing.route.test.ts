@@ -92,6 +92,24 @@ describe('GET /oauth/authorize query sanitization', () => {
       expect(parsed.searchParams.get('flow')).toBe('signatures');
       expect(parsed.searchParams.get('signing_token')).toBe('opaque-signing-token-123');
       expect(parsed.searchParams.has('handoff_target')).toBe(false);
+
+      const fragmentFlow = await app.inject({
+        method: 'GET',
+        url:
+          '/oauth/authorize?response_type=code&client_id=mcp_test_client' +
+          '&redirect_uri=https%3A%2F%2Fclient.example%2Fcallback' +
+          '&code_challenge=abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQ' +
+          '&code_challenge_method=S256' +
+          '&flow=signatures',
+      });
+      expect(fragmentFlow.statusCode).toBe(200);
+      expect(fragmentFlow.headers['referrer-policy']).toBe('no-referrer');
+      const fragmentRendered = renderAuthEntrypointHtmlMock.mock.calls[1]?.[0] as {
+        requestUrl?: string;
+      };
+      const parsedFragment = new URL(fragmentRendered.requestUrl ?? '', 'https://auth.example');
+      expect(parsedFragment.searchParams.get('flow')).toBe('signatures');
+      expect(parsedFragment.searchParams.has('signing_token')).toBe(false);
     } finally {
       await app.close();
     }

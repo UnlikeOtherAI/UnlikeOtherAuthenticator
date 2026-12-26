@@ -200,7 +200,7 @@ export const appEndpoints: EndpointSchema[] = [
     path: '/apps/startup',
     description:
       'Server-facing startup payload combining kill switch state and resolved feature flags',
-    auth: 'signed RS256 config JWT fetched from config_url, same verification path as /auth/login and /auth/register',
+    auth: 'signed RS256 config JWT fetched from config_url; optional X-UOA-Access-Token for the same domain required to activate userId/teamId targeting (otherwise defaults are returned)',
     query: {
       config_url: 'string (required) — HTTPS URL to fetch signed config JWT',
       appIdentifier: 'string (required) — registered app identifier, e.g. com.acme.ios',
@@ -208,8 +208,8 @@ export const appEndpoints: EndpointSchema[] = [
       versionName: 'string (optional) — semantic/display version',
       versionCode: 'string (optional) — Android numeric version code',
       buildNumber: 'string (optional) — iOS/macOS build number',
-      userId: 'string (optional) — applies per-user flag overrides and kill-switch test targeting',
-      teamId: 'string (optional) — exact active UOA team context for flag resolution',
+      userId: 'string (optional) — applied only when a verified X-UOA-Access-Token for this domain has sub === userId; otherwise anonymous defaults are returned',
+      teamId: 'string (optional) — applied only with a verified X-UOA-Access-Token for this domain',
     },
     response: {
       killSwitch: 'object|null — matched kill-switch entry, or null when clear',
@@ -243,7 +243,7 @@ export const emailEndpoints: EndpointSchema[] = [
     method: 'POST',
     path: '/email/send',
     description: 'Send a per-domain transactional email through UOA-managed email infrastructure',
-    auth: 'X-UOA-Config-JWT header containing a signed RS256 client config JWT',
+    auth: 'Authorization: Bearer SHA256(normalized domain + full per-domain client secret) AND X-UOA-Config-JWT header containing a signed RS256 client config JWT for the same domain',
     body: {
       to: 'email address (required)',
       subject: 'string (required)',
@@ -254,7 +254,7 @@ export const emailEndpoints: EndpointSchema[] = [
     response: {
       202: '{ ok: true }',
       '401/403':
-        'generic error for missing/invalid config JWT or unconfigured/unverified domain email',
+        'generic error for missing/invalid domain-hash bearer, invalid config JWT, or unconfigured/unverified domain email',
     },
   },
 ];

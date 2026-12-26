@@ -260,6 +260,7 @@ const EnvSchema = z
     // and logged; "enforce" refuses them with BILLING_ACTOR_AUDIENCE_MISMATCH.
     // See Docs/Auth/billing-actor-assertions.md.
     BILLING_ACTOR_AUDIENCE_MODE: z.enum(['warn', 'enforce']).default('warn'),
+    ORG_ACCESS_REQUESTS_BACKEND_MODE: z.enum(['warn', 'enforce']).default('warn'),
     // Private immutable PDFs for manually issued contract invoices. Contract
     // calculation remains available when disabled, but issuance fails closed.
     BILLING_INVOICE_STORAGE_PROVIDER: z.enum(['disabled', 'filesystem', 'gcs', 'scaleway_s3']).default('disabled'),
@@ -486,6 +487,10 @@ export function isBillingAssertionJwksEnabled(env: Env = getEnv()): boolean {
  *  refused, in both modes. */
 export function getBillingActorAudienceMode(env: Env = getEnv()): 'warn' | 'enforce' {
   return env.BILLING_ACTOR_AUDIENCE_MODE;
+}
+
+export function getOrgAccessRequestsBackendMode(env: Env = getEnv()): 'warn' | 'enforce' {
+  return env.ORG_ACCESS_REQUESTS_BACKEND_MODE;
 }
 
 /** Whether the public-client / MCP OAuth profile (brief §22.14) is enabled.

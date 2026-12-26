@@ -2,12 +2,16 @@ import { BillingAppKeyPurpose, MembershipStatus, Prisma, type PrismaClient } fro
 import { createHash } from 'node:crypto';
 
 import { getAdminPrisma } from '../db/prisma.js';
+import { normalizeDomain } from '../utils/domain.js';
 import { AppError } from '../utils/errors.js';
+import { productTeamMemberWhere } from './guest-membership.js';
 import { assertProductParticipation } from './product-participation.service.js';
+import { GUEST_ROLE } from './role-grants.js';
 import { verifyBillingActor } from './billing-actor.service.js';
 import type { BillingActorEndpoint } from './billing-actor-audience.service.js';
 import type { VerifiedBillingAppKey } from './billing-app-key.service.js';
 import { normalizeBillingServiceIdentifier } from './billing-tariff.service.js';
+import { activeAuthorityUserWhere } from './organisation-team-authority.service.js';
 
 type AccessPrisma = Pick<PrismaClient, 'billingServiceAccess'>;
 
@@ -80,7 +84,7 @@ export async function confirmAuthenticatedDirectBillingServiceAccess(
     throw new AppError('FORBIDDEN', 403, 'BILLING_PRODUCT_MISMATCH');
   }
   const request = { ...params.request, product };
-  await (deps?.verifyActor ?? verifyBillingActor)({
+  const verifiedActor = await (deps?.verifyActor ?? verifyBillingActor)({
     token: params.actorToken,
     credential: params.credential,
     endpoint: params.endpoint,
@@ -92,10 +96,19 @@ export async function confirmAuthenticatedDirectBillingServiceAccess(
   await prisma.$transaction(
     async (tx) => {
       const issuer = new URL(params.credential.actorIssuer);
+      const clientDomain = normalizeDomain(issuer.hostname);
       if (issuer.protocol === 'https:' && issuer.pathname === '/' && !issuer.port && !issuer.search && !issuer.hash) {
         await assertProductParticipation(tx, request.userId, issuer.hostname);
       }
-      const [service, orgMember, team] = await Promise.all([
+      const [user, service, orgMember, team] = await Promise.all([
+        tx.user.findFirst({
+          where: {
+            ...activeAuthorityUserWhere(confirmedAt),
+            id: request.userId,
+            ...(typeof verifiedActor?.tv === 'number' ? { tokenVersion: verifiedActor.tv } : {}),
+          },
+          select: { id: true },
+        }),
         tx.billingService.findFirst({
           where: {
             id: params.credential.service.id,
@@ -117,17 +130,20 @@ export async function confirmAuthenticatedDirectBillingServiceAccess(
           where: {
             id: request.teamId,
             orgId: request.organisationId,
+            lifecycleStatus: 'ACTIVE',
+            org: { lifecycleStatus: 'ACTIVE' },
             members: {
               some: {
                 userId: request.userId,
                 status: MembershipStatus.ACTIVE,
+                ...productTeamMemberWhere(clientDomain),
               },
             },
           },
           select: { id: true },
         }),
       ]);
-      if (!service || orgMember?.status !== MembershipStatus.ACTIVE || !team) {
+      if (!user || !service || orgMember?.status !== MembershipStatus.ACTIVE || !team) {
         throw new AppError('FORBIDDEN', 403, 'BILLING_SUBJECT_NOT_ENTITLED');
       }
       await confirmDirectBillingServiceAccess(
@@ -153,6 +169,15 @@ export type DirectBillingServiceAccess = {
   name: string;
   userIds: string[];
 };
+
+function issuerDomainFromUrl(actorIssuer: string | undefined): string | null {
+  if (!actorIssuer) return null;
+  try {
+    return normalizeDomain(new URL(actorIssuer).hostname);
+  } catch {
+    return null;
+  }
+}
 
 export async function listDirectTeamBillingServiceAccess(
   params: { organisationId: string; teamId: string },
@@ -185,11 +210,34 @@ export async function listDirectTeamBillingServiceAccess(
       service: {
         select: { identifier: true, name: true, active: true },
       },
+      appKey: {
+        select: { actorIssuer: true },
+      },
+      user: {
+        select: {
+          teamMembers: {
+            where: { teamId: params.teamId, status: MembershipStatus.ACTIVE },
+            select: { teamRole: true, guestDomain: true },
+          },
+        },
+      },
     },
   });
   const services = new Map<string, DirectBillingServiceAccess>();
   for (const row of rows) {
     if (!row.service.active) continue;
+    const teamMembers = row.user?.teamMembers;
+    if (teamMembers && teamMembers.length > 0) {
+      const issuerDomain = issuerDomainFromUrl(row.appKey?.actorIssuer);
+      const entitled = teamMembers.some(
+        (member) =>
+          member.teamRole !== GUEST_ROLE ||
+          (issuerDomain !== null &&
+            member.guestDomain !== null &&
+            normalizeDomain(member.guestDomain) === issuerDomain),
+      );
+      if (!entitled) continue;
+    }
     const existing = services.get(row.serviceId) ?? {
       serviceId: row.serviceId,
       product: row.service.identifier,

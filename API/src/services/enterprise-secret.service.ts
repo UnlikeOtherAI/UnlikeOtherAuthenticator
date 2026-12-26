@@ -18,15 +18,25 @@ function localKeyring() {
     return parsed;
   } catch { throw new AppError('SERVICE_UNAVAILABLE', 503, 'SSO_CUSTODY_KEY_REQUIRED'); }
 }
+const AES_GCM_NONCE_BYTES = 12;
+const AES_GCM_TAG_BYTES = 16;
+
 function encrypt(key: Buffer, value: Buffer, context: string) {
-  const nonce = randomBytes(12); const cipher = createCipheriv('aes-256-gcm', key, nonce);
+  const nonce = randomBytes(AES_GCM_NONCE_BYTES);
+  const cipher = createCipheriv('aes-256-gcm', key, nonce, { authTagLength: AES_GCM_TAG_BYTES });
   cipher.setAAD(Buffer.from(context));
   const encrypted = Buffer.concat([cipher.update(value), cipher.final()]);
   return { nonce: nonce.toString('base64url'), tag: cipher.getAuthTag().toString('base64url'), ciphertext: encrypted.toString('base64url') };
 }
 function decrypt(key: Buffer, body: { nonce: string; tag: string; ciphertext: string }, context: string): Buffer {
-  const decipher = createDecipheriv('aes-256-gcm', key, Buffer.from(body.nonce, 'base64url'));
-  decipher.setAAD(Buffer.from(context)); decipher.setAuthTag(Buffer.from(body.tag, 'base64url'));
+  const nonce = Buffer.from(body.nonce, 'base64url');
+  const tag = Buffer.from(body.tag, 'base64url');
+  if (nonce.length !== AES_GCM_NONCE_BYTES || tag.length !== AES_GCM_TAG_BYTES) {
+    throw new Error('invalid aes-gcm parameters');
+  }
+  const decipher = createDecipheriv('aes-256-gcm', key, nonce, { authTagLength: AES_GCM_TAG_BYTES });
+  decipher.setAAD(Buffer.from(context));
+  decipher.setAuthTag(tag);
   return Buffer.concat([decipher.update(Buffer.from(body.ciphertext, 'base64url')), decipher.final()]);
 }
 function provider() {

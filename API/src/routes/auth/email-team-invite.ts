@@ -2,6 +2,7 @@ import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 
 import { configVerifier } from '../../middleware/config-verifier.js';
+import { requireSameOriginBrowserRequest } from '../../middleware/same-origin-browser.js';
 import {
   declineTeamInviteByToken,
   getTeamInviteLandingData,
@@ -22,6 +23,12 @@ const QuerySchema = z
   })
   .strict();
 
+const DeclineBodySchema = z
+  .object({
+    token: z.string().trim().min(1).max(4096),
+  })
+  .strict();
+
 export function registerAuthEmailTeamInviteRoute(app: FastifyInstance): void {
   app.get(
     '/auth/email/team-invite',
@@ -32,11 +39,87 @@ export function registerAuthEmailTeamInviteRoute(app: FastifyInstance): void {
       reply
         .header('Cache-Control', 'no-store, no-cache')
         .header('Pragma', 'no-cache')
-        .header('Referrer-Policy', 'no-referrer');
+        // `strict-origin` lets native `<form method="POST">` submissions send the real same-origin
+        // `Origin` header (while keeping the token query string out of Referer headers).
+        .header('Referrer-Policy', 'strict-origin');
       const { token, redirect_url } = QuerySchema.parse(request.query);
 
       if (!request.config || !request.configUrl) {
-        reply.status(400).type('text/html; charset=utf-8').send(renderInviteUnavailableHtml(null));
+        reply
+          .header('Referrer-Policy', 'no-referrer')
+          .status(400)
+          .type('text/html; charset=utf-8')
+          .send(renderInviteUnavailableHtml(null));
+        return;
+      }
+
+      try {
+        const invite = await getTeamInviteLandingData(
+          {
+            token,
+            config: request.config,
+            configUrl: request.configUrl,
+          },
+          { prisma: request.adminDb },
+        );
+
+        const acceptFields: Record<string, string> = { token };
+        if (redirect_url) acceptFields.redirect_url = redirect_url;
+
+        reply
+          .status(200)
+          .type('text/html; charset=utf-8')
+          .send(
+            renderInviteHtml({
+              title: `Join ${invite.teamName}`,
+              body: describeInvitation({
+                inviterName: invite.invitedByName,
+                teamName: invite.teamName,
+                organisationName: invite.organisationName,
+                productName: resolveProductBrandName(request.config),
+              }),
+              acceptForm: {
+                action: buildConfigAction('/auth/email/link', request.configUrl),
+                fields: acceptFields,
+                label: 'Accept invitation',
+              },
+              declineForm: {
+                action: buildConfigAction('/auth/email/team-invite/decline', request.configUrl),
+                fields: { token },
+                label: 'Decline',
+              },
+            }),
+          );
+      } catch (err) {
+        reply
+          .header('Referrer-Policy', 'no-referrer')
+          .status(400)
+          .type('text/html; charset=utf-8')
+          .send(renderInviteUnavailableHtml(err));
+      }
+    },
+  );
+
+  // Read-only confirmation page so email link scanners and prefetchers issuing GET
+  // requests cannot accidentally decline or burn the one-time invitation token.
+  app.get(
+    '/auth/email/team-invite/decline',
+    {
+      preHandler: [tokenConsumeRateLimiter, configVerifier],
+    },
+    async (request, reply) => {
+      reply
+        .header('Cache-Control', 'no-store, no-cache')
+        .header('Pragma', 'no-cache')
+        .header('Referrer-Policy', 'strict-origin');
+      const { token } = QuerySchema.parse(request.query);
+
+      if (!request.config || !request.configUrl) {
+        reply
+          .header('Referrer-Policy', 'no-referrer')
+          .status(400)
+          .type('text/html; charset=utf-8')
+          .send(renderInviteUnavailableHtml(null));
         return;
       }
 
@@ -55,41 +138,37 @@ export function registerAuthEmailTeamInviteRoute(app: FastifyInstance): void {
           .type('text/html; charset=utf-8')
           .send(
             renderInviteHtml({
-              title: `Join ${invite.teamName}`,
-              body: describeInvitation({
-                inviterName: invite.invitedByName,
-                teamName: invite.teamName,
-                organisationName: invite.organisationName,
-                productName: resolveProductBrandName(request.config),
-              }),
-              acceptUrl: buildAcceptUrl({
-                token,
-                configUrl: request.configUrl,
-                redirectUrl: redirect_url,
-              }),
-              declineUrl: buildDeclineUrl({
-                token,
-                configUrl: request.configUrl,
-              }),
+              title: `Decline invitation to ${invite.teamName}?`,
+              body:
+                `Confirm that you want to decline the invitation to join ${describeInviteDestination(invite.teamName, invite.organisationName)}.`,
+              declineForm: {
+                action: buildConfigAction('/auth/email/team-invite/decline', request.configUrl),
+                fields: { token },
+                label: 'Confirm decline',
+              },
             }),
           );
       } catch (err) {
-        reply.status(400).type('text/html; charset=utf-8').send(renderInviteUnavailableHtml(err));
+        reply
+          .header('Referrer-Policy', 'no-referrer')
+          .status(400)
+          .type('text/html; charset=utf-8')
+          .send(renderInviteUnavailableHtml(err));
       }
     },
   );
 
-  app.get(
+  app.post(
     '/auth/email/team-invite/decline',
     {
-      preHandler: [tokenConsumeRateLimiter, configVerifier],
+      preHandler: [requireSameOriginBrowserRequest, tokenConsumeRateLimiter, configVerifier],
     },
     async (request, reply) => {
       reply
         .header('Cache-Control', 'no-store, no-cache')
         .header('Pragma', 'no-cache')
         .header('Referrer-Policy', 'no-referrer');
-      const { token } = QuerySchema.parse(request.query);
+      const { token } = DeclineBodySchema.parse(request.body);
 
       if (!request.config || !request.configUrl) {
         reply.status(400).type('text/html; charset=utf-8').send(renderInviteUnavailableHtml(null));
@@ -124,23 +203,8 @@ export function registerAuthEmailTeamInviteRoute(app: FastifyInstance): void {
   );
 }
 
-function buildAcceptUrl(params: {
-  token: string;
-  configUrl: string;
-  redirectUrl?: string;
-}): string {
+function buildConfigAction(pathname: string, configUrl: string): string {
   const query = new URLSearchParams();
-  query.set('token', params.token);
-  query.set('config_url', params.configUrl);
-  if (params.redirectUrl) {
-    query.set('redirect_url', params.redirectUrl);
-  }
-  return `/auth/email/link?${query.toString()}`;
-}
-
-function buildDeclineUrl(params: { token: string; configUrl: string }): string {
-  const query = new URLSearchParams();
-  query.set('token', params.token);
-  query.set('config_url', params.configUrl);
-  return `/auth/email/team-invite/decline?${query.toString()}`;
+  query.set('config_url', configUrl);
+  return `${pathname}?${query.toString()}`;
 }

@@ -20,6 +20,15 @@ describe('parsePopupQueryParams', () => {
 
     expect(parsed.signingToken).toBe('opaque-capability');
     expect(parsed.scope).toBe('openid profile');
+
+    const fromFragment = parsePopupQueryParams(
+      '?flow=signatures&scope=openid%20profile',
+      '#signing_token=fragment-capability',
+    );
+    expect(fromFragment.signingToken).toBe('fragment-capability');
+    expect(
+      parsePopupQueryParams('?scope=openid', '#signing_token=unscoped-fragment').signingToken,
+    ).toBeNull();
   });
 
   it('parses the inviter-given name as it arrived, and ignores a blank one', () => {

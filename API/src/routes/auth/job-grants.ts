@@ -9,7 +9,10 @@ import {
   revokeSalesResearchJobGrant,
 } from '../../services/sales-research-job-grant.service.js';
 import { AppError } from '../../utils/errors.js';
-import { confidentialJobGrantRateLimiter } from './rate-limit-keys.js';
+import {
+  backendConfigIngressRateLimiter,
+  confidentialJobGrantRateLimiter,
+} from './rate-limit-keys.js';
 
 const Uuid = z.string().uuid();
 const JobId = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._:-]{0,159}$/u);
@@ -38,7 +41,13 @@ function grantHandle(request: FastifyRequest): string {
 }
 
 export function registerSalesResearchJobGrantRoutes(app: FastifyInstance): void {
-  const preHandler = [configVerifier, requireDomainHashAuth, confidentialJobGrantRateLimiter];
+  const preHandler = [
+    backendConfigIngressRateLimiter,
+    requireDomainHashAuth,
+    configVerifier,
+    requireDomainHashAuth,
+    confidentialJobGrantRateLimiter,
+  ];
 
   app.post('/auth/job-grants', { preHandler }, async (request, reply) => {
     const body = IssueBody.parse(request.body);

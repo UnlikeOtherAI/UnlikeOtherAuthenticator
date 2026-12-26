@@ -84,6 +84,24 @@ function assertClientHash(value: string): string {
   return token;
 }
 
+/** Fast pre-config gate: confirms the bearer matches some active domain secret before outbound config fetch. */
+export async function hasActiveDomainAuthToken(
+  token: string,
+  deps?: { prisma?: DomainSecretPrisma },
+): Promise<boolean> {
+  const normalized = assertClientHash(token);
+  const digest = digestDomainClientHash(normalized);
+  const match = await prismaClient(deps).clientDomainSecret.findFirst({
+    where: {
+      secretDigest: digest,
+      active: true,
+      domain: { status: 'active' },
+    },
+    select: { id: true },
+  });
+  return Boolean(match);
+}
+
 function secureEqualHex(a: string, b: string): boolean {
   if (a.length !== b.length) return false;
   const aBytes = Buffer.from(a, 'hex');

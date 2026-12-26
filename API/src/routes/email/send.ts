@@ -2,6 +2,7 @@ import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 
 import { configJwtHeaderVerifier } from '../../middleware/config-jwt-header-verifier.js';
+import { requireDomainHashAuth } from '../../middleware/domain-hash-auth.js';
 import { emailSendRateLimiter } from '../auth/rate-limit-keys.js';
 import { requireSendableDomainEmailConfig } from '../../services/domain-email-config.service.js';
 import { sendRawEmail } from '../../services/email.service.js';
@@ -24,7 +25,12 @@ export function registerEmailSendRoute(app: FastifyInstance): void {
       // Inline HTML emails can legitimately exceed the global 64 KiB body cap;
       // raise just this route's limit to 256 KiB.
       bodyLimit: 256 * 1024,
-      preHandler: [configJwtHeaderVerifier, emailSendRateLimiter],
+      preHandler: [
+        requireDomainHashAuth,
+        configJwtHeaderVerifier,
+        requireDomainHashAuth,
+        emailSendRateLimiter,
+      ],
       schema: {
         response: {
           202: {

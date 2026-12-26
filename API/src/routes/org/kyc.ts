@@ -14,6 +14,7 @@ import {
   refreshStripeKycSession,
 } from '../../services/kyc-verification.service.js';
 import { assertTenantEffectAuthority } from '../../services/tenant-effect-authority.service.js';
+import { GUEST_ROLE } from '../../services/role-grants.js';
 import { AppError } from '../../utils/errors.js';
 import { assertVerifiedDomainMatchesQuery, normalizeDomain } from './domain-context.js';
 
@@ -42,10 +43,7 @@ const kycWriteRateLimit = createRateLimiter({
   windowMs: 5 * 60 * 1000,
 });
 
-async function resolveVerifiedOrgSubject(request: FastifyRequest): Promise<{
-  userId: string;
-  domain: string;
-}> {
+async function resolveVerifiedOrgSubjectHook(request: FastifyRequest): Promise<void> {
   const rawQuery = request.query as Record<string, unknown>;
   const { domain } = BaseQuerySchema.parse({
     domain: rawQuery.domain,
@@ -57,17 +55,38 @@ async function resolveVerifiedOrgSubject(request: FastifyRequest): Promise<{
   if (normalizeDomain(claims.domain) !== normalizedDomain) {
     throw new AppError('FORBIDDEN', 403, 'ACCESS_TOKEN_DOMAIN_MISMATCH');
   }
+  const requestedOrgId =
+    typeof rawQuery.org_id === 'string' && rawQuery.org_id.trim() ? rawQuery.org_id.trim() : null;
+  if (requestedOrgId) {
+    if (!claims.org || claims.org.org_id !== requestedOrgId || claims.org.org_role === GUEST_ROLE) {
+      throw new AppError('FORBIDDEN', 403, 'ACCESS_DENIED');
+    }
+  }
   request.accessTokenClaims = claims;
-  setTenantContextFromRequest(request, { orgId: claims.org?.org_id ?? null, userId: claims.userId });
-  return { userId: claims.userId, domain: normalizedDomain };
+  setTenantContextFromRequest(request, {
+    orgId: requestedOrgId ?? claims.org?.org_id ?? null,
+    userId: claims.userId,
+  });
+}
+
+function requireVerifiedKycSubject(request: FastifyRequest): { userId: string; domain: string } {
+  const userId = request.accessTokenClaims?.userId;
+  const domain = request.config?.domain ? normalizeDomain(request.config.domain) : null;
+  if (!userId || !domain) throw new AppError('UNAUTHORIZED', 401, 'MISSING_ACCESS_TOKEN');
+  return { userId, domain };
 }
 
 export function registerOrgKycRoutes(app: FastifyInstance): void {
-  const preHandler = [requireDomainHashAuthForDomainQuery, configVerifier, requireOrgFeaturesEnabled];
+  const preHandler = [
+    requireDomainHashAuthForDomainQuery,
+    configVerifier,
+    requireOrgFeaturesEnabled,
+    resolveVerifiedOrgSubjectHook,
+  ];
 
   app.get('/org/kyc/status', { preHandler }, async (request, reply) => {
     const query = StatusQuerySchema.parse(request.query);
-    const { userId } = await resolveVerifiedOrgSubject(request);
+    const { userId } = requireVerifiedKycSubject(request);
     const userIds = query.user_ids
       ? query.user_ids
           .split(',')
@@ -98,7 +117,7 @@ export function registerOrgKycRoutes(app: FastifyInstance): void {
   });
 
   app.post('/org/kyc/sessions', { preHandler: [...preHandler, kycWriteRateLimit] }, async (request, reply) => {
-    const { userId, domain } = await resolveVerifiedOrgSubject(request);
+    const { userId, domain } = requireVerifiedKycSubject(request);
     const body = CreateSessionBodySchema.parse(request.body);
 
     const session = await runWithRequestAdminTransaction(request, async (prisma) => {
@@ -116,7 +135,7 @@ export function registerOrgKycRoutes(app: FastifyInstance): void {
   });
 
   app.post('/org/kyc/refresh', { preHandler: [...preHandler, kycWriteRateLimit] }, async (request, reply) => {
-    const { userId } = await resolveVerifiedOrgSubject(request);
+    const { userId } = requireVerifiedKycSubject(request);
 
     const self = await runWithRequestAdminTransaction(request, async (prisma) => {
       if (request.tenantContext) {

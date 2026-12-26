@@ -55,17 +55,48 @@ describe('SignedInPage handoff target validation', () => {
     expect(html).toContain('<button');
   });
 
-  it('blocks dangerous browser URL schemes from launching or rendering a button', () => {
+  it('blocks dangerous and web URL schemes from launching or rendering a button', () => {
     for (const blocked of [
+      'http://evil.example/phish',
+      'https://evil.example/phish',
       'javascript:alert(1)',
       'JAVASCRIPT:alert(1)',
       'data:text/html,<script>alert(1)</script>',
       'vbscript:msgbox(1)',
       'blob:https://example.com/123',
       'file:///etc/passwd',
+      'intent://evil.example/#Intent;scheme=https;S.browser_fallback_url=https://evil.example;end',
+      'microsoft-edge:https://evil.example',
+      'ftp://evil.example/file',
     ]) {
       const html = renderSignedIn(blocked);
       expect(html).not.toContain('<button');
+    }
+  });
+
+  it('ignores percent-encoded handoff%5ftarget from browser window.location.search', () => {
+    const previousWindow = (globalThis as { window?: unknown }).window;
+    (globalThis as { window?: unknown }).window = {
+      location: {
+        search: '?config_url=https%3A%2F%2Fclient.example.com%2Fcfg&handoff%5ftarget=kelpie%3A%2F%2Fauth%2Fcallback',
+        pathname: '/auth',
+        hash: '',
+      },
+    };
+    try {
+      const html = renderToString(
+        <ThemeProvider config={TEST_CONFIG} configUrl="">
+          <I18nProvider config={TEST_CONFIG} configUrl="">
+            <PopupProvider configUrl="" config={TEST_CONFIG}>
+              <SignedInPage />
+            </PopupProvider>
+          </I18nProvider>
+        </ThemeProvider>,
+      );
+      expect(html).not.toContain('<button');
+    } finally {
+      if (previousWindow === undefined) Reflect.deleteProperty(globalThis, 'window');
+      else (globalThis as { window?: unknown }).window = previousWindow;
     }
   });
 
@@ -73,6 +104,32 @@ describe('SignedInPage handoff target validation', () => {
     for (const invalid of ['/relative/path', '#hash-only', 'not a url']) {
       const html = renderSignedIn(invalid);
       expect(html).not.toContain('<button');
+    }
+  });
+
+  it('ignores handoff_target from browser window.location.search when initialSearch is omitted', () => {
+    const previousWindow = (globalThis as { window?: unknown }).window;
+    (globalThis as { window?: unknown }).window = {
+      location: {
+        search: '?config_url=https%3A%2F%2Fclient.example.com%2Fcfg&handoff_target=kelpie%3A%2F%2Fauth%2Fcallback',
+        pathname: '/auth',
+        hash: '',
+      },
+    };
+    try {
+      const html = renderToString(
+        <ThemeProvider config={TEST_CONFIG} configUrl="">
+          <I18nProvider config={TEST_CONFIG} configUrl="">
+            <PopupProvider configUrl="" config={TEST_CONFIG}>
+              <SignedInPage />
+            </PopupProvider>
+          </I18nProvider>
+        </ThemeProvider>,
+      );
+      expect(html).not.toContain('<button');
+    } finally {
+      if (previousWindow === undefined) Reflect.deleteProperty(globalThis, 'window');
+      else (globalThis as { window?: unknown }).window = previousWindow;
     }
   });
 });

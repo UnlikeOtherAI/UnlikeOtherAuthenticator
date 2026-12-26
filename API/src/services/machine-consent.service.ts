@@ -5,6 +5,7 @@ import { machineCanonicalJson, machineCredential, machineHash, machineRefused } 
 import { assertMachineBinding, currentMachineAuthorization, lockMachine, machineClock, type MachineDb } from './machine-authority.service.js';
 import type { machineBrowser } from './machine-browser.service.js';
 import { assertNotBannedAtLogin } from './ban-policy.service.js';
+import { assertEmailDomainAllowedForLogin } from './login-domain-policy.service.js';
 
 type Browser = Awaited<ReturnType<typeof machineBrowser>>;
 export async function machineConsentView(session: Browser, tx: MachineDb) {
@@ -44,7 +45,14 @@ export async function approveMachineConsent(session: Browser, approved: boolean,
     await tx.machineAuthorizationRequest.update({ where: { id: request.id }, data: { deniedAt: now } });
     return { ok: true, version: 1, enrollment_id: null };
   }
-  await assertNotBannedAtLogin({ userId: session.subject, domain: session.clientDomain, ip: null }, { prisma: tx });
+  await assertEmailDomainAllowedForLogin(
+    { userId: session.subject, domain: session.clientDomain, orgId: session.orgId, teamId: session.teamId },
+    { prisma: tx },
+  );
+  await assertNotBannedAtLogin(
+    { userId: session.subject, domain: session.clientDomain, orgId: session.orgId, teamId: session.teamId, ip: null },
+    { prisma: tx },
+  );
   const evidence = await requireAuthenticationEvidence({ id: session.evidenceId, userId: session.subject,
     clientDomain: session.clientDomain, credentialEpoch: session.credentialEpoch, allowConsumed: true }, tx);
   const policy = await tx.orgSsoPolicy.findUnique({ where: { clientDomain_orgId: {

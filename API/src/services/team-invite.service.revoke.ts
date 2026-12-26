@@ -92,6 +92,9 @@ export async function revokeTeamInvite(
     teamId: params.teamId,
   });
 
+  if (typeof (prisma as { $queryRaw?: unknown }).$queryRaw === 'function') {
+    await prisma.$queryRaw`SELECT id FROM team_invites WHERE id = ${params.inviteId} AND org_id = ${org.id} AND team_id = ${team.id} FOR UPDATE`;
+  }
   const invite = await prisma.teamInvite.findFirst({
     where: { id: params.inviteId, orgId: org.id, teamId: team.id, identityErasedAt: null },
     select: TEAM_INVITE_SELECT,
@@ -124,11 +127,33 @@ export async function revokeTeamInvite(
     return { ok: true };
   }
 
-  await prisma.teamInvite.update({
-    where: { id: invite.id },
-    data: { revokedAt: now, revokedReason: 'REVOKED' },
-    select: { id: true },
-  });
+  if (typeof (prisma.teamInvite as { updateMany?: unknown }).updateMany === 'function') {
+    const updated = await prisma.teamInvite.updateMany({
+      where: {
+        id: invite.id,
+        acceptedAt: null,
+        declinedAt: null,
+        revokedAt: null,
+      },
+      data: { revokedAt: now, revokedReason: 'REVOKED' },
+    });
+    if (updated.count !== 1) {
+      const latest = await prisma.teamInvite.findFirst({
+        where: { id: invite.id, orgId: org.id, teamId: team.id },
+        select: { acceptedAt: true },
+      });
+      if (latest?.acceptedAt) {
+        throw new AppError('BAD_REQUEST', 409, 'INVITATION_ALREADY_ACCEPTED');
+      }
+      return { ok: true };
+    }
+  } else {
+    await prisma.teamInvite.update({
+      where: { id: invite.id },
+      data: { revokedAt: now, revokedReason: 'REVOKED' },
+      select: { id: true },
+    });
+  }
   // Consume any still-outstanding emailed tokens too (mirrors declineTeamInviteByToken); the
   // acceptance paths already refuse on `revokedAt`, so this is defence in depth, not the gate.
   await prisma.verificationToken.updateMany({

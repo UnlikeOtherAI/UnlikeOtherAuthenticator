@@ -5,6 +5,11 @@ import { getAdminPrisma } from '../db/prisma.js';
 import { AppError } from '../utils/errors.js';
 import { formatSelfKycStatus, type SelfKycStatus } from './kyc-verification.service.js';
 import { writeOrgAuditLog } from './org-audit-log.service.js';
+import {
+  configRoleHoldsCapability,
+  GUEST_ROLE,
+  type RoleGrantsConfig,
+} from './role-grants.js';
 
 export type OrgContractSection = {
   id: string;
@@ -40,6 +45,7 @@ export type OrgContractStatusResponse = {
   document: OrgContractDocument;
   agreement: OrgContractAgreement;
   viewer_kyc: SelfKycStatus;
+  viewer_can_sign: boolean;
 };
 
 const DEEPTEST_CONTRACT_SECTIONS: readonly OrgContractSection[] = [
@@ -126,7 +132,20 @@ type ContractDb = Pick<
   | 'organisationContractSignature'
   | 'organisationContractSignRequest'
   | 'orgAuditLog'
->;
+> & {
+  $transaction?: PrismaClient['$transaction'];
+  $queryRaw?: PrismaClient['$queryRaw'];
+};
+
+async function runContractWriteTransaction<T>(
+  prisma: ContractDb,
+  fn: (tx: ContractDb) => Promise<T>,
+): Promise<T> {
+  if (typeof prisma.$transaction === 'function') {
+    return prisma.$transaction((tx) => fn(tx as unknown as ContractDb));
+  }
+  return fn(prisma);
+}
 
 async function requireActiveOrgMembership(
   prisma: ContractDb,
@@ -134,25 +153,38 @@ async function requireActiveOrgMembership(
   userId: string,
 ): Promise<{ orgName: string; role: string }> {
   const [org, membership] = await Promise.all([
-    prisma.organisation.findUnique({ where: { id: orgId }, select: { id: true, name: true } }),
+    prisma.organisation.findUnique({
+      where: { id: orgId },
+      select: { id: true, name: true, lifecycleStatus: true },
+    }),
     prisma.orgMember.findUnique({
       where: { orgId_userId: { orgId, userId } },
       select: { status: true, role: true },
     }),
   ]);
-  if (!org || !membership || membership.status !== 'ACTIVE') {
+  if (
+    !org ||
+    org.lifecycleStatus !== 'ACTIVE' ||
+    !membership ||
+    membership.status !== 'ACTIVE' ||
+    membership.role === GUEST_ROLE
+  ) {
     throw new AppError('FORBIDDEN', 403, 'ACCESS_DENIED');
   }
   return { orgName: org.name, role: membership.role };
 }
 
+function canSignOrgContract(config: RoleGrantsConfig | undefined, orgRole: string): boolean {
+  return configRoleHoldsCapability(config ?? {}, 'org', orgRole, 'organisation.manage');
+}
+
 export async function getOrgContractStatus(
-  params: { orgId: string; contractKey: string; callerUserId: string },
+  params: { orgId: string; contractKey: string; callerUserId: string; config?: RoleGrantsConfig },
   deps?: { prisma?: ContractDb },
 ): Promise<OrgContractStatusResponse> {
   const prisma = deps?.prisma ?? getAdminPrisma();
   const document = getPublishedOrgContractDocument(params.contractKey);
-  const { orgName } = await requireActiveOrgMembership(prisma, params.orgId, params.callerUserId);
+  const { orgName, role } = await requireActiveOrgMembership(prisma, params.orgId, params.callerUserId);
 
   const [callerUser, callerKyc, activeSignature, latestRequest] = await Promise.all([
     prisma.user.findUnique({ where: { id: params.callerUserId }, select: { name: true } }),
@@ -209,6 +241,7 @@ export async function getOrgContractStatus(
     document,
     agreement,
     viewer_kyc: formatSelfKycStatus(params.callerUserId, callerKyc, callerUser?.name),
+    viewer_can_sign: canSignOrgContract(params.config, role),
   };
 }
 
@@ -221,6 +254,7 @@ export async function signOrgContract(
     contractVersion: string;
     authorityDeclared: boolean;
     scopeDeclared: boolean;
+    config?: RoleGrantsConfig;
   },
   deps?: { prisma?: ContractDb },
 ): Promise<OrgContractStatusResponse> {
@@ -232,70 +266,83 @@ export async function signOrgContract(
   if (!params.authorityDeclared || !params.scopeDeclared) {
     throw new AppError('BAD_REQUEST', 400, 'VALIDATION_ERROR');
   }
-  await requireActiveOrgMembership(prisma, params.orgId, params.callerUserId);
+  return runContractWriteTransaction(prisma, async (tx) => {
+    if (typeof tx.$queryRaw === 'function') {
+      await tx.$queryRaw`SELECT id FROM organisations WHERE id = ${params.orgId} FOR UPDATE`;
+    }
+    const { role } = await requireActiveOrgMembership(tx, params.orgId, params.callerUserId);
+    if (!canSignOrgContract(params.config, role)) {
+      throw new AppError('FORBIDDEN', 403, 'ACCESS_DENIED');
+    }
 
-  const kyc = await prisma.userIdentityVerification.findUnique({
-    where: { userId: params.callerUserId },
-  });
-  if (!kyc || kyc.status !== 'verified' || !kyc.verifiedAt) {
-    throw new AppError('FORBIDDEN', 403, 'KYC_REQUIRED');
-  }
+    const kyc = await tx.userIdentityVerification.findUnique({
+      where: { userId: params.callerUserId },
+    });
+    if (!kyc || kyc.status !== 'verified' || !kyc.verifiedAt) {
+      throw new AppError('FORBIDDEN', 403, 'KYC_REQUIRED');
+    }
 
-  const existing = await prisma.organisationContractSignature.findFirst({
-    where: {
-      orgId: params.orgId,
-      contractKey: params.contractKey,
-      contractVersion: document.version,
-      revokedAt: null,
-    },
-    select: { id: true },
-  });
-  if (existing) {
-    throw new AppError('BAD_REQUEST', 409, 'CONTRACT_ALREADY_SIGNED');
-  }
-
-  const verificationReference = `UOA-DT-${crypto.randomBytes(12).toString('hex').toUpperCase()}`;
-  const created = await prisma.organisationContractSignature.create({
-    data: {
-      orgId: params.orgId,
-      contractKey: params.contractKey,
-      contractVersion: document.version,
-      documentSha256: document.sha256,
-      signedByUserId: params.callerUserId,
-      signerRole: params.signerRole.trim(),
-      authorityDeclared: true,
-      scopeDeclared: true,
-      signerVerifiedAt: kyc.verifiedAt,
-      verificationReference,
-    },
-  });
-
-  await prisma.organisationContractSignRequest.updateMany({
-    where: { orgId: params.orgId, contractKey: params.contractKey, resolvedAt: null },
-    data: { resolvedAt: new Date() },
-  });
-
-  await writeOrgAuditLog(
-    {
-      orgId: params.orgId,
-      action: 'org_contract.signed',
-      targetType: 'org_contract',
-      targetId: created.id,
-      actorUserId: params.callerUserId,
-      metadata: {
+    const existing = await tx.organisationContractSignature.findFirst({
+      where: {
+        orgId: params.orgId,
         contractKey: params.contractKey,
         contractVersion: document.version,
-        signerRole: created.signerRole,
+        revokedAt: null,
+      },
+      select: { id: true },
+    });
+    if (existing) {
+      throw new AppError('BAD_REQUEST', 409, 'CONTRACT_ALREADY_SIGNED');
+    }
+
+    const verificationReference = `UOA-DT-${crypto.randomBytes(12).toString('hex').toUpperCase()}`;
+    const created = await tx.organisationContractSignature.create({
+      data: {
+        orgId: params.orgId,
+        contractKey: params.contractKey,
+        contractVersion: document.version,
+        documentSha256: document.sha256,
+        signedByUserId: params.callerUserId,
+        signerRole: params.signerRole.trim(),
+        authorityDeclared: true,
+        scopeDeclared: true,
+        signerVerifiedAt: kyc.verifiedAt,
         verificationReference,
       },
-    },
-    { prisma },
-  );
+    });
 
-  return getOrgContractStatus(
-    { orgId: params.orgId, contractKey: params.contractKey, callerUserId: params.callerUserId },
-    { prisma },
-  );
+    await tx.organisationContractSignRequest.updateMany({
+      where: { orgId: params.orgId, contractKey: params.contractKey, resolvedAt: null },
+      data: { resolvedAt: new Date() },
+    });
+
+    await writeOrgAuditLog(
+      {
+        orgId: params.orgId,
+        action: 'org_contract.signed',
+        targetType: 'org_contract',
+        targetId: created.id,
+        actorUserId: params.callerUserId,
+        metadata: {
+          contractKey: params.contractKey,
+          contractVersion: document.version,
+          signerRole: created.signerRole,
+          verificationReference,
+        },
+      },
+      { prisma: tx },
+    );
+
+    return getOrgContractStatus(
+      {
+        orgId: params.orgId,
+        contractKey: params.contractKey,
+        callerUserId: params.callerUserId,
+        config: params.config,
+      },
+      { prisma: tx },
+    );
+  });
 }
 
 export async function askOrgContractSigner(
@@ -304,60 +351,74 @@ export async function askOrgContractSigner(
     contractKey: string;
     callerUserId: string;
     targetUserId: string;
+    config?: RoleGrantsConfig;
   },
   deps?: { prisma?: ContractDb },
 ): Promise<OrgContractStatusResponse> {
   const prisma = deps?.prisma ?? getAdminPrisma();
   const document = getPublishedOrgContractDocument(params.contractKey);
-  await requireActiveOrgMembership(prisma, params.orgId, params.callerUserId);
+  return runContractWriteTransaction(prisma, async (tx) => {
+    if (typeof tx.$queryRaw === 'function') {
+      await tx.$queryRaw`SELECT id FROM organisations WHERE id = ${params.orgId} FOR UPDATE`;
+    }
+    await requireActiveOrgMembership(tx, params.orgId, params.callerUserId);
 
-  const targetMembership = await prisma.orgMember.findUnique({
-    where: { orgId_userId: { orgId: params.orgId, userId: params.targetUserId } },
-    select: { status: true },
-  });
-  if (!targetMembership || targetMembership.status !== 'ACTIVE') {
-    throw new AppError('NOT_FOUND', 404, 'USER_NOT_FOUND');
-  }
+    const targetMembership = await tx.orgMember.findUnique({
+      where: { orgId_userId: { orgId: params.orgId, userId: params.targetUserId } },
+      select: { status: true, role: true },
+    });
+    if (!targetMembership || targetMembership.status !== 'ACTIVE' || targetMembership.role === GUEST_ROLE) {
+      throw new AppError('NOT_FOUND', 404, 'USER_NOT_FOUND');
+    }
+    if (!canSignOrgContract(params.config, targetMembership.role)) {
+      throw new AppError('FORBIDDEN', 403, 'ACCESS_DENIED');
+    }
 
-  const existing = await prisma.organisationContractSignature.findFirst({
-    where: {
-      orgId: params.orgId,
-      contractKey: params.contractKey,
-      contractVersion: document.version,
-      revokedAt: null,
-    },
-    select: { id: true },
-  });
-  if (existing) {
-    throw new AppError('BAD_REQUEST', 409, 'CONTRACT_ALREADY_SIGNED');
-  }
-
-  const req = await prisma.organisationContractSignRequest.create({
-    data: {
-      orgId: params.orgId,
-      contractKey: params.contractKey,
-      requestedByUserId: params.callerUserId,
-      requestedToUserId: params.targetUserId,
-    },
-  });
-
-  await writeOrgAuditLog(
-    {
-      orgId: params.orgId,
-      action: 'org_contract.sign_requested',
-      targetType: 'org_contract',
-      targetId: req.id,
-      actorUserId: params.callerUserId,
-      metadata: {
+    const existing = await tx.organisationContractSignature.findFirst({
+      where: {
+        orgId: params.orgId,
         contractKey: params.contractKey,
+        contractVersion: document.version,
+        revokedAt: null,
+      },
+      select: { id: true },
+    });
+    if (existing) {
+      throw new AppError('BAD_REQUEST', 409, 'CONTRACT_ALREADY_SIGNED');
+    }
+
+    const req = await tx.organisationContractSignRequest.create({
+      data: {
+        orgId: params.orgId,
+        contractKey: params.contractKey,
+        requestedByUserId: params.callerUserId,
         requestedToUserId: params.targetUserId,
       },
-    },
-    { prisma },
-  );
+    });
 
-  return getOrgContractStatus(
-    { orgId: params.orgId, contractKey: params.contractKey, callerUserId: params.callerUserId },
-    { prisma },
-  );
+    await writeOrgAuditLog(
+      {
+        orgId: params.orgId,
+        action: 'org_contract.sign_requested',
+        targetType: 'org_contract',
+        targetId: req.id,
+        actorUserId: params.callerUserId,
+        metadata: {
+          contractKey: params.contractKey,
+          requestedToUserId: params.targetUserId,
+        },
+      },
+      { prisma: tx },
+    );
+
+    return getOrgContractStatus(
+      {
+        orgId: params.orgId,
+        contractKey: params.contractKey,
+        callerUserId: params.callerUserId,
+        config: params.config,
+      },
+      { prisma: tx },
+    );
+  });
 }

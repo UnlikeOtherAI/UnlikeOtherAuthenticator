@@ -21,24 +21,27 @@ type AgreementFormValues = z.infer<typeof AgreementSchema>;
 export function AgreementDialog({
   initial,
   isOpen,
+  enforced = false,
   onClose,
   onSave,
 }: {
   initial: DomainAgreement | null;
   isOpen: boolean;
+  enforced?: boolean;
   onClose: () => void;
   onSave: (input: AgreementInput) => Promise<void>;
 }) {
+  const lockedOptional = !initial && enforced;
   const [serverError, setServerError] = useState(false);
   const form = useForm<AgreementFormValues>({
     resolver: zodResolver(AgreementSchema),
-    defaultValues: agreementDefaults(initial),
+    defaultValues: agreementDefaults(initial, enforced),
   });
 
   useEffect(() => {
-    form.reset(agreementDefaults(initial));
+    form.reset(agreementDefaults(initial, enforced));
     setServerError(false);
-  }, [form, initial, isOpen]);
+  }, [enforced, form, initial, isOpen]);
 
   async function submit(values: AgreementFormValues) {
     setServerError(false);
@@ -80,11 +83,15 @@ export function AgreementDialog({
           <TextField {...form.register('displayOrder', { valueAsNumber: true })} min={0} max={100000} type="number" />
         </FieldShell>
         <label className="flex items-start gap-2 text-sm text-gray-700">
-          <input {...form.register('requiredForAccess')} className="mt-0.5 h-4 w-4 rounded-sm border-gray-300" disabled={Boolean(initial)} type="checkbox" />
+          <input {...form.register('requiredForAccess')} className="mt-0.5 h-4 w-4 rounded-sm border-gray-300" disabled={Boolean(initial) || lockedOptional} type="checkbox" />
           <span>
             <span className="font-medium">Required for access</span>
             <span className="block text-xs text-gray-400">
-              {initial ? 'Change this separately from the agreement card so the access impact is confirmed.' : 'Users must sign the active published version before authorization.'}
+              {initial
+                ? 'Change this separately from the agreement card so the access impact is confirmed.'
+                : lockedOptional
+                  ? 'Enforcement is enabled on this domain. New agreements start optional; upload and publish a version first, then mark it required from the agreement card.'
+                  : 'Users must sign the active published version before authorization.'}
             </span>
           </span>
         </label>
@@ -309,12 +316,12 @@ export function RevokeSignatureDialog({
   );
 }
 
-function agreementDefaults(initial: DomainAgreement | null): AgreementFormValues {
+function agreementDefaults(initial: DomainAgreement | null, enforced = false): AgreementFormValues {
   return {
     title: initial?.title ?? '',
     description: initial?.description ?? '',
     displayOrder: initial?.display_order ?? 0,
-    requiredForAccess: initial?.required_for_access ?? true,
+    requiredForAccess: initial ? initial.required_for_access : !enforced,
   };
 }
 

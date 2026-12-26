@@ -24,7 +24,7 @@ export function parseHttpsUrl(value: string): URL {
     throw new AppError('BAD_REQUEST', 400);
   }
 
-  if (url.protocol !== 'https:') {
+  if (url.protocol !== 'https:' || url.username || url.password) {
     throw new AppError('BAD_REQUEST', 400);
   }
 
@@ -145,15 +145,34 @@ function isBlockedIpv6(address: string): boolean {
 
   if (isNat64WellKnownPrefix(hextets) || isNat64LocalUsePrefix(hextets)) return true;
 
-  const isUnspecified = hextets.every((hextet) => hextet === 0);
-  const isLoopback =
-    hextets.slice(0, 7).every((hextet) => hextet === 0) && hextets[7] === 1;
+  // Deprecated IPv4-compatible ::/96 (covers ::, ::1, and ::a.b.c.d)
+  const isIpv4CompatibleOrLow = hextets.slice(0, 6).every((hextet) => hextet === 0);
+  // IPv4-translated ::ffff:0:0:0/96 (RFC 2765)
+  const isIpv4Translated =
+    hextets.slice(0, 4).every((hextet) => hextet === 0) &&
+    hextets[4] === 0xffff &&
+    hextets[5] === 0;
+  // Discard-only 100::/64 (RFC 6666)
+  const isDiscardOnly =
+    hextets[0] === 0x0100 && hextets[1] === 0 && hextets[2] === 0 && hextets[3] === 0;
+  // Teredo 2001::/32 (RFC 4380), Benchmarking 2001:2::/48 (RFC 5180), Documentation 2001:db8::/32
+  const isSpecial2001 =
+    hextets[0] === 0x2001 &&
+    (hextets[1] === 0x0000 ||
+      hextets[1] === 0x0db8 ||
+      (hextets[1] === 0x0002 && hextets[2] === 0x0000));
+  // 6to4 2002::/16 (RFC 3056)
+  const is6to4 = hextets[0] === 0x2002;
   const firstHextet = hextets[0];
 
   return (
-    isUnspecified ||
-    isLoopback ||
+    isIpv4CompatibleOrLow ||
+    isIpv4Translated ||
+    isDiscardOnly ||
+    isSpecial2001 ||
+    is6to4 ||
     (firstHextet & 0xffc0) === 0xfe80 ||
+    (firstHextet & 0xffc0) === 0xfec0 ||
     (firstHextet & 0xfe00) === 0xfc00 ||
     firstHextet >= 0xff00
   );

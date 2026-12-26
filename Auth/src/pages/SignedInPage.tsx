@@ -11,7 +11,31 @@ import { useTranslation } from '../i18n/use-translation.js';
  * (which hands off to the OS app without unloading this tab) and tell the user they can close
  * the window, with a manual button as a fallback for browsers that suppress the auto-launch.
  */
-const BLOCKED_HANDOFF_SCHEMES = new Set(['javascript:', 'data:', 'vbscript:', 'blob:', 'file:']);
+const BLOCKED_HANDOFF_SCHEMES = new Set([
+  'http:',
+  'https:',
+  'javascript:',
+  'data:',
+  'vbscript:',
+  'blob:',
+  'file:',
+  'intent:',
+  'microsoft-edge:',
+  'googlechrome:',
+  'firefox:',
+  'opera:',
+  'safari:',
+  'ftp:',
+  'ftps:',
+  'ws:',
+  'wss:',
+  'tel:',
+  'mailto:',
+  'sms:',
+  'about:',
+  'chrome:',
+  'edge:',
+]);
 
 function parseSafeHandoffTarget(raw: string | null): URL | null {
   if (!raw) return null;

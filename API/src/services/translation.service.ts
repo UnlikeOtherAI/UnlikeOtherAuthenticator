@@ -90,7 +90,14 @@ function normalizeTranslationResult(params: {
   return out;
 }
 
+// Allow standard RFC 5646 BCP-47 tags including singleton extensions and private-use
+// subtags (e.g. `de-CH-x-phonebk`, `de-DE-u-co-phonebk`) while rejecting whitespace,
+// quotes, punctuation, and prompt-injection payloads.
+export const BCP47_LANGUAGE_TAG_PATTERN = /^[a-zA-Z]{2,3}(?:-[a-zA-Z0-9]{1,8}){0,7}$/;
+const MAX_BCP47_TAG_LENGTH = 64;
+
 const OPENAI_TRANSLATION_TIMEOUT_MS = 10_000;
+const inFlightTranslations = new Map<string, Promise<TranslationFile>>();
 
 async function translateWithOpenAi(params: {
   apiKey: string;
@@ -179,8 +186,10 @@ export async function getAuthUiTranslationsWithDeps(
 ): Promise<TranslationFile> {
   const env = deps.env ?? getEnv();
   const source = deps.source ?? EN_SOURCE;
-  const lang = params.language.trim();
-  if (!lang) throw new AppError('BAD_REQUEST', 400);
+  const lang = params.language.trim().replace(/_/g, '-');
+  if (!lang || lang.length > MAX_BCP47_TAG_LENGTH || !BCP47_LANGUAGE_TAG_PATTERN.test(lang)) {
+    throw new AppError('BAD_REQUEST', 400);
+  }
   if (lang === 'en') return source;
 
   const sourceHash = sourceHashFor(source);
@@ -210,17 +219,34 @@ export async function getAuthUiTranslationsWithDeps(
       });
     });
 
-  const translated = await translate({ targetLanguage: lang, source, env });
+  // Coalesce concurrent cache-miss translations for the same (language, sourceHash) to avoid
+  // thundering-herd quota burn against OpenAI.
+  const flightKey = `${lang}:${sourceHash}`;
+  const runTranslation = async (): Promise<TranslationFile> => {
+    const translated = await translate({ targetLanguage: lang, source, env });
+    if (prisma) {
+      // Cache permanently after generation. We overwrite the row if the source hash changed.
+      await prisma.aiTranslation.upsert({
+        where: { language: lang },
+        create: { language: lang, sourceHash, data: translated },
+        update: { sourceHash, data: translated },
+      });
+    }
+    return translated;
+  };
 
-  if (prisma) {
-    // Cache permanently after generation. We overwrite the row if the source hash changed.
-    await prisma.aiTranslation.upsert({
-      where: { language: lang },
-      create: { language: lang, sourceHash, data: translated },
-      update: { sourceHash, data: translated },
-    });
+  if (deps.translate) {
+    return await runTranslation();
   }
-
-  return translated;
+  let inFlight = inFlightTranslations.get(flightKey);
+  if (!inFlight) {
+    inFlight = runTranslation().finally(() => {
+      if (inFlightTranslations.get(flightKey) === inFlight) {
+        inFlightTranslations.delete(flightKey);
+      }
+    });
+    inFlightTranslations.set(flightKey, inFlight);
+  }
+  return await inFlight;
 }
 

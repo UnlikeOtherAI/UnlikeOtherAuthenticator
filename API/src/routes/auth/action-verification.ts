@@ -6,6 +6,7 @@ import { resolveOrgUserClaims } from '../../middleware/org-role-guard.js';
 import { createRateLimiter } from '../../middleware/rate-limiter.js';
 import { startActionVerification, verifyActionVerification } from '../../services/action-verification.service.js';
 import { AppError } from '../../utils/errors.js';
+import { backendConfigIngressRateLimiter } from './rate-limit-keys.js';
 
 const Binding = z.object({ actionDigest: z.string().regex(/^[a-f0-9]{64}$/) });
 const Start = Binding.extend({ description: z.string().trim().min(1).max(240) }).strict();
@@ -21,7 +22,13 @@ const limit = createRateLimiter({
 export function registerActionVerificationRoutes(app: FastifyInstance): void {
   for (const action of ['start', 'verify'] as const) {
     app.post(`/auth/action-verification/${action}`, {
-      preHandler: [configVerifier, requireDomainHashAuth, limit],
+      preHandler: [
+        backendConfigIngressRateLimiter,
+        requireDomainHashAuth,
+        configVerifier,
+        requireDomainHashAuth,
+        limit,
+      ],
     }, async (request, reply) => {
       const claims = await resolveOrgUserClaims(request);
       const config = request.config;

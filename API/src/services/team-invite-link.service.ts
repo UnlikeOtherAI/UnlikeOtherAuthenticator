@@ -11,10 +11,15 @@ import {
   assertDatabaseEnabled,
   auditOrg,
   normalizeDomain,
+  parseOrgLimit,
   resolveOrgActor,
   resolveOrganisation,
   type OrgActorProvenance,
 } from './organisation.service.base.js';
+import {
+  parseMaxMembersPerTeam,
+  parseMaxTeamMembershipsPerUser,
+} from './team.service.base.js';
 import type { OrgAuditLogPrisma } from './org-audit-log.service.js';
 import {
   DAY_MS,
@@ -393,6 +398,12 @@ export async function redeemTeamInviteLink(
       throw new AppError('BAD_REQUEST', 400);
     }
     if (!existingMembershipInOrganisation) {
+      const orgMemberCount = await tx.orgMember.count({
+        where: { orgId: team.orgId, status: 'ACTIVE' },
+      });
+      if (orgMemberCount >= parseOrgLimit(params.config)) {
+        throw new AppError('BAD_REQUEST', 400);
+      }
       await tx.orgMember.create({
         data: { orgId: team.orgId, userId: params.userId, role: 'member' },
         select: { id: true },
@@ -401,10 +412,29 @@ export async function redeemTeamInviteLink(
 
     // Add/reactivate the ACTIVE TeamMember row (Phase 2 lifecycle semantics). Idempotent when
     // already an ACTIVE member — the join still succeeds and returns the team.
+    // A DEACTIVATED team membership is never lifted by a shareable invite link (brief §24.5).
     const existingTeamMembership = await tx.teamMember.findFirst({
       where: { teamId: team.id, userId: params.userId },
       select: { id: true, status: true },
     });
+    if (existingTeamMembership?.status === 'DEACTIVATED') {
+      throw new AppError('BAD_REQUEST', 400);
+    }
+
+    if (!existingTeamMembership || existingTeamMembership.status !== 'ACTIVE') {
+      const teamMemberCount = await tx.teamMember.count({
+        where: { teamId: team.id, status: 'ACTIVE' },
+      });
+      if (teamMemberCount >= parseMaxMembersPerTeam(params.config)) {
+        throw new AppError('BAD_REQUEST', 400);
+      }
+      const userTeamCount = await tx.teamMember.count({
+        where: { userId: params.userId, status: 'ACTIVE', team: { orgId: team.orgId } },
+      });
+      if (userTeamCount >= parseMaxTeamMembershipsPerUser(params.config)) {
+        throw new AppError('BAD_REQUEST', 400);
+      }
+    }
 
     let teamMemberId: string;
     if (!existingTeamMembership) {
@@ -418,7 +448,7 @@ export async function redeemTeamInviteLink(
       if (existingTeamMembership.status !== 'ACTIVE') {
         await tx.teamMember.update({
           where: { id: existingTeamMembership.id },
-          data: { status: 'ACTIVE', statusChangedAt: now, teamRole: link.roleToAssign },
+          data: { status: 'ACTIVE', statusChangedAt: now, teamRole: link.roleToAssign, guestDomain: null },
         });
       }
     }

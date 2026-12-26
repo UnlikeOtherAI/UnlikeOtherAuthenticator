@@ -137,8 +137,9 @@ async function accountAuthority(tx: Prisma.TransactionClient, args: GrantAuthori
   ]);
   if (!user?.email || !domainRole) unavailable();
   try {
-    await assertNotBannedAtLogin({ userId: args.subjectId, domain: args.sourceDomain, ip: null }, { prisma });
-    await assertEmailDomainAllowedForLogin({ userId: args.subjectId, domain: args.sourceDomain }, { prisma });
+    const scope = { orgId: args.orgId || null, teamId: args.teamId || null };
+    await assertNotBannedAtLogin({ userId: args.subjectId, domain: args.sourceDomain, ip: null, ...scope }, { prisma });
+    await assertEmailDomainAllowedForLogin({ userId: args.subjectId, domain: args.sourceDomain, ...scope }, { prisma });
   } catch (error) {
     if (error instanceof AppError && [401, 403].includes(error.statusCode)) unavailable();
     throw error;
