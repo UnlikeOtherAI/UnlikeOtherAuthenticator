@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import type { Prisma, PrismaClient } from '@prisma/client';
-import { createLocalJWKSet, jwtVerify } from 'jose';
+import { jwtVerify } from 'jose';
 import { z } from 'zod';
 import { getPublicBaseUrl } from '../../config/env.js';
 import { AppError } from '../../utils/errors.js';
@@ -14,7 +14,7 @@ import { assertEmailDomainAllowedForLogin } from '../login-domain-policy.service
 import { lockSignaturePolicyForDecision } from '../signature-policy-lock.service.js';
 import { evaluateSignaturePolicy } from '../signature-policy.service.js';
 import { isActiveUser } from '../entity-lifecycle.service.js';
-import { getAccessTokenPublicJwks, signEmbeddedKelpieToken } from './access-token.service.js';
+import { getAccessTokenLocalJwks, signEmbeddedKelpieToken } from './access-token.service.js';
 import { KELPIE_APP_ID, kelpieConnectResource, KELPIE_TICKET_TTL_SECONDS } from './kelpie-connect-policy.js';
 
 const SCOPES = 'profile email settings.read settings.write kelpie.connect';
@@ -40,9 +40,8 @@ export async function authorizeEmbeddedKelpieAccount(account: EmbeddedKelpieAuth
   const binding = { nativeApp: KELPIE_APP_ID, userId: account.sub, clientDomain: account.domain, credentialEpoch: account.tv,
     orgId: account.org_id, teamId: account.team_id, assuranceId: account.assurance_id };
   // Global profile/settings require independent original proof, including its live family and ancestors.
-  await authorizeCredentialSurface('configured_access', binding, tx);
-  const proof = await validateSessionAssurance({ ...binding, id: account.assurance_id, requirement: 'global_account_control' }, tx);
-  if (account.exp > Math.floor(proof.expiresAt.getTime() / 1000)) reject();
+  const proof = await authorizeCredentialSurface('configured_access', binding, tx);
+  if (!proof || proof.provenance !== 'independent' || account.exp > Math.floor(proof.expiresAt.getTime() / 1000)) reject();
   const [user, role, policy] = await Promise.all([
     tx.user.findUnique({ where: { id: account.sub }, select: { lifecycleStatus: true, accountExpiresAt: true, twoFaEnabled: true } }),
     tx.domainRole.findUnique({ where: { domain_userId: { domain: account.domain, userId: account.sub } }, select: { role: true } }),
@@ -51,8 +50,10 @@ export async function authorizeEmbeddedKelpieAccount(account: EmbeddedKelpieAuth
   if (!user || !isActiveUser(user) || !role || !isTwoFaAuthenticationSufficient({ policy, twoFaEnabled: user.twoFaEnabled,
     twoFaCompleted: proof.mfaSource === 'uoa_totp' })) reject();
   const login = { userId: account.sub, domain: account.domain, orgId: account.org_id, teamId: account.team_id };
-  await assertNotBannedAtLogin(login, { prisma: tx });
-  await assertEmailDomainAllowedForLogin(login, { prisma: tx });
+  await Promise.all([
+    assertNotBannedAtLogin(login, { prisma: tx }),
+    assertEmailDomainAllowedForLogin(login, { prisma: tx }),
+  ]);
   await lockSignaturePolicyForDecision(tx, account.domain);
   if (!(await evaluateSignaturePolicy({ userId: account.sub, domain: account.domain }, { prisma: tx })).complete) reject();
   return proof;
@@ -82,7 +83,7 @@ export async function issueEmbeddedKelpieSession(params: {
 export async function verifyEmbeddedKelpieToken(authorization: string | undefined, scope: string) {
   try {
     if (!authorization?.startsWith('Bearer ')) reject();
-    const { payload } = await jwtVerify(authorization.slice(7), createLocalJWKSet(await getAccessTokenPublicJwks()), {
+    const { payload } = await jwtVerify(authorization.slice(7), await getAccessTokenLocalJwks(), {
       algorithms: ['RS256'], typ: 'at+jwt', issuer: getPublicBaseUrl(), audience: audience(),
     });
     if (payload.token_use !== 'embedded_kelpie_account' || payload.aud !== audience()) reject();
@@ -112,7 +113,7 @@ export async function validateEmbeddedKelpieConnection(ticket: string, db: Prism
   const resource = kelpieConnectResource();
   let account: z.infer<typeof ConnectionClaims>;
   try {
-    const { payload } = await jwtVerify(ticket, createLocalJWKSet(await getAccessTokenPublicJwks()), {
+    const { payload } = await jwtVerify(ticket, await getAccessTokenLocalJwks(), {
       algorithms: ['RS256'], typ: 'at+jwt', issuer: getPublicBaseUrl(), audience: resource,
     });
     if (payload.token_use !== 'embedded_kelpie_connect' || payload.aud !== resource) reject();

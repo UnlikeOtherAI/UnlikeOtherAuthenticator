@@ -2,7 +2,7 @@ import { constants as fsConstants } from 'node:fs';
 import { access, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 
-import { Storage } from '@google-cloud/storage';
+import type { Storage } from '@google-cloud/storage';
 
 import { getEnv, type Env } from '../config/env.js';
 import { AppError } from '../utils/errors.js';
@@ -111,17 +111,40 @@ export class FilesystemSignatureObjectStorage implements SignatureObjectStorage 
 }
 
 export class GcsSignatureObjectStorage implements SignatureObjectStorage {
+  private storageInstance?: Storage;
+  private storagePromise?: Promise<Storage>;
+
   public constructor(
     private readonly bucketName: string,
-    private readonly storage: Storage,
-  ) {}
+    storageOrOptions: Storage | { projectId?: string },
+  ) {
+    if ('bucket' in storageOrOptions && typeof storageOrOptions.bucket === 'function') {
+      this.storageInstance = storageOrOptions;
+    } else {
+      const projectId = (storageOrOptions as { projectId?: string }).projectId;
+      this.loadStorage = async () => {
+        if (this.storageInstance) return this.storageInstance;
+        this.storagePromise ??= import('@google-cloud/storage').then(({ Storage: GcsStorage }) => {
+          this.storageInstance = new GcsStorage({ projectId });
+          return this.storageInstance;
+        });
+        return this.storagePromise;
+      };
+    }
+  }
+
+  private loadStorage: () => Promise<Storage> = async () => {
+    if (!this.storageInstance) throw new Error('GCS storage uninitialized');
+    return this.storageInstance;
+  };
 
   public async putImmutable(
     key: string,
     value: Uint8Array,
     contentType: 'application/pdf',
   ): Promise<void> {
-    const file = this.storage.bucket(this.bucketName).file(validateSignatureStorageKey(key));
+    const storage = await this.loadStorage();
+    const file = storage.bucket(this.bucketName).file(validateSignatureStorageKey(key));
     try {
       await file.save(Buffer.from(value), {
         resumable: false,
@@ -139,7 +162,8 @@ export class GcsSignatureObjectStorage implements SignatureObjectStorage {
 
   public async read(key: string): Promise<Buffer> {
     try {
-      const [value] = await this.storage
+      const storage = await this.loadStorage();
+      const [value] = await storage
         .bucket(this.bucketName)
         .file(validateSignatureStorageKey(key))
         .download();
@@ -155,7 +179,8 @@ export class GcsSignatureObjectStorage implements SignatureObjectStorage {
 
   public async deleteDraft(key: string): Promise<void> {
     try {
-      await this.storage
+      const storage = await this.loadStorage();
+      await storage
         .bucket(this.bucketName)
         .file(validateDraftSignatureStorageKey(key))
         .delete({ ignoreNotFound: true });
@@ -173,7 +198,7 @@ export function createSignatureObjectStorage(env: Env = getEnv()): SignatureObje
   if (env.SIGNATURE_STORAGE_PROVIDER === 'gcs' && env.SIGNATURE_GCS_BUCKET) {
     return new GcsSignatureObjectStorage(
       env.SIGNATURE_GCS_BUCKET,
-      new Storage({ projectId: env.SIGNATURE_GCS_PROJECT_ID }),
+      { projectId: env.SIGNATURE_GCS_PROJECT_ID },
     );
   }
   if (env.SIGNATURE_STORAGE_PROVIDER === 'scaleway_s3' && env.SIGNATURE_SCALEWAY_BUCKET) {

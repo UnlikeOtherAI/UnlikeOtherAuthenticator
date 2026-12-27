@@ -1,12 +1,17 @@
 import type { PrismaClient } from '@prisma/client';
-import Stripe from 'stripe';
+import type Stripe from 'stripe';
 
 import { getEnv } from '../config/env.js';
 import { getAdminPrisma } from '../db/prisma.js';
 import { AppError } from '../utils/errors.js';
+import { getStripeConstructor, isStripeProviderError } from '../utils/stripe-lazy.js';
 
 const cachedClients = new Map<string, Stripe>();
+const clientCacheKeys = new WeakMap<object, string>();
 const expectedAccounts = new WeakMap<object, { accountId: string; livemode: boolean }>();
+const STRIPE_ACCOUNT_CONTEXT_TTL_MS = 5 * 60 * 1000;
+const cachedAccountContexts = new Map<string, { value: StripeAccountContext; expiresAt: number }>();
+const inFlightAccountContexts = new Map<string, Promise<StripeAccountContext>>();
 
 export const STRIPE_BILLING_API_VERSION = '2026-06-24.dahlia' as const;
 
@@ -36,9 +41,11 @@ function runtime(key: string, webhookSecret: string, expectedAccountId?: string)
   const cacheKey = `${key}\0${expectedAccountId ?? ''}`;
   let client = cachedClients.get(cacheKey);
   if (!client) {
-    client = new Stripe(key, { apiVersion: STRIPE_BILLING_API_VERSION,
+    const StripeClient = getStripeConstructor();
+    client = new StripeClient(key, { apiVersion: STRIPE_BILLING_API_VERSION,
       maxNetworkRetries: 2, timeout: 20_000 });
     cachedClients.set(cacheKey, client);
+    clientCacheKeys.set(client, cacheKey);
   }
   if (expectedAccountId) expectedAccounts.set(client, { accountId: expectedAccountId, livemode: stripeSecretKeyLivemode(key) });
   return { client, webhookSecret, livemode: stripeSecretKeyLivemode(key) };
@@ -121,19 +128,13 @@ export function requireStripeWebhookConfigured(): {
   return runtime(env.STRIPE_SECRET_KEY, env.STRIPE_WEBHOOK_SECRET);
 }
 
-export async function resolveStripeAccountContext(
+async function resolveStripeAccountContextUncached(
   stripe: Pick<Stripe, 'accounts'>,
   livemode: boolean,
-  prisma: Pick<PrismaClient, 'billingStripeAccount'> = getAdminPrisma(),
+  prisma: Pick<PrismaClient, 'billingStripeAccount'>,
 ): Promise<StripeAccountContext> {
-  const remote = await stripe.accounts.retrieveCurrent().catch((error: unknown) => {
-    if (
-      error instanceof Stripe.errors.StripeAuthenticationError ||
-      error instanceof Stripe.errors.StripePermissionError ||
-      error instanceof Stripe.errors.StripeConnectionError ||
-      error instanceof Stripe.errors.StripeAPIError ||
-      error instanceof Stripe.errors.StripeRateLimitError
-    ) {
+  const remote = await stripe.accounts.retrieveCurrent().catch(async (error: unknown) => {
+    if (await isStripeProviderError(error)) {
       // This is UOA's provider dependency, never a refusal of the human actor.
       // Do not retain Stripe's message/cause: it may contain credential details.
       throw new AppError('SERVICE_UNAVAILABLE', 503, 'BILLING_PAYMENT_PROVIDER_UNAVAILABLE');
@@ -159,6 +160,45 @@ export async function resolveStripeAccountContext(
   });
 }
 
+export async function resolveStripeAccountContext(
+  stripe: Pick<Stripe, 'accounts'>,
+  livemode: boolean,
+  prisma: Pick<PrismaClient, 'billingStripeAccount'> = getAdminPrisma(),
+): Promise<StripeAccountContext> {
+  // Cache resolved Stripe account projection per managed runtime client (never for
+  // injected test mocks and never caching errors) to avoid a live HTTPS call + upsert
+  // on every billing request.
+  const managedKey = clientCacheKeys.get(stripe);
+  if (!managedKey) {
+    return resolveStripeAccountContextUncached(stripe, livemode, prisma);
+  }
+  const cacheKey = `${managedKey}\0${livemode ? '1' : '0'}`;
+  const now = Date.now();
+  const cached = cachedAccountContexts.get(cacheKey);
+  if (cached && cached.expiresAt > now) {
+    return cached.value;
+  }
+  const inFlight = inFlightAccountContexts.get(cacheKey);
+  if (inFlight) return inFlight;
+
+  const pending = resolveStripeAccountContextUncached(stripe, livemode, prisma).then(
+    (resolved) => {
+      cachedAccountContexts.set(cacheKey, {
+        value: resolved,
+        expiresAt: Date.now() + STRIPE_ACCOUNT_CONTEXT_TTL_MS,
+      });
+      inFlightAccountContexts.delete(cacheKey);
+      return resolved;
+    },
+    (error) => {
+      inFlightAccountContexts.delete(cacheKey);
+      throw error;
+    },
+  );
+  inFlightAccountContexts.set(cacheKey, pending);
+  return pending;
+}
+
 export function assertStripeObjectLivemode(value: unknown, expected: boolean): void {
   if (
     value === null ||
@@ -173,4 +213,6 @@ export function assertStripeObjectLivemode(value: unknown, expected: boolean): v
 
 export function resetStripeClientCache(): void {
   cachedClients.clear();
+  cachedAccountContexts.clear();
+  inFlightAccountContexts.clear();
 }

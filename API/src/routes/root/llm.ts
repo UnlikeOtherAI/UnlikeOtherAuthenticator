@@ -1,45 +1,81 @@
 // Website client_binding is documented alongside client_id in the token claims table.
-import { embeddedKelpieMarkdown } from './llm-embedded-kelpie.js';
-import { llmBillingModesMarkdown } from './llm-billing-modes.js';
-import { llmOrganisationBillingMarkdown } from './llm-billing-organisation.js';
 // Includes negotiated authority v2 and the separate own-team read-only overview.
-import { llmTelephoneAdmissionMarkdown, llmTelephoneSmsMarkdown } from './llm-telephone.js';
-import { llmBillingVoiceMarkdown } from './llm-billing-voice.js';
-import { llmTelephoneMarkdown } from './llm-telephone.js';
-import { machineEnrollmentMarkdown } from './llm-machine.js';
-import type { FastifyInstance } from 'fastify';
-import { llmSmsOperatorsMarkdown } from './llm-sms-operators.js';
-import { llmNativeAppsMarkdown } from './llm-native-apps.js';
 // Native app integration includes direct connectivity and same-account local pairing proofs.
-import { llmWebsiteServicesMarkdown } from './llm-website-services.js';
-import { llmRegistrationMarkdown } from './llm-registration.js';
 // Cross-device confirmation advances the original flow without code entry.
+import type { FastifyInstance } from 'fastify';
 
-import { llmAvatarsMarkdown } from './llm-avatars.js';
-import { llmBillingMarkdown } from './llm-billing.js';
-import { llmBillingSmsMarkdown } from './llm-billing-sms.js';
-import { llmBillingBrowserMarkdown } from './llm-billing-browser.js';
-import { llmBillingPeriodsMarkdown } from './llm-billing-periods.js';
-import { llmBillingTariffRetirementMarkdown } from './llm-billing-tariff-retirement.js';
-import { llmBillingRegionMarkdown } from './llm-billing-region.js';
-import { llmBillingFundingRequestMarkdown } from './llm-billing-funding-request.js';
-import { llmIntegrationMarkdown } from './llm-integration.js';
-import { llmIntegrationMarkdown2 } from './llm-integration-2.js';
-import { llmRostersMarkdown } from './llm-integration-rosters.js';
-import { llmIntroMarkdown } from './llm-intro.js';
-import { llmJobGrantsMarkdown } from './llm-job-grants.js';
-import { llmAgentGrantsMarkdown } from './llm-agent-grants.js';
-import { jobComputeContinuationMarkdown } from './schema.job-compute-continuation.js';
-import { publicTeamLookupMarkdown } from './schema.public-team-lookup.js';
-import { llmSettingsMarkdown } from './llm-settings.js';
-import { llmSignaturesMarkdown } from './llm-signatures.js';
+let cachedLlmMarkdownBuffer: Promise<Buffer> | undefined;
 
-function renderLlmMarkdown(): string {
+function getLlmMarkdownBuffer(): Promise<Buffer> {
+  cachedLlmMarkdownBuffer ??= buildLlmMarkdown().then((md) => Buffer.from(md, 'utf-8'));
+  return cachedLlmMarkdownBuffer;
+}
+
+async function buildLlmMarkdown(): Promise<string> {
+  const [
+    { embeddedKelpieMarkdown },
+    { llmBillingModesMarkdown },
+    { llmOrganisationBillingMarkdown },
+    { llmTelephoneAdmissionMarkdown, llmTelephoneSmsMarkdown, llmTelephoneMarkdown },
+    { llmBillingVoiceMarkdown },
+    { machineEnrollmentMarkdown },
+    { llmSmsOperatorsMarkdown },
+    { llmNativeAppsMarkdown },
+    { llmWebsiteServicesMarkdown },
+    { llmRegistrationMarkdown },
+    { llmAvatarsMarkdown },
+    { llmBillingMarkdown },
+    { llmBillingSmsMarkdown },
+    { llmBillingBrowserMarkdown },
+    { llmBillingPeriodsMarkdown },
+    { llmBillingTariffRetirementMarkdown },
+    { llmBillingRegionMarkdown },
+    { llmBillingFundingRequestMarkdown },
+    { llmIntegrationMarkdown },
+    { llmIntegrationMarkdown2 },
+    { llmRostersMarkdown },
+    { llmIntroMarkdown },
+    { llmJobGrantsMarkdown },
+    { llmAgentGrantsMarkdown },
+    { jobComputeContinuationMarkdown },
+    { publicTeamLookupMarkdown },
+    { llmSettingsMarkdown },
+    { llmSignaturesMarkdown },
+  ] = await Promise.all([
+    import('./llm-embedded-kelpie.js'),
+    import('./llm-billing-modes.js'),
+    import('./llm-billing-organisation.js'),
+    import('./llm-telephone.js'),
+    import('./llm-billing-voice.js'),
+    import('./llm-machine.js'),
+    import('./llm-sms-operators.js'),
+    import('./llm-native-apps.js'),
+    import('./llm-website-services.js'),
+    import('./llm-registration.js'),
+    import('./llm-avatars.js'),
+    import('./llm-billing.js'),
+    import('./llm-billing-sms.js'),
+    import('./llm-billing-browser.js'),
+    import('./llm-billing-periods.js'),
+    import('./llm-billing-tariff-retirement.js'),
+    import('./llm-billing-region.js'),
+    import('./llm-billing-funding-request.js'),
+    import('./llm-integration.js'),
+    import('./llm-integration-2.js'),
+    import('./llm-integration-rosters.js'),
+    import('./llm-intro.js'),
+    import('./llm-job-grants.js'),
+    import('./llm-agent-grants.js'),
+    import('./schema.job-compute-continuation.js'),
+    import('./schema.public-team-lookup.js'),
+    import('./llm-settings.js'),
+    import('./llm-signatures.js'),
+  ]);
   // llmIntegrationMarkdown owns both confidential subject profiles: one-time
   // source assertions and reusable, audience-bound chained access tokens. llmRostersMarkdown
   // owns the exact-team invitation management and role-write contracts.
   // llmAgentGrantsMarkdown documents Nessie's exact-team avatar upload consent and proof.
-  return `${embeddedKelpieMarkdown}
+  const body = `${embeddedKelpieMarkdown}
 ${llmTelephoneMarkdown}
 ## Admin-created expiring users
 POST /internal/admin/users accepts email, password, optional name and optional future ISO accountExpiresAt under the admin superuser bearer. It creates one global UOA identity, hashes the password, writes a password-free audit entry and returns a user summary without credentials. Once expiry passes, UOA refuses sign-in, token verification and refresh. Relying products must continue checking UOA to observe expiry in their own sessions.
@@ -82,21 +118,22 @@ Open /auth/delete-account in the system browser without app credentials or profi
 
 ## Team sessions without a browser\nA product holding a proof-bearing sign-in calls POST /auth/token with grant_type urn:unlikeotherai:params:oauth:grant-type:team-session, refresh_token, organization_id and team_id to get a separate session for another of the person's teams. The presented family is left untouched. UOA judges the target against the original sign-in (membership, product policy, 2FA, the organisation's sign-in policy) and the new proof never outlives that original. 403 INTERACTION_REQUIRED means sign in for that team; 401 INVALID_REFRESH_TOKEN means the sign-in ended. See /api team_session and Docs/Auth/enterprise-sso.md.\n\n## Directory change notifications\nUOA delivers reference-only person.changed webhooks using a dedicated per-product HMAC secret. Resolve affected ids through the existing GET /org/organisations/:orgId/teams/:teamId/members?subject_ids=<comma-separated-subjects>&status=all&limit=100 API and original-assurance actor proof. GET /org/organisations/:orgId/teams/:teamId/people/:userId/avatar uses the same authority for the exact person picture, including people new to the product. See Docs/Auth/directory-webhooks.md.\n\n## Ledger runtime-key operators\nCurrent admin-domain SUPERUSER operators use Admin Billing > Product billing > selected product > Ledger runtime keys. GET /internal/admin/billing/ledger-runtime-keys returns only product/source/audience/prefix/id/time/revocation metadata. POST the same path with {product,source_domain,ledger_audience} issues a one-time secret bound to an active product, original config hostname and exact HTTPS Ledger origin. POST /internal/admin/billing/ledger-runtime-keys/:keyId/revoke revokes that exact key. All responses are no-store. The UI keeps plaintext only in the mounted dialog, outside storage, URLs and query caches, and clears it on close/navigation/sign-out. It never installs the key, creates a bootstrap credential or expands delegation permissions. Lost-response issuance may still have committed: inspect metadata and revoke unused keys before retrying.\n${llmBillingModesMarkdown}
 ${llmBillingMarkdown}\n${llmBillingRegionMarkdown}\n${llmBillingSmsMarkdown}\n${llmBillingBrowserMarkdown}\n${llmBillingPeriodsMarkdown}\n${llmBillingTariffRetirementMarkdown}\nAdmin organisation and team assignment saves and removals take effect immediately for new usage. They issue no refunds. The effective_at field gives the UTC instant for these changes.\n${llmBillingVoiceMarkdown}\n${llmTelephoneAdmissionMarkdown}\n${llmTelephoneSmsMarkdown}\n${llmBillingFundingRequestMarkdown}\n${llmSignaturesMarkdown}\n${llmAvatarsMarkdown}\n${llmSettingsMarkdown}\n${llmNativeAppsMarkdown}`;
+  return `${body}\n${machineEnrollmentMarkdown}\n${llmOrganisationBillingMarkdown}\n${llmSmsOperatorsMarkdown}\n${llmRegistrationMarkdown}\n${jobComputeContinuationMarkdown}\n${publicTeamLookupMarkdown}\n` +
+    'Admin Onboarding uses POST /internal/admin/onboarding/search, /internal/admin/onboarding/review, /internal/admin/onboarding/apply and /internal/admin/onboarding/status with a live MFA-verified Admin SUPERUSER session. Search by organisation, team, service or owner. Review an organisation, team and up to 200 email addresses with explicit team role (member|admin) and optional organisation role (member|admin). Existing active roles are never changed by onboarding. Only apply writes. Supply the reviewed draft, revision, unique requestId and confirmAdmins. Check status by requestId after an uncertain response. Existing recipients join directly. New ones use the approved signed service configuration and a mailbox invitation (privileged orgRole invites bind to the reviewed user_scope identity key). Never send credentials or a config URL from the form. PATCH /internal/admin/organisations/:orgId/members/:userId updates an active member organisation role (member|admin) without changing ownership. GET /internal/admin/organisations and /internal/admin/users accept optional q and domain query parameters for server-side filtering beyond the latest 100 rows. See /api admin_onboarding.\n' +
+    'A registered product may set signed login_flow.team_interface to family or work with auto selection and one callback. The Authenticator lists only matching teams and invites, and can create a matching first team when organisation creation is enabled. Token responses confirm the applied team_interface.\n' +
+    'Hosted sign-in may narrow its chooser with signed config login_flow.organization_id. Carry the same config URL through code exchange. Teams, invites and creation choices stay within that organization; no eligible team leaves a recoverable empty chooser. Omit the field for all organizations. This grants no membership and does not constrain later workspace-switch grants.\n' +
+    'Nessie Ledger dispatch and replay refuse uncollected PAYG or a nonregular default with 402 NESSIE_PREPAID_SETUP_REQUIRED. Free usage requires an explicit organisation/team assignment. Paid admission still requires the separate funded atomic reservation. Settlement/reconciliation of existing work remains available.\n' +
+    'Temporary source-JWKS DNS EAI_AGAIN returns 503 INTEGRATION_JWKS_UNAVAILABLE before identity admission. ' +
+    'Retain the product session and retry with backoff; unsafe destinations and invalid assertions remain refused.\n' +
+    '## Stripe Identity KYC and organisation contracts\n' +
+    'UOA is the sole authority for per-user Stripe Identity KYC and organisation-scoped authorization contracts (such as deeptest_authorization). ' +
+    'Products read GET /org/kyc/status (self and optional active org_id member states), start verification via POST /org/kyc/sessions with {return_url}, and refresh via POST /org/kyc/refresh; Stripe Identity webhooks arrive on POST /billing/v1/stripe/webhook. ' +
+    'Organisation contracts use GET /org/organisations/:orgId/contracts/:contractKey (returning viewer_can_sign alongside document/agreement/viewer_kyc), POST .../sign (requiring active org membership with org-scope organisation.manage authority and verified KYC; returns 403 ACCESS_DENIED or 403 KYC_REQUIRED otherwise), and POST .../ask (target must hold org-scope organisation.manage).\n';
 }
 
 export function registerLlmRoute(app: FastifyInstance): void {
   app.get('/llm', async (_request, reply) => {
     reply.header('Cache-Control', 'no-store');
-    reply.type('text/markdown; charset=utf-8').send(`${renderLlmMarkdown()}\n${machineEnrollmentMarkdown}\n${llmOrganisationBillingMarkdown}\n${llmSmsOperatorsMarkdown}\n${llmRegistrationMarkdown}\n${jobComputeContinuationMarkdown}\n${publicTeamLookupMarkdown}\n` +
-      'Admin Onboarding uses POST /internal/admin/onboarding/search, /internal/admin/onboarding/review, /internal/admin/onboarding/apply and /internal/admin/onboarding/status with a live MFA-verified Admin SUPERUSER session. Search by organisation, team, service or owner. Review an organisation, team and up to 200 email addresses with explicit team role (member|admin) and optional organisation role (member|admin). Existing active roles are never changed by onboarding. Only apply writes. Supply the reviewed draft, revision, unique requestId and confirmAdmins. Check status by requestId after an uncertain response. Existing recipients join directly. New ones use the approved signed service configuration and a mailbox invitation (privileged orgRole invites bind to the reviewed user_scope identity key). Never send credentials or a config URL from the form. PATCH /internal/admin/organisations/:orgId/members/:userId updates an active member organisation role (member|admin) without changing ownership. GET /internal/admin/organisations and /internal/admin/users accept optional q and domain query parameters for server-side filtering beyond the latest 100 rows. See /api admin_onboarding.\n' +
-      'A registered product may set signed login_flow.team_interface to family or work with auto selection and one callback. The Authenticator lists only matching teams and invites, and can create a matching first team when organisation creation is enabled. Token responses confirm the applied team_interface.\n' +
-      'Hosted sign-in may narrow its chooser with signed config login_flow.organization_id. Carry the same config URL through code exchange. Teams, invites and creation choices stay within that organization; no eligible team leaves a recoverable empty chooser. Omit the field for all organizations. This grants no membership and does not constrain later workspace-switch grants.\n' +
-      'Nessie Ledger dispatch and replay refuse uncollected PAYG or a nonregular default with 402 NESSIE_PREPAID_SETUP_REQUIRED. Free usage requires an explicit organisation/team assignment. Paid admission still requires the separate funded atomic reservation. Settlement/reconciliation of existing work remains available.\n' +
-      'Temporary source-JWKS DNS EAI_AGAIN returns 503 INTEGRATION_JWKS_UNAVAILABLE before identity admission. ' +
-      'Retain the product session and retry with backoff; unsafe destinations and invalid assertions remain refused.\n' +
-      '## Stripe Identity KYC and organisation contracts\n' +
-      'UOA is the sole authority for per-user Stripe Identity KYC and organisation-scoped authorization contracts (such as deeptest_authorization). ' +
-      'Products read GET /org/kyc/status (self and optional active org_id member states), start verification via POST /org/kyc/sessions with {return_url}, and refresh via POST /org/kyc/refresh; Stripe Identity webhooks arrive on POST /billing/v1/stripe/webhook. ' +
-      'Organisation contracts use GET /org/organisations/:orgId/contracts/:contractKey (returning viewer_can_sign alongside document/agreement/viewer_kyc), POST .../sign (requiring active org membership with org-scope organisation.manage authority and verified KYC; returns 403 ACCESS_DENIED or 403 KYC_REQUIRED otherwise), and POST .../ask (target must hold org-scope organisation.manage).\n');
+    reply.type('text/markdown; charset=utf-8').send(await getLlmMarkdownBuffer());
   });
 }

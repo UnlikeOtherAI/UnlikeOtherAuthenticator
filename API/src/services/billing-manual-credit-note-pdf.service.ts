@@ -1,15 +1,11 @@
-import { readFile } from 'node:fs/promises';
+import type { PDFFont, PDFPage, RGB } from 'pdf-lib';
 
-import fontkit from '@pdf-lib/fontkit';
-import { PDFDocument, rgb, type PDFFont, type PDFPage } from 'pdf-lib';
-
+import { loadDejaVuFontBytes, loadFontkit, loadPdfLib } from '../utils/pdf-lib-lazy.js';
 import { currencyMinorDigits, minorAmountToMajor } from './billing-money.service.js';
 
 const WIDTH = 595;
 const HEIGHT = 842;
 const MARGIN = 48;
-const REGULAR = new URL('../../../assets/fonts/DejaVuSans.ttf', import.meta.url);
-const BOLD = new URL('../../../assets/fonts/DejaVuSans-Bold.ttf', import.meta.url);
 
 export type ManualCreditNotePdf = {
   number: string;
@@ -64,7 +60,7 @@ function wrap(value: string, font: PDFFont, size: number, width: number): string
 function draw(page: PDFPage, font: PDFFont, value: string, x: number, y: number,
   size = 10): void {
   page.drawText(clean(value), { x, y, size, font,
-    color: rgb(0.13, 0.17, 0.22) });
+    color: { type: 'RGB', red: 0.13, green: 0.17, blue: 0.22 } as RGB });
 }
 
 function drawLines(page: PDFPage, font: PDFFont, rows: string[], x: number,
@@ -106,11 +102,16 @@ export async function renderManualCreditNotePdf(input: ManualCreditNotePdf): Pro
     !Number.isFinite(input.issuedAt.valueOf())) {
     throw new Error('BILLING_CREDIT_NOTE_AMOUNT_INVALID');
   }
+  const [{ PDFDocument, rgb }, fontkit, [regularBytes, boldBytes]] = await Promise.all([
+    loadPdfLib(),
+    loadFontkit(),
+    loadDejaVuFontBytes(),
+  ]);
   const document = await PDFDocument.create();
   document.registerFontkit(fontkit);
   const [regular, bold] = await Promise.all([
-    readFile(REGULAR).then((bytes) => document.embedFont(bytes)),
-    readFile(BOLD).then((bytes) => document.embedFont(bytes)),
+    document.embedFont(regularBytes),
+    document.embedFont(boldBytes),
   ]);
   const page = document.addPage([WIDTH, HEIGHT]);
   draw(page, bold, 'CREDIT NOTE', MARGIN, HEIGHT - MARGIN, 20);

@@ -1,7 +1,16 @@
-import { DeleteObjectCommand, GetObjectCommand, PutObjectCommand, S3Client } from '@aws-sdk/client-s3';
+import { createRequire } from 'node:module';
+import type { S3Client } from '@aws-sdk/client-s3';
 
 import type { Env } from '../config/env.js';
 import { AppError } from '../utils/errors.js';
+
+const requireFromHere = createRequire(import.meta.url);
+type S3Module = typeof import('@aws-sdk/client-s3');
+let cachedS3Module: S3Module | undefined;
+function s3Module(): S3Module {
+  cachedS3Module ??= requireFromHere('@aws-sdk/client-s3') as S3Module;
+  return cachedS3Module;
+}
 
 interface PrivateObjectErrors {
   duplicate: string;
@@ -28,6 +37,7 @@ export class ScalewayPrivateObjectStorage {
     key: string, value: Uint8Array, contentType: 'application/pdf' | 'text/csv' = 'application/pdf',
   ): Promise<void> {
     const normalized = this.validateKey(key);
+    const { PutObjectCommand } = s3Module();
     try {
       await this.client.send(new PutObjectCommand({
         Bucket: this.bucket,
@@ -48,6 +58,7 @@ export class ScalewayPrivateObjectStorage {
 
   public async read(key: string): Promise<Buffer> {
     const normalized = this.validateKey(key);
+    const { GetObjectCommand } = s3Module();
     try {
       const response = await this.client.send(new GetObjectCommand({ Bucket: this.bucket, Key: normalized }));
       if (!response.Body) throw new Error('Missing object body');
@@ -61,6 +72,7 @@ export class ScalewayPrivateObjectStorage {
   public async deleteDraft(key: string): Promise<void> {
     const normalized = (this.validateDeleteKey ?? this.validateKey)(key);
     if (!this.errors.delete) throw new Error('Object deletion is disabled');
+    const { DeleteObjectCommand } = s3Module();
     try {
       await this.client.send(new DeleteObjectCommand({ Bucket: this.bucket, Key: normalized }));
     } catch (error) {
@@ -77,6 +89,7 @@ export function scalewayObjectStorageClient(env: Env): S3Client {
   if (!env.SCW_REGION || !env.SCW_ACCESS_KEY_ID || !env.SCW_SECRET_ACCESS_KEY) {
     throw new AppError('INTERNAL', 503, 'SCW_OBJECT_STORAGE_NOT_CONFIGURED');
   }
+  const { S3Client } = s3Module();
   const client = new S3Client({
     region: env.SCW_REGION,
     endpoint: `https://s3.${env.SCW_REGION}.scw.cloud`,

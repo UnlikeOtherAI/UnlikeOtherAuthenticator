@@ -1,6 +1,6 @@
 import { createHmac } from 'node:crypto';
 
-import nodemailer from 'nodemailer';
+import type nodemailer from 'nodemailer';
 
 import type { Env } from '../config/env.js';
 
@@ -135,7 +135,6 @@ function createDisabledProvider(env: Env): EmailProvider {
 }
 
 function createSmtpProvider(env: Env, deps?: EmailProviderDeps): EmailProvider {
-  const nm = deps?.nodemailer ?? nodemailer;
   const host = env.SMTP_HOST;
   const port = env.SMTP_PORT ?? 587;
   const secure = parseBoolean(env.SMTP_SECURE, false);
@@ -150,15 +149,22 @@ function createSmtpProvider(env: Env, deps?: EmailProviderDeps): EmailProvider {
     };
   }
 
-  const transporter = nm.createTransport({
-    host,
-    port,
-    secure,
-    auth:
-      env.SMTP_USER && env.SMTP_PASSWORD
-        ? { user: env.SMTP_USER, pass: env.SMTP_PASSWORD }
-        : undefined,
-  });
+  let transporterPromise: Promise<ReturnType<typeof nodemailer.createTransport>> | undefined;
+  const getTransporter = () => {
+    transporterPromise ??= (async () => {
+      const nm = deps?.nodemailer ?? (await import('nodemailer')).default;
+      return nm.createTransport({
+        host,
+        port,
+        secure,
+        auth:
+          env.SMTP_USER && env.SMTP_PASSWORD
+            ? { user: env.SMTP_USER, pass: env.SMTP_PASSWORD }
+            : undefined,
+      });
+    })();
+    return transporterPromise;
+  };
 
   return {
     name: 'smtp',
@@ -167,6 +173,7 @@ function createSmtpProvider(env: Env, deps?: EmailProviderDeps): EmailProvider {
         throw new Error('EMAIL_FROM is required when EMAIL_PROVIDER=smtp');
       }
       const safeFromName = sanitizeHeaderText(message.fromName);
+      const transporter = await getTransporter();
       await transporter.sendMail({
         from: safeFromName ? { name: safeFromName, address: message.from } : message.from,
         to: message.to,

@@ -7,13 +7,23 @@ const ALG = 'aes-256-gcm';
 const IV_BYTES = 12; // Recommended size for GCM.
 const KEY_BYTES = 32; // AES-256.
 
+const HKDF_SALT = Buffer.from('uoa-twofa-secret', 'utf8');
+const HKDF_INFO = Buffer.from('uoa-twofa-secret-v1', 'utf8');
+const derivedKeyCache = new Map<string, Buffer>();
+
 function deriveKey(sharedSecret: string): Buffer {
+  const cached = derivedKeyCache.get(sharedSecret);
+  if (cached) return cached;
   const ikm = Buffer.from(sharedSecret, 'utf8');
   // Derive a purpose-specific key from the shared secret so we don't reuse it directly.
   // Note: This is stable across restarts; it must be to decrypt stored secrets.
-  const salt = Buffer.from('uoa-twofa-secret', 'utf8');
-  const info = Buffer.from('uoa-twofa-secret-v1', 'utf8');
-  return Buffer.from(hkdfSync('sha256', ikm, salt, info, KEY_BYTES));
+  const key = Buffer.from(hkdfSync('sha256', ikm, HKDF_SALT, HKDF_INFO, KEY_BYTES));
+  if (derivedKeyCache.size >= 8) {
+    const oldest = derivedKeyCache.keys().next().value;
+    if (oldest !== undefined) derivedKeyCache.delete(oldest);
+  }
+  derivedKeyCache.set(sharedSecret, key);
+  return key;
 }
 
 function splitEncrypted(value: string): { iv: Buffer; ciphertext: Buffer; tag: Buffer } {

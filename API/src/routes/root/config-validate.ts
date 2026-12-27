@@ -1,10 +1,6 @@
 import type { FastifyInstance } from 'fastify';
 
 import { createRateLimiter } from '../../middleware/rate-limiter.js';
-import {
-  parseValidateConfigRequest,
-  verifyClientConfig,
-} from '../../services/config-debug.service.js';
 
 const configValidateRateLimiter = createRateLimiter({
   limit: 20,
@@ -17,6 +13,9 @@ export function registerConfigValidateRoute(app: FastifyInstance): void {
     '/config/validate',
     { preHandler: [configValidateRateLimiter] },
     async (request) => {
+      const { parseValidateConfigRequest, verifyClientConfig } = await import(
+        '../../services/config-debug.service.js'
+      );
       const body = parseValidateConfigRequest(request.body);
       return await verifyClientConfig(body);
     },

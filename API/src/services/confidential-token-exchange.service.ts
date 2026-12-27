@@ -187,10 +187,12 @@ export async function verifyConfidentialSubjectToken(
         || 'assurance_id' in assertion || 'authentication_evidence_id' in assertion
         || 'assurance_version' in assertion) throw invalidSubjectToken();
       const db = deps.prisma ?? getAdminPrisma();
-      await assertProductParticipation(db, assertion.sub, sourceDomain);
-      const verifiedAgentGrant = await admitAgentGrantAssertion({ handle: assertion.agent_grant, sourceDomain,
-        subjectId: assertion.sub, orgId: assertion.active.orgId, teamId: assertion.active.teamId,
-        tokenVersion: assertion.tv, twoFaEnabled: params.twoFaEnabled }, db, new Date(now * 1000));
+      const [, verifiedAgentGrant] = await Promise.all([
+        assertProductParticipation(db, assertion.sub, sourceDomain),
+        admitAgentGrantAssertion({ handle: assertion.agent_grant, sourceDomain,
+          subjectId: assertion.sub, orgId: assertion.active.orgId, teamId: assertion.active.teamId,
+          tokenVersion: assertion.tv, twoFaEnabled: params.twoFaEnabled }, db, new Date(now * 1000)),
+      ]);
       return { ...assertion, verifiedAgentGrant, verifiedAssuranceId: undefined };
     }
     const artifact = credentialArtifactSource(assertion, 'reference');
@@ -245,19 +247,21 @@ async function exchangeConfidentialSubjectTokenInsidePolicyLock(
   }
 
   const prisma = deps.prisma ?? getAdminPrisma();
-  const sourceAssurance = assertion.verifiedAssuranceId ? await validateSessionAssurance({
-    id: assertion.verifiedAssuranceId, userId: assertion.sub, credentialEpoch: assertion.tv,
-    clientDomain: sourceDomain, orgId: assertion.active?.orgId, teamId: assertion.active?.teamId,
-  }, prisma) : null;
+  const [sourceAssurance, teamPolicy] = await Promise.all([
+    assertion.verifiedAssuranceId
+      ? validateSessionAssurance({
+          id: assertion.verifiedAssuranceId, userId: assertion.sub, credentialEpoch: assertion.tv,
+          clientDomain: sourceDomain, orgId: assertion.active?.orgId, teamId: assertion.active?.teamId,
+        }, prisma)
+      : Promise.resolve(null),
+    // Whether the assertion's team context fits the product is decided by the
+    // product's own config and server-owned team policy alone, so these are the
+    // product's refusals, never the person's.
+    resolveProductTeamPolicy({ domain: sourceDomain }, { prisma }),
+  ]);
   if (delegation.scope === 'session:broker' && sourceAssurance && sourceAssurance.method !== 'independent') {
     throw new AppError('FORBIDDEN', 403, 'SSO_NARROW_DELEGATION_REQUIRED');
   }
-  // Whether the assertion's team context fits the product is decided by the
-  // product's own config and server-owned team policy alone, so these are the
-  // product's refusals, never the person's. They run before any subject lookup:
-  // a misconfigured product gets the same answer for every subject and cannot
-  // use it to learn whether one exists or what its epoch is.
-  const teamPolicy = await resolveProductTeamPolicy({ domain: sourceDomain }, { prisma });
   if (!assertion.active && requiresExactAuthorizationTeam(params.config, teamPolicy)) {
     throw new AppError('FORBIDDEN', 403, 'TOKEN_EXCHANGE_TEAM_CONTEXT_REQUIRED');
   }
@@ -326,6 +330,8 @@ async function exchangeConfidentialSubjectTokenInsidePolicyLock(
             orgId: assertion.active.orgId,
             assuranceId: assertion.verifiedAssuranceId,
             agentGrant: assertion.verifiedAgentGrant?.evidence,
+            prevalidatedAssurance: sourceAssurance,
+            policy: teamPolicy,
             groupsEnabled: params.config.org_features?.groups_enabled,
           },
           { crossProductPrisma: prisma, policyPrisma: prisma, prisma },
@@ -340,14 +346,16 @@ async function exchangeConfidentialSubjectTokenInsidePolicyLock(
     throw new AppError('FORBIDDEN', 403, 'TOKEN_EXCHANGE_SUBJECT_FORBIDDEN');
   }
   try {
-    await assertEmailDomainAllowedForLogin(
-      { userId: assertion.sub, domain: sourceDomain, orgId: assertion.active?.orgId, teamId: assertion.active?.teamId },
-      { prisma },
-    );
-    await assertNotBannedAtLogin(
-      { userId: assertion.sub, domain: sourceDomain, orgId: assertion.active?.orgId, teamId: assertion.active?.teamId, ip: null },
-      { prisma },
-    );
+    await Promise.all([
+      assertEmailDomainAllowedForLogin(
+        { userId: assertion.sub, domain: sourceDomain, orgId: assertion.active?.orgId, teamId: assertion.active?.teamId },
+        { prisma },
+      ),
+      assertNotBannedAtLogin(
+        { userId: assertion.sub, domain: sourceDomain, orgId: assertion.active?.orgId, teamId: assertion.active?.teamId, ip: null },
+        { prisma },
+      ),
+    ]);
   } catch (error) {
     if (error instanceof AppError && error.statusCode === 403) {
       throw new AppError('FORBIDDEN', 403, 'TOKEN_EXCHANGE_SUBJECT_FORBIDDEN');

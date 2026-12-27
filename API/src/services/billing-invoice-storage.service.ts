@@ -1,7 +1,7 @@
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 
-import { Storage } from '@google-cloud/storage';
+import type { Storage } from '@google-cloud/storage';
 
 import { getEnv, type Env } from '../config/env.js';
 import { AppError } from '../utils/errors.js';
@@ -78,15 +78,39 @@ export class FilesystemBillingInvoicePdfStorage implements BillingInvoicePdfStor
 }
 
 export class GcsBillingInvoicePdfStorage implements BillingInvoicePdfStorage {
+  private storageInstance?: Storage;
+  private storagePromise?: Promise<Storage>;
+
   public constructor(
     private readonly bucketName: string,
-    private readonly storage: Storage,
-  ) {}
+    storageOrOptions: Storage | { projectId?: string },
+  ) {
+    if ('bucket' in storageOrOptions && typeof storageOrOptions.bucket === 'function') {
+      this.storageInstance = storageOrOptions;
+    } else {
+      const projectId = (storageOrOptions as { projectId?: string }).projectId;
+      this.storagePromise = undefined;
+      this.loadStorage = async () => {
+        if (this.storageInstance) return this.storageInstance;
+        this.storagePromise ??= import('@google-cloud/storage').then(({ Storage: GcsStorage }) => {
+          this.storageInstance = new GcsStorage({ projectId });
+          return this.storageInstance;
+        });
+        return this.storagePromise;
+      };
+    }
+  }
+
+  private loadStorage: () => Promise<Storage> = async () => {
+    if (!this.storageInstance) throw new Error('GCS storage uninitialized');
+    return this.storageInstance;
+  };
 
   public async putImmutable(
     key: string, value: Uint8Array, contentType: 'application/pdf' | 'text/csv' = 'application/pdf',
   ): Promise<void> {
-    const file = this.storage.bucket(this.bucketName).file(validateBillingInvoiceStorageKey(key));
+    const storage = await this.loadStorage();
+    const file = storage.bucket(this.bucketName).file(validateBillingInvoiceStorageKey(key));
     try {
       await file.save(Buffer.from(value), {
         resumable: false,
@@ -104,7 +128,8 @@ export class GcsBillingInvoicePdfStorage implements BillingInvoicePdfStorage {
 
   public async read(key: string): Promise<Buffer> {
     try {
-      const [value] = await this.storage
+      const storage = await this.loadStorage();
+      const [value] = await storage
         .bucket(this.bucketName)
         .file(validateBillingInvoiceStorageKey(key))
         .download();
@@ -138,7 +163,7 @@ export function createBillingInvoicePdfStorage(env: Env = getEnv()): BillingInvo
   if (env.BILLING_INVOICE_STORAGE_PROVIDER === 'gcs' && env.BILLING_INVOICE_GCS_BUCKET) {
     return new GcsBillingInvoicePdfStorage(
       env.BILLING_INVOICE_GCS_BUCKET,
-      new Storage({ projectId: env.BILLING_INVOICE_GCS_PROJECT_ID }),
+      { projectId: env.BILLING_INVOICE_GCS_PROJECT_ID },
     );
   }
   if (env.BILLING_INVOICE_STORAGE_PROVIDER === 'scaleway_s3' && env.BILLING_INVOICE_SCALEWAY_BUCKET) {

@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { Prisma, type PrismaClient } from '@prisma/client';
 
 import { getAdminPrisma } from '../db/prisma.js';
+import { createAdaptiveScheduler } from '../utils/adaptive-scheduler.js';
 import { AppError } from '../utils/errors.js';
 import { prepareBillingCycleClose } from './billing-cycle-close.service.js';
 import { captureIssuedManualBillingCycle } from './billing-cycle-manual-invoice.service.js';
@@ -173,12 +174,13 @@ export function startManualCycleReconciliationScheduler(params: {
   log: { info: (details: object, message: string) => void;
     error: (details: object, message: string) => void };
   runBatch?: typeof runManualCycleReconciliationBatch;
+  initialDelayMs?: number;
 }): { stop: () => void } {
-  let running = false;
-  const run = async () => {
-    if (running) return;
-    running = true;
-    try {
+  const scheduler = createAdaptiveScheduler({
+    minIntervalMs: INTERVAL_MS,
+    maxIntervalMs: 5 * 60_000,
+    initialDelayMs: params.initialDelayMs,
+    run: async () => {
       let checked = 0;
       let held = 0;
       for (let index = 0; index < MAX_BATCHES_PER_TICK; index += 1) {
@@ -187,15 +189,14 @@ export function startManualCycleReconciliationScheduler(params: {
         held += result.held;
         if (result.checked < BATCH_SIZE) break;
       }
-      params.log.info({ checked, held }, 'manual billing cycle reconciliation');
-    } catch (error) {
+      if (checked > 0 || held > 0) {
+        params.log.info({ checked, held }, 'manual billing cycle reconciliation');
+      }
+      return checked > 0 || held > 0;
+    },
+    onError: (error) => {
       params.log.error({ code: failureCode(error) }, 'manual billing cycle reconciliation failed');
-    } finally {
-      running = false;
-    }
-  };
-  void run();
-  const timer = setInterval(() => { void run(); }, INTERVAL_MS);
-  timer.unref();
-  return { stop: () => clearInterval(timer) };
+    },
+  });
+  return { stop: () => { void scheduler.stop(); } };
 }

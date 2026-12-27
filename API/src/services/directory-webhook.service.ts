@@ -3,6 +3,7 @@ import { z } from 'zod';
 import type { PrismaClient } from '@prisma/client';
 import { getEnv } from '../config/env.js';
 import { getAdminPrisma } from '../db/prisma.js';
+import { createAdaptiveScheduler } from '../utils/adaptive-scheduler.js';
 
 const TargetsSchema = z.array(z.object({
   domain: z.string().min(1),
@@ -75,17 +76,19 @@ export async function deliverDirectoryWebhooks(input: {
 
 export function startDirectoryWebhookDelivery(input: {
   log: { error: (details: object, message: string) => void };
+  initialDelayMs?: number;
 }): { stop: () => Promise<void> } {
   const targets = parseDirectoryWebhookTargets(getEnv().DIRECTORY_WEBHOOK_TARGETS_JSON);
-  let running: Promise<void> | undefined;
-  const run = () => {
-    if (running || !targets.length) return;
-    running = deliverDirectoryWebhooks({ targets }).then(() => undefined).catch((error: unknown) => {
+  if (!targets.length) {
+    return { stop: async () => undefined };
+  }
+  return createAdaptiveScheduler({
+    minIntervalMs: 500,
+    maxIntervalMs: 15_000,
+    initialDelayMs: input.initialDelayMs,
+    run: async () => (await deliverDirectoryWebhooks({ targets })) > 0,
+    onError: (error) => {
       input.log.error({ error }, 'Directory webhook delivery failed');
-    }).finally(() => { running = undefined; });
-  };
-  run();
-  const timer = setInterval(run, 500);
-  timer.unref();
-  return { stop: async () => { clearInterval(timer); await running; } };
+    },
+  });
 }

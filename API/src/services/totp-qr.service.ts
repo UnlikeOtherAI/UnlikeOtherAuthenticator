@@ -1,4 +1,3 @@
-import { renderSVG } from '@unlikeotherai/qr-art';
 import { fetch } from 'undici';
 
 import { TOTP_QR_LOGO_DEADLINE_MS, TOTP_QR_LOGO_MAX_BYTES } from '../config/constants.js';
@@ -239,6 +238,7 @@ export async function renderTotpQrSvg(
   const otpAuthUri = assertOtpAuthUri(params.otpAuthUri);
   const logoSrc = params.logoUrl ? await inlineLogoUrl(params.logoUrl, deps) : '';
 
+  const { renderSVG } = await import('@unlikeotherai/qr-art');
   const svg = renderSVG(otpAuthUri, {
     size: 384,
     shape: 'square',

@@ -393,7 +393,7 @@ function getConfigJwks(jwksUrl: string): ReturnType<typeof createRemoteJWKSet> {
   return jwks;
 }
 
-function assertConfigJwtHeader(configJwt: string): void {
+function assertConfigJwtHeader(configJwt: string): string {
   const header = decodeProtectedHeader(configJwt);
   if (header.alg !== 'RS256') {
     throw new AppError('BAD_REQUEST', 400);
@@ -401,6 +401,7 @@ function assertConfigJwtHeader(configJwt: string): void {
   if (typeof header.kid !== 'string' || !header.kid.trim()) {
     throw new AppError('BAD_REQUEST', 400);
   }
+  return header.kid;
 }
 
 /**
@@ -420,12 +421,9 @@ export async function verifyConfigJwtSignature(
 export async function verifyConfigJwtSignatureWithKeyDomain(
   configJwt: string,
   jwksUrl: string,
-): Promise<{ payload: JWTPayload; keyDomain: string | null }> {
+): Promise<{ payload: JWTPayload; keyDomain: string | null; keyDomainAllowedRedirectUrls?: string[] }> {
   try {
-    assertConfigJwtHeader(configJwt);
-
-    const header = decodeProtectedHeader(configJwt);
-    const kid = typeof header.kid === 'string' ? header.kid : '';
+    const kid = assertConfigJwtHeader(configJwt);
 
     if (kid && getEnv().DATABASE_URL) {
       const dbKey = await findJwkByKidDb(kid).catch(() => null);
@@ -435,7 +433,11 @@ export async function verifyConfigJwtSignatureWithKeyDomain(
           algorithms: [...CONFIG_JWT_ALLOWED_ALGS],
           clockTolerance: 30,
         });
-        return { payload, keyDomain: dbKey.domain.domain };
+        return {
+          payload,
+          keyDomain: dbKey.domain.domain,
+          ...(dbKey.domain.allowedRedirectUrls ? { keyDomainAllowedRedirectUrls: dbKey.domain.allowedRedirectUrls } : {}),
+        };
       }
     }
 

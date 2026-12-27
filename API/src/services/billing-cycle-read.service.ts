@@ -2,8 +2,6 @@ import type { BillingOrganisationFinancialDto as FinancialDto } from '../contrac
 import { createHash } from 'node:crypto';
 
 import { type Prisma, type PrismaClient } from '@prisma/client';
-import { Ajv2020 } from 'ajv/dist/2020.js';
-import * as ajvFormats from 'ajv-formats';
 
 import {
   BILLING_CYCLES_DOWNLOAD_PATH,
@@ -14,6 +12,7 @@ import {
 } from '../contracts/billing-statement-v1.js';
 import { getAdminPrisma } from '../db/prisma.js';
 import { AppError } from '../utils/errors.js';
+import { createLazyJsonSchemaValidator } from '../utils/json-schema-validator.js';
 import type { BillingCustomerLocale } from './billing-copy-locale.js';
 import { localizeBillingCycleDetail } from './billing-cycle-display.service.js';
 import type { BillingActorEndpoint } from './billing-actor-audience.service.js';
@@ -25,10 +24,8 @@ import { listOrganisationCycles,readOrganisationCycle,downloadOrganisationCycle 
 import { organisationHistorySubject } from './billing-organisation-history.service.js';
 import type { OrganisationHistorySelection } from './billing-organisation-history.service.js';
 
-const validator = new Ajv2020({ allErrors: true, strict: true });
-ajvFormats.default.default(validator);
-const validate = validator.compile(billingCycleDetailV2JsonSchema);
-const validateFinancial=validator.compile(billingOrganisationFinancialV1Schemas.cycle_detail_response);
+const validate = createLazyJsonSchemaValidator(billingCycleDetailV2JsonSchema);
+const validateFinancial = createLazyJsonSchemaValidator(billingOrganisationFinancialV1Schemas.cycle_detail_response);
 
 export type BillingCycleContext = OrganisationHistorySelection & {
   credential: VerifiedBillingAppKey;

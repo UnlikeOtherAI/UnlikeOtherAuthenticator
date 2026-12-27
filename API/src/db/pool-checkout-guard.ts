@@ -58,6 +58,9 @@ function checksOutConnection(prop: string): boolean {
 }
 
 export function guardPoolCheckouts(client: PrismaClient, pool: PoolName): PrismaClient {
+  let cachedTxRaw: unknown;
+  let cachedTxWrapped: PrismaClient['$transaction'] | undefined;
+  const boundMethods = new Map<string, { raw: unknown; resolved: unknown }>();
   return new Proxy(client, {
     get(target, prop) {
       const value = Reflect.get(target, prop);
@@ -65,16 +68,30 @@ export function guardPoolCheckouts(client: PrismaClient, pool: PoolName): Prisma
 
       reportNestedCheckout(pool, prop);
 
-      if (prop === '$transaction') return trackedTransaction(target, pool);
-      return typeof value === 'function' ? value.bind(target) : value;
+      if (prop === '$transaction') {
+        if (value !== cachedTxRaw || !cachedTxWrapped) {
+          cachedTxRaw = value;
+          cachedTxWrapped = trackedTransaction(target, value as AnyTransaction, pool);
+        }
+        return cachedTxWrapped;
+      }
+
+      const cached = boundMethods.get(prop);
+      if (cached && cached.raw === value) return cached.resolved;
+      const resolved = typeof value === 'function' ? value.bind(target) : value;
+      boundMethods.set(prop, { raw: value, resolved });
+      return resolved;
     },
   });
 }
 
 type AnyTransaction = (...args: unknown[]) => Promise<unknown>;
 
-function trackedTransaction(client: PrismaClient, pool: PoolName): PrismaClient['$transaction'] {
-  const raw = client.$transaction as AnyTransaction;
+function trackedTransaction(
+  client: PrismaClient,
+  raw: AnyTransaction,
+  pool: PoolName,
+): PrismaClient['$transaction'] {
 
   const transaction: AnyTransaction = (first, ...rest) => {
     // Batch form `$transaction([...])` runs no caller code while it holds the connection.

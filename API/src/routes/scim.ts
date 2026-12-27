@@ -7,6 +7,21 @@ import { authenticateScim, listScimResources, mutateScimResource, scimResource,
 import { AppError } from '../utils/errors.js';
 import { projectScimResource } from '../services/enterprise-scim-protocol.service.js';
 
+const ScimConnectionParamSchema = z.object({ connectionId: z.string().min(1).max(100) }).passthrough();
+const ScimConnectionExactSchema = z.object({ connectionId: z.string() });
+const ScimResourceIdParamSchema = z.object({ connectionId: z.string(), id: z.string() });
+const ScimListQuerySchema = z.object({
+  filter: z.string().max(1000).optional(),
+  startIndex: z.coerce.number().int().min(1).default(1),
+  count: z.coerce.number().int().min(0).max(200).default(100),
+  attributes: z.string().max(1000).optional(),
+  excludedAttributes: z.string().max(1000).optional(),
+}).strict();
+const ScimProjectionQuerySchema = z.object({
+  attributes: z.string().max(1000).optional(),
+  excludedAttributes: z.string().max(1000).optional(),
+}).strict();
+
 export function registerScimRoutes(app: FastifyInstance): void {
   // Encapsulate SCIM routes in a child plugin so the 500 KB `application/scim+json`
   // body parser and SCIM response hooks only apply to `/scim/v2/*` endpoints.
@@ -33,7 +48,7 @@ export function registerScimRoutes(app: FastifyInstance): void {
     const base = '/scim/v2/c/:connectionId';
     const rate = createRateLimiter({ keyBuilder: (request) => `scim:${normalizeRateLimitIp(request.ip)}`, limit: 120, windowMs: 60000 });
     const authorize = async (request: Parameters<typeof rate>[0]) => {
-      const { connectionId } = z.object({ connectionId: z.string().min(1).max(100) }).passthrough().parse(request.params);
+      const { connectionId } = ScimConnectionParamSchema.parse(request.params);
       await authenticateScim(connectionId, typeof request.headers.authorization === 'string' ? request.headers.authorization : undefined);
     };
     const preHandler = [rate, authorize];
@@ -75,28 +90,26 @@ export function registerScimRoutes(app: FastifyInstance): void {
     for (const resourceType of ['Users', 'Groups']) {
       const path = `${base}/${resourceType}`;
       scim.get(path, { preHandler }, async (request) => {
-        const { connectionId } = z.object({ connectionId: z.string() }).parse(request.params);
-        const query = z.object({ filter: z.string().max(1000).optional(), startIndex: z.coerce.number().int().min(1).default(1),
-          count: z.coerce.number().int().min(0).max(200).default(100), attributes: z.string().max(1000).optional(),
-          excludedAttributes: z.string().max(1000).optional() }).strict().parse(request.query);
+        const { connectionId } = ScimConnectionExactSchema.parse(request.params);
+        const query = ScimListQuerySchema.parse(request.query);
         const result = await listScimResources(connectionId, resourceType, query);
         return { ...result, Resources: result.Resources.map((resource) => projectScimResource(resource, query)) };
       });
       scim.get(`${path}/:id`, { preHandler }, async (request, reply) => {
-        const { connectionId, id } = z.object({ connectionId: z.string(), id: z.string() }).parse(request.params);
+        const { connectionId, id } = ScimResourceIdParamSchema.parse(request.params);
         const row = await getAdminPrisma().scimResourceLink.findFirst({ where: { id, connectionId, resourceType, deletedAt: null } });
         if (!row) throw new AppError('NOT_FOUND', 404);
-        const projection = z.object({ attributes: z.string().max(1000).optional(), excludedAttributes: z.string().max(1000).optional() }).strict().parse(request.query);
+        const projection = ScimProjectionQuerySchema.parse(request.query);
         return reply.header('ETag', `W/"${row.version}"`).send(projectScimResource(scimResource(row), projection));
       });
       scim.post(path, { preHandler }, async (request, reply) => {
-        const { connectionId } = z.object({ connectionId: z.string() }).parse(request.params);
+        const { connectionId } = ScimConnectionExactSchema.parse(request.params);
         const resource = await mutateScimResource(connectionId, resourceType, request.body, { bearer: request.headers.authorization });
         return reply.code(201).header('Location', resource?.meta.location ?? '').header('ETag', resource?.meta.version ?? '').send(resource);
       });
       for (const method of ['PUT', 'PATCH', 'DELETE'] as const) scim.route({ method, url: `${path}/:id`, preHandler,
         handler: async (request, reply) => {
-          const { connectionId, id } = z.object({ connectionId: z.string(), id: z.string() }).parse(request.params);
+          const { connectionId, id } = ScimResourceIdParamSchema.parse(request.params);
           const ifMatch = typeof request.headers['if-match'] === 'string' ? request.headers['if-match'] : undefined;
           const resource = await mutateScimResource(connectionId, resourceType, request.body,
             { id, ifMatch, patch: method === 'PATCH', remove: method === 'DELETE', bearer: request.headers.authorization });

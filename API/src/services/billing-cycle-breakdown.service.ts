@@ -1,12 +1,9 @@
-import { readFile } from 'node:fs/promises';
-
-import { PDFDocument, rgb, type PDFFont, type PDFPage } from 'pdf-lib';
+import type { PDFDocument, PDFFont, PDFPage, RGB } from 'pdf-lib';
 
 import type { BillingCycleDetailV2 } from '../contracts/billing-statement-v1.js';
 import { AppError } from '../utils/errors.js';
+import { loadDejaVuFontBytes, loadFontkit, loadPdfLib } from '../utils/pdf-lib-lazy.js';
 
-const regularFont = new URL('../../../assets/fonts/DejaVuSans.ttf', import.meta.url);
-const boldFont = new URL('../../../assets/fonts/DejaVuSans-Bold.ttf', import.meta.url);
 const pageWidth = 595;
 const pageHeight = 842;
 const margin = 42;
@@ -108,7 +105,7 @@ function newPage(context: DrawContext): void {
   context.y = pageHeight - margin;
   context.page.drawText('UOA - Customer billing charge breakdown', {
     x: margin, y: context.y, font: context.bold, size: 10,
-    color: rgb(0.16, 0.2, 0.27),
+    color: { type: 'RGB', red: 0.16, green: 0.2, blue: 0.27 } as RGB,
   });
   context.y -= 28;
 }
@@ -152,7 +149,7 @@ function draw(context: DrawContext, value: string, options?: { bold?: boolean; s
   for (const line of wrapCycleBreakdownText(value, font, size)) {
     if (context.y < bottom) newPage(context);
     context.page.drawText(line, { x: margin, y: context.y, font, size,
-      color: rgb(0.14, 0.17, 0.22) });
+      color: { type: 'RGB', red: 0.14, green: 0.17, blue: 0.22 } as RGB });
     context.y -= size + 6;
   }
 }
@@ -161,11 +158,16 @@ export async function renderBillingCycleBreakdownPdf(detail: BillingCycleDetailV
   if (detail.state === 'open_preview') {
     throw new AppError('BAD_REQUEST', 409, 'BILLING_CYCLE_PREVIEW_NOT_FINAL');
   }
+  const [{ PDFDocument, rgb }, fontkit, [regularBytes, boldBytes]] = await Promise.all([
+    loadPdfLib(),
+    loadFontkit(),
+    loadDejaVuFontBytes(),
+  ]);
   const document = await PDFDocument.create();
-  document.registerFontkit((await import('@pdf-lib/fontkit')).default);
+  document.registerFontkit(fontkit);
   const [regular, bold] = await Promise.all([
-    readFile(regularFont).then((bytes) => document.embedFont(bytes)),
-    readFile(boldFont).then((bytes) => document.embedFont(bytes)),
+    document.embedFont(regularBytes),
+    document.embedFont(boldBytes),
   ]);
   const context: DrawContext = {
     document, page: document.addPage([pageWidth, pageHeight]), regular, bold,
@@ -221,7 +223,7 @@ export async function renderBillingCycleBreakdownPdf(detail: BillingCycleDetailV
     draw(context, 'Some usage or credit evidence remains under reconciliation.');
   }
   const pages = document.getPages();
-  pages.forEach((page, index) => page.drawText(`Page ${index + 1} of ${pages.length}`, {
+  pages.forEach((page: PDFPage, index: number) => page.drawText(`Page ${index + 1} of ${pages.length}`, {
     x: margin, y: 30, font: regular, size: 8, color: rgb(0.38, 0.42, 0.47),
   }));
   return Buffer.from(await document.save());

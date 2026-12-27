@@ -899,6 +899,7 @@ model RefreshToken {
   @@index([clientId])
   @@index([expiresAt])
   @@index([createdAt])
+  @@index([userId, domain, teamId], map: "refresh_tokens_user_domain_team_idx")
   @@map("refresh_tokens")
 }
 
@@ -1819,6 +1820,7 @@ model TeamInvite {
   @@index([teamId, email])
   @@index([acceptedAt])
   @@index([revokedAt])
+  @@index([email], map: "team_invites_email_idx")
   @@map("team_invites")
 }
 
@@ -2946,6 +2948,7 @@ model BillingSeatSubscription {
   seatChanges         BillingAutomaticSeatChange[]
 
   @@index([serviceId, orgId, teamId, activatedAt])
+  @@index([orgId], map: "billing_seat_subscriptions_org_id_idx")
   @@map("billing_seat_subscriptions")
 }
 
@@ -5666,6 +5669,7 @@ model OrgSsoConnection {
   scimResources ScimResourceLink[]
   scimTokens ScimConnectionToken[]
   @@unique([id,clientDomain,orgId])
+  @@index([clientDomain, orgId], map: "org_sso_connections_client_domain_org_idx")
   @@map("org_sso_connections")
 }
 
@@ -5683,6 +5687,7 @@ model OrganisationEmailDomain {
   failures Int @default(0)
   createdAt DateTime @default(now()) @map("created_at")
   @@index([clientDomain,emailDomain,status])
+  @@index([status, checkedAt], map: "org_email_domains_status_checked_at_idx")
   @@map("organisation_email_domains")
 }
 
@@ -5704,6 +5709,7 @@ model ExternalIdentity {
   lastAuthenticatedAt DateTime? @map("last_authenticated_at")
   connection OrgSsoConnection @relation(fields:[connectionId,clientDomain,orgId],references:[id,clientDomain,orgId],onDelete:Restrict)
   @@unique([connectionId,issuer,tenant,subject])
+  @@index([userId], map: "external_identities_user_id_idx")
   @@map("external_identities")
 }
 
@@ -5751,6 +5757,7 @@ model SessionAssurance {
   @@index([familyId])
   @@index([clientDomain,orgId,userId])
   @@index([derivedFromId])
+  @@index([expiresAt], map: "session_assurances_expires_at_idx")
   @@map("session_assurances")
 }
 
@@ -5830,6 +5837,7 @@ model ScimResourceLink {
   connection OrgSsoConnection @relation(fields:[connectionId,clientDomain,orgId],references:[id,clientDomain,orgId],onDelete:Restrict)
   @@unique([connectionId,resourceType,externalId])
   @@unique([connectionId,resourceType,subjectBinding])
+  @@index([connectionId, userId], map: "scim_resource_links_connection_user_idx")
   @@map("scim_resource_links")
 }
 
@@ -5938,6 +5946,8 @@ model OrgRevocationConsumer {
   nextAttemptAt DateTime @default(now()) @map("next_attempt_at")
   failureCount Int @default(0) @map("failure_count")
   retentionSequence BigInt @default(0) @map("retention_sequence")
+  @@index([enabled, nextAttemptAt], map: "org_revocation_consumers_enabled_next_idx")
+  @@index([enabled, machineCapabilityVersion, machineNextAttemptAt], map: "org_revocation_consumers_machine_due_idx")
   @@map("org_revocation_consumers")
 }
 

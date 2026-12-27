@@ -1,6 +1,4 @@
 import type { FastifyInstance, FastifyRequest } from 'fastify';
-import { Ajv2020 } from 'ajv/dist/2020.js';
-import * as ajvFormats from 'ajv-formats';
 import { z } from 'zod';
 
 import {
@@ -26,15 +24,14 @@ import {
   listBillingCycles,
 } from '../../services/billing-cycle-read.service.js';
 import { AppError } from '../../utils/errors.js';
+import { createLazyJsonSchemaValidator } from '../../utils/json-schema-validator.js';
 import { readBillingPresentation } from './billing-presentation.js';
 import { BillingFinancialSubjectRequestSchema as BillingSubjectRequestSchema, readBillingActorHeader } from './billing-request.js';
 
-const validator = new Ajv2020({ allErrors: true, strict: true });
-ajvFormats.default.default(validator);
-const validateList = validator.compile(billingCyclesListV2JsonSchema);
-const validateDetail = validator.compile(billingCycleDetailV2JsonSchema);
-const validateFinancialList=validator.compile(billingOrganisationFinancialV1Schemas.cycles_list_response);
-const validateFinancialDetail=validator.compile(billingOrganisationFinancialV1Schemas.cycle_detail_response);
+const validateList = createLazyJsonSchemaValidator(billingCyclesListV2JsonSchema);
+const validateDetail = createLazyJsonSchemaValidator(billingCycleDetailV2JsonSchema);
+const validateFinancialList = createLazyJsonSchemaValidator(billingOrganisationFinancialV1Schemas.cycles_list_response);
+const validateFinancialDetail = createLazyJsonSchemaValidator(billingOrganisationFinancialV1Schemas.cycle_detail_response);
 const historySubject=BillingSubjectRequestSchema.extend({financial_scope:z.literal('organisation').optional(),
   billing_mode:z.enum(['live','sandbox']).optional()});
 const listRequest = historySubject.extend({

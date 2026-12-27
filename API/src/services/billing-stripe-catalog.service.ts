@@ -1,9 +1,10 @@
 import { BillingMonthlyChargeBasis, type PrismaClient } from '@prisma/client';
 import { createHash } from 'node:crypto';
-import Stripe from 'stripe';
+import type Stripe from 'stripe';
 
 import { getAdminPrisma } from '../db/prisma.js';
 import { AppError } from '../utils/errors.js';
+import { loadStripeConstructor } from '../utils/stripe-lazy.js';
 import {
   assertStripeObjectLivemode,
   type StripeAccountContext,
@@ -150,11 +151,12 @@ export async function ensureStripeCatalog(
     if (!catalog.stripeProductId || !catalog.stripeMeterId) {
       throw new AppError('INTERNAL', 500, 'STRIPE_CATALOG_INCOMPLETE');
     }
+    const StripeClient = await loadStripeConstructor();
     const price = await params.stripe.prices.create(
       {
         product: catalog.stripeProductId,
         currency: params.currency.toLowerCase(),
-        unit_amount_decimal: Stripe.Decimal.from(STRIPE_RATED_MINOR_UNIT_PRICE),
+        unit_amount_decimal: StripeClient.Decimal.from(STRIPE_RATED_MINOR_UNIT_PRICE),
         recurring: {
           interval: 'month',
           usage_type: 'metered',
@@ -249,11 +251,12 @@ export async function ensureStripeTariffPrice(
     if (!params.catalog.stripeProductId) {
       throw new AppError('INTERNAL', 500, 'STRIPE_CATALOG_INCOMPLETE');
     }
+    const StripeClient = await loadStripeConstructor();
     const price = await params.stripe.prices.create(
       {
         product: params.catalog.stripeProductId,
         currency: params.catalog.currency.toLowerCase(),
-        unit_amount_decimal: Stripe.Decimal.from(params.tariff.monthlyAmountMinor),
+        unit_amount_decimal: StripeClient.Decimal.from(params.tariff.monthlyAmountMinor),
         recurring: { interval: 'month', usage_type: 'licensed' },
         nickname: 'Monthly subscription',
         metadata: {

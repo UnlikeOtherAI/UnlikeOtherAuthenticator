@@ -1,7 +1,6 @@
 import type { FastifyInstance,FastifyRequest } from 'fastify';
 import { z } from 'zod';
-import { Ajv2020 } from 'ajv/dist/2020.js';
-import * as ajvFormats from 'ajv-formats';
+import { createLazyJsonSchemaValidator } from '../../utils/json-schema-validator.js';
 import { BILLING_ORGANISATION_CAPABILITIES_PATH,BILLING_ORGANISATION_OVERVIEW_PATH,
   BILLING_ORGANISATION_SCHEMA_PATH,BILLING_ORGANISATION_EXAMPLE_PATH,BILLING_ORGANISATION_OPENAPI_PATH,
   BILLING_ORGANISATION_FINANCIAL_SCHEMA_PATH,billingOrganisationProtocolV1JsonSchema,
@@ -24,12 +23,11 @@ import { AppError } from '../../utils/errors.js';
 import { BillingSubjectRequestSchema,BillingFinancialSubjectRequestSchema,readBillingActorHeader } from './billing-request.js';
 import { readBillingPresentation } from './billing-presentation.js';
 
-const validator=new Ajv2020({allErrors:true,strict:true});ajvFormats.default.default(validator);
-const capabilities=validator.compile(billingOrganisationCapabilitiesV1JsonSchema);
-const authority=validator.compile(billingCapabilitiesV2JsonSchema);
-const teamOverview=validator.compile(billingTeamOverviewV1JsonSchema);
-const overview=validator.compile(billingOrganisationOverviewV1JsonSchema);
-const region=validator.compile(billingOrganisationFinancialV1Schemas.region_response);
+const capabilities=createLazyJsonSchemaValidator(billingOrganisationCapabilitiesV1JsonSchema);
+const authority=createLazyJsonSchemaValidator(billingCapabilitiesV2JsonSchema);
+const teamOverview=createLazyJsonSchemaValidator(billingTeamOverviewV1JsonSchema);
+const overview=createLazyJsonSchemaValidator(billingOrganisationOverviewV1JsonSchema);
+const region=createLazyJsonSchemaValidator(billingOrganisationFinancialV1Schemas.region_response);
 const overviewRequest=BillingFinancialSubjectRequestSchema.extend({
   billing_month:z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/).optional()}).strict();
 const regionRequest=BillingFinancialSubjectRequestSchema.extend({region:z.enum(['US','UK','EUROPE']).optional()}).strict();

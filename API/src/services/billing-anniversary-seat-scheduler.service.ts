@@ -2,6 +2,7 @@ import type { PrismaClient } from '@prisma/client';
 import type Stripe from 'stripe';
 
 import { getAdminPrisma } from '../db/prisma.js';
+import { createAdaptiveScheduler } from '../utils/adaptive-scheduler.js';
 import type { StripeInvoiceCashClient } from './billing-stripe-payment-evidence.service.js';
 import { collectAnniversarySeat } from './billing-anniversary-seat-collection.service.js';
 import {
@@ -141,18 +142,18 @@ export async function runAnniversarySeatCycle(deps?: {
 }
 
 export function startAnniversarySeatScheduler(params: {
-  log: { error: (details: object, message: string) => void }; runCycle?: typeof runAnniversarySeatCycle;
+  log: { error: (details: object, message: string) => void };
+  runCycle?: typeof runAnniversarySeatCycle;
+  initialDelayMs?: number;
 }) {
-  let running = false;
-  const run = async () => {
-    if (running) return;
-    running = true;
-    try { await (params.runCycle ?? runAnniversarySeatCycle)({ log: params.log }); }
-    catch { params.log.error({}, 'Automatic seat collection cycle failed'); }
-    finally { running = false; }
-  };
-  void run();
-  const timer = setInterval(() => void run(), 5_000);
-  timer.unref();
-  return { stop: () => clearInterval(timer) };
+  const scheduler = createAdaptiveScheduler({
+    minIntervalMs: 5_000,
+    maxIntervalMs: 60_000,
+    initialDelayMs: params.initialDelayMs,
+    run: async () => (await (params.runCycle ?? runAnniversarySeatCycle)({ log: params.log })) > 0,
+    onError: () => {
+      params.log.error({}, 'Automatic seat collection cycle failed');
+    },
+  });
+  return { stop: () => { void scheduler.stop(); } };
 }

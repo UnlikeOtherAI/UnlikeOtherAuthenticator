@@ -91,8 +91,19 @@ export type AccessTokenClaims = {
   };
 };
 
+const textEncoder = new TextEncoder();
+const secretKeyCache = new Map<string, Uint8Array>();
+
 function sharedSecretKey(sharedSecret: string): Uint8Array {
-  return new TextEncoder().encode(sharedSecret);
+  const cached = secretKeyCache.get(sharedSecret);
+  if (cached) return cached;
+  const encoded = textEncoder.encode(sharedSecret);
+  if (secretKeyCache.size >= 8) {
+    const oldest = secretKeyCache.keys().next().value;
+    if (oldest !== undefined) secretKeyCache.delete(oldest);
+  }
+  secretKeyCache.set(sharedSecret, encoded);
+  return encoded;
 }
 
 type AccessTokenPrisma = Pick<PrismaClient, 'user'> & Partial<Pick<PrismaClient, 'organisation' | 'team'>>;

@@ -1,5 +1,6 @@
 import { Prisma } from '@prisma/client';
 import { getAdminPrisma } from '../db/prisma.js';
+import { createAdaptiveScheduler } from '../utils/adaptive-scheduler.js';
 import { boundedEnterpriseTxt, suspendEnterpriseDomainLinks } from './org-email-domain.service.js';
 import { hashAssuranceReference } from './session-assurance.service.js';
 import { lockEnterpriseOutbox } from './org-sso-revocation.service.js';
@@ -42,7 +43,7 @@ export async function pruneEnterpriseTransients(db = getAdminPrisma()) {
 }
 
 /** Network work stays outside the authority transaction; the exact observed revision is rechecked before committing. */
-export async function recheckEnterpriseDomains(resolver = boundedEnterpriseTxt, db = getAdminPrisma()) {
+export async function recheckEnterpriseDomains(resolver = boundedEnterpriseTxt, db = getAdminPrisma()): Promise<number> {
   const due = await db.organisationEmailDomain.findMany({ where: { status: 'VERIFIED', OR: [
     { checkedAt: null }, { checkedAt: { lt: new Date(Date.now() - 6 * 3600000) } },
   ] }, orderBy: [{ checkedAt: 'asc' }, { id: 'asc' }], take: 10 });
@@ -63,16 +64,28 @@ export async function recheckEnterpriseDomains(resolver = boundedEnterpriseTxt, 
       if (lapsed) await suspendEnterpriseDomainLinks(current, tx);
     }, { timeout: 30000 });
   }
+  return due.length;
 }
 
-export function startEnterpriseMaintenance(log: { error: (value: unknown, message: string) => void }) {
-  let stopped = false; let running: Promise<void> | undefined;
-  const tick = async () => {
-    try { await pruneEnterpriseTransients(); if (!stopped) await recheckEnterpriseDomains(); }
-    catch { log.error({ code: 'ENTERPRISE_MAINTENANCE_UNAVAILABLE' }, 'enterprise maintenance unavailable'); }
-    finally { running = undefined; }
-  };
-  const timer = setInterval(() => { if (!stopped && !running) running = tick(); }, 60000);
-  timer.unref(); running = tick();
-  return { stop: async () => { stopped = true; clearInterval(timer); await running; } };
+export function startEnterpriseMaintenance(
+  log: { error: (value: unknown, message: string) => void },
+  options?: { initialDelayMs?: number },
+) {
+  let stopped = false;
+  const scheduler = createAdaptiveScheduler({
+    minIntervalMs: 5_000,
+    idleInitialIntervalMs: 15 * 60_000,
+    maxIntervalMs: 15 * 60_000,
+    initialDelayMs: options?.initialDelayMs,
+    run: async () => {
+      const deleted = await pruneEnterpriseTransients();
+      if (stopped) return false;
+      const checked = await recheckEnterpriseDomains();
+      return deleted >= 200 || checked >= 10;
+    },
+    onError: () => {
+      log.error({ code: 'ENTERPRISE_MAINTENANCE_UNAVAILABLE' }, 'enterprise maintenance unavailable');
+    },
+  });
+  return { stop: async () => { stopped = true; await scheduler.stop(); } };
 }

@@ -58,6 +58,7 @@ The tree below reflects the current `API/src` layout. It is a snapshot — when 
 /API
   /src
     app.ts                  — Fastify app setup, plugin and middleware registration
+    app-core.ts             — Shared Fastify base configuration, pooled CSP nonce, and security plugins
     server.ts               — Server entry point
     /cli
       provision-stripe-commercial-catalog.ts — Guarded Stripe catalog validation and local provisioning entry point
@@ -92,6 +93,8 @@ The tree below reflects the current `API/src` layout. It is a snapshot — when 
       user-access-token.ts          — Validates a user access token (no role requirement) for /avatar/me dual auth
     /routes
       index.ts              — Top-level route registration and global 404 handler
+      lazy-route-groups.ts  — Prefix-based single-flight lazy sub-app dispatcher for route groups
+      lazy-ws-routes.ts     — Lazy-loading WebSocket route stubs registered on the main HTTP server
       admin-ui.ts           — Serves the static admin SPA bundle
       config-jwks.ts        — GET /.well-known/jwks.json (public config JWT verification keys)
       /root
@@ -268,6 +271,7 @@ The tree below reflects the current `API/src` layout. It is a snapshot — when 
       auto-onboarding.service.ts            — Auto-onboarding flow
       authorization-code.service.ts         — Epoch-bound scoped code issuance and one-transaction consumption
       authorization-origin-lock.service.ts  — Product → user → team → signature authorization lock order
+      background-schedulers.service.ts      — Staggered, lazily imported production background worker coordinator
       billing-actor.service.ts              — Credential-bound short-lived actor JWT verification
       billing-app-key.service.ts            — Product app-key minting, lookup, revocation, and audit
       billing-credit-account.service.ts     — Exact Stripe account/mode shared-team credit account and portfolio perspective
@@ -333,10 +337,12 @@ The tree below reflects the current `API/src` layout. It is a snapshot — when 
       config-debug.service.ts               — Config debug introspection
       config-fetch.service.ts               — Config URL fetch
       config-fetch-diagnostics.service.ts   — Config fetch diagnostics
+      config-handshake-sanitize.service.ts  — Handshake error-log sanitizer and JWT redaction helpers
       config-jwks.service.ts                — Config JWKS fetch/cache
       config-jwt-source.service.ts          — Config JWT source resolution
       config-secret-scan.service.ts         — Config secret-leak scanning
       config-validation-guidance.service.ts — Config validation guidance text
+      config-verified-cache.service.ts      — Deterministic verified config payload memoization (post-signature check)
       config.service.ts                     — Config JWT verification orchestrator
       confidential-assertion-use.service.ts — Durable source+jti one-time claims for confidential exchange
       confidential-chained-token-exchange.service.ts — Verify and narrow UOA-issued audience-bound subjects for app-to-app chains
@@ -448,6 +454,7 @@ The tree below reflects the current `API/src` layout. It is a snapshot — when 
         social-state.service.ts             — Social-state OAuth parameter signing
         index.ts                            — Social provider registry
     /utils
+      adaptive-scheduler.ts          — Non-overlapping background poller with exponential idle backoff
       app-logger.ts                  — Structured logger (internal details only)
       avatar-svg.ts                  — Deterministic generated-avatar API (djb2 seed, style/size selection)
       avatar-url.ts                  — User and team avatar image URLs carried in identity payloads (domain-hash and admin forms)
@@ -461,14 +468,19 @@ The tree below reflects the current `API/src` layout. It is a snapshot — when 
       error-auth-provider-explanations.ts — Auth-provider error explanations
       error-response.ts              — Public error-body builder
       errors.ts                      — Generic error factory (never leaks specifics)
+      fastify-lazy-schema.ts         — Lazy Fastify validator/serializer schema compiler wrapper
       hash.ts                        — Hashing helpers (domain + secret, tokens)
       http-url.ts                    — HTTP URL validation
       image-sniff.ts                 — Magic-byte PNG/JPEG/WebP sniffing (upload and proxy validation)
+      json-schema-validator.ts       — Shared lazy Ajv2020 JSON Schema validator singleton
+      pdf-lib-lazy.ts                — Lazy loader for pdf-lib, fontkit, and cached DejaVuSans font bytes
       pkce.ts                        — PKCE helpers
       rs256-jwk.ts                   — Shared private/public RSA JWK structural validation
       ssrf.ts                        — SSRF safeguards
       static-file.ts                 — Static-file serving helpers
+      stripe-lazy.ts                 — Lazy CJS/ESM Stripe SDK loader and provider-error matcher
       theme-sanitizer.ts             — Theme sanitization
+      tldts-lazy.ts                  — Lazy loader for tldts domain parsing
       twofa-secret.ts                — 2FA secret helpers
       verification-token.ts          — Verification token helpers
   /prisma

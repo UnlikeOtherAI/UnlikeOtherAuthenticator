@@ -77,51 +77,24 @@ export async function pruneExpiredSecurityData(
   const tokenCutoff = subtractDays(now, env.TOKEN_PRUNE_RETENTION_DAYS);
   const loginLogCutoff = subtractDays(now, env.LOG_RETENTION_DAYS);
 
-  const [
-    pendingRegistrations,
-    facebookEmailProofs,
-    telephoneCallChallenges,
-    telephoneChallenges,
-    telephoneSmsAdmissions,
-    telephoneLookups,
-    debugLoginGrants,
-    refreshTokens,
-    authorizationCodes,
-    confidentialAssertionUses,
-    loginSessionUses,
-    verificationTokens,
-    loginLogs,
-    handshakeErrorLogs,
-  ] = await Promise.all([
-    prisma.pendingRegistration.deleteMany({ where: { expiresAt: { lt: now } } }),
-    prisma.facebookEmailProof.deleteMany({ where: { expiresAt: { lt: now } } }),
-    prisma.telephoneCallChallenge.deleteMany({ where: { createdAt: { lt: subtractDays(now, 1) } } }),
-    prisma.telephoneChallenge.deleteMany({ where: { createdAt: { lt: subtractDays(now, 1) } } }),
-    prisma.telephoneSmsAdmission.deleteMany({ where: { createdAt: { lt: subtractDays(now, 30) } } }),
-    prisma.telephoneLookup.deleteMany({ where: { createdAt: { lt: subtractDays(now, 30) } } }),
-    prisma.debugLoginGrant.deleteMany({ where: { expiresAt: { lt: now } } }),
-    prisma.refreshToken.deleteMany({
-      where: { expiresAt: { lt: tokenCutoff } },
-    }),
-    prisma.authorizationCode.deleteMany({
-      where: { expiresAt: { lt: now } },
-    }),
-    prisma.confidentialAssertionUse.deleteMany({
-      where: { expiresAt: { lte: now } },
-    }),
-    prisma.loginSessionUse.deleteMany({
-      where: { expiresAt: { lte: now } },
-    }),
-    prisma.verificationToken.deleteMany({
-      where: { expiresAt: { lt: now } },
-    }),
-    prisma.loginLog.deleteMany({
-      where: { createdAt: { lt: loginLogCutoff } },
-    }),
-    prisma.handshakeErrorLog.deleteMany({
-      where: { createdAt: { lt: loginLogCutoff } },
-    }),
-  ]);
+  // Execute sequentially so background pruning uses at most 1 connection from
+  // the 2-connection admin pool instead of starving live auth/org requests.
+  const oneDayAgo = subtractDays(now, 1);
+  const thirtyDaysAgo = subtractDays(now, 30);
+  const pendingRegistrations = await prisma.pendingRegistration.deleteMany({ where: { expiresAt: { lt: now } } });
+  const facebookEmailProofs = await prisma.facebookEmailProof.deleteMany({ where: { expiresAt: { lt: now } } });
+  const telephoneCallChallenges = await prisma.telephoneCallChallenge.deleteMany({ where: { createdAt: { lt: oneDayAgo } } });
+  const telephoneChallenges = await prisma.telephoneChallenge.deleteMany({ where: { createdAt: { lt: oneDayAgo } } });
+  const telephoneSmsAdmissions = await prisma.telephoneSmsAdmission.deleteMany({ where: { createdAt: { lt: thirtyDaysAgo } } });
+  const telephoneLookups = await prisma.telephoneLookup.deleteMany({ where: { createdAt: { lt: thirtyDaysAgo } } });
+  const debugLoginGrants = await prisma.debugLoginGrant.deleteMany({ where: { expiresAt: { lt: now } } });
+  const refreshTokens = await prisma.refreshToken.deleteMany({ where: { expiresAt: { lt: tokenCutoff } } });
+  const authorizationCodes = await prisma.authorizationCode.deleteMany({ where: { expiresAt: { lt: now } } });
+  const confidentialAssertionUses = await prisma.confidentialAssertionUse.deleteMany({ where: { expiresAt: { lte: now } } });
+  const loginSessionUses = await prisma.loginSessionUse.deleteMany({ where: { expiresAt: { lte: now } } });
+  const verificationTokens = await prisma.verificationToken.deleteMany({ where: { expiresAt: { lt: now } } });
+  const loginLogs = await prisma.loginLog.deleteMany({ where: { createdAt: { lt: loginLogCutoff } } });
+  const handshakeErrorLogs = await prisma.handshakeErrorLog.deleteMany({ where: { createdAt: { lt: loginLogCutoff } } });
 
   return {
     pendingRegistrationsDeleted: pendingRegistrations.count,

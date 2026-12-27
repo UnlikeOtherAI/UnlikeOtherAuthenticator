@@ -1,15 +1,13 @@
 import { credentialArtifactSource } from '../credential-artifact.service.js';
 import { publicCredentialSource } from './credential-source.service.js';
-import { createLocalJWKSet, jwtVerify } from 'jose';
+import { jwtVerify } from 'jose';
 import type { Prisma, PrismaClient } from '@prisma/client';
 import { getPublicBaseUrl } from '../../config/env.js';
 import { AppError } from '../../utils/errors.js';
 import { verifyDomainAuthToken } from '../domain-secret.service.js';
-import { assertNotBannedAtLogin } from '../ban-policy.service.js';
-import { assertEmailDomainAllowedForLogin } from '../login-domain-policy.service.js';
 import { lockSignaturePolicyForDecision } from '../signature-policy-lock.service.js';
 import { evaluateSignaturePolicy } from '../signature-policy.service.js';
-import { getAccessTokenPublicJwks, signKelpieConnectionTicket } from './access-token.service.js';
+import { getAccessTokenLocalJwks, signKelpieConnectionTicket } from './access-token.service.js';
 import { authorizePublicAccount, verifyPublicAccountToken } from './account.service.js';
 import { getOAuthClient } from './client.service.js';
 import { buildMcpClientConfig } from './config.service.js';
@@ -24,17 +22,15 @@ export async function authorizeKelpieAccount(
   surface: 'kelpie_connect' | 'kelpie_pair' = 'kelpie_connect',
 ): Promise<void> {
   try {
-    // Pins app revision and credential epoch against every security-policy writer.
-    await authorizePublicAccount(account, tx, surface);
-    const client = await getOAuthClient(account.clientId, tx);
-    if (client?.nativeApp?.identifier !== KELPIE_APP_ID ||
+    // Pins app revision and credential epoch against every security-policy writer,
+    // and enforces active user, 2FA, login email-domain policy, and ban checks in this tx.
+    const client = await authorizePublicAccount(account, tx, surface);
+    if (client.nativeApp?.identifier !== KELPIE_APP_ID ||
         !client.scopes.includes(requiredScope) ||
         !client.nativeApp.scopes.includes(requiredScope)) rejectKelpieConnection();
     validatePublicScopes(requiredScope, client.scopes);
     const domain = await tx.clientDomain.findUnique({ where: { domain: account.domain }, select: { status: true } });
     if (domain?.status === 'disabled') rejectKelpieConnection();
-    await assertNotBannedAtLogin(account, { prisma: tx });
-    await assertEmailDomainAllowedForLogin(account, { prisma: tx });
     await lockSignaturePolicyForDecision(tx, account.domain);
     if (!(await evaluateSignaturePolicy(account, { prisma: tx })).complete) rejectKelpieConnection();
   } catch (error) {
@@ -72,7 +68,7 @@ export async function validateKelpieConnectionTicket(params: {
   if (params.domain !== new URL(resource).host) rejectKelpieConnection();
   let payload;
   try {
-    payload = (await jwtVerify(params.ticket, createLocalJWKSet(await getAccessTokenPublicJwks()), {
+    payload = (await jwtVerify(params.ticket, await getAccessTokenLocalJwks(), {
       algorithms: ['RS256'], typ: 'at+jwt', issuer, audience: resource,
       requiredClaims: ['sub', 'iat', 'exp', 'jti', 'client_id', 'app_id', 'tv', 'twofa', 'scope', 'token_use'],
     })).payload;

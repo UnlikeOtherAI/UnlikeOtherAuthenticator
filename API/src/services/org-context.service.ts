@@ -1,5 +1,5 @@
 import type { AgentGrantEvidence } from './agent-connection-grant-evidence.service.js';
-import type { PrismaClient } from '@prisma/client';
+import type { PrismaClient, SessionAssurance } from '@prisma/client';
 
 import { getEnv } from '../config/env.js';
 import { getAdminPrisma, getPrisma } from '../db/prisma.js';
@@ -12,8 +12,13 @@ import { productOrgMemberWhere, productTeamMemberWhere } from './guest-membershi
 import { GUEST_ROLE } from './role-grants.js';
 import {
   resolveProductTeamPolicy,
+  type ProductTeamPolicy,
   type ProductTeamPolicyPrisma,
 } from './product-team-policy.service.js';
+
+type Settled<T> = { ok: true; value: T } | { ok: false; error: unknown };
+const settle = <T>(p: Promise<T>): Promise<Settled<T>> =>
+  p.then((value) => ({ ok: true as const, value }), (error: unknown) => ({ ok: false as const, error }));
 
 type OrgContextPrisma = PrismaClient;
 
@@ -63,6 +68,8 @@ export async function getActiveUserOrgContext(
     allowCrossDomain?: boolean;
     /** An agent connection grant's rechecked evidence, standing in for a session proof's SSO method only. */
     agentGrant?: AgentGrantEvidence;
+    /** Already-validated SessionAssurance from the same transaction (skips re-validation). */
+    prevalidatedAssurance?: SessionAssurance | null;
   },
   deps?: OrgContextDeps,
 ): Promise<OrgContext | null> {
@@ -92,56 +99,89 @@ export async function getActiveUserOrgContext(
     select: {
       orgId: true,
       role: true,
-      org: { select: { slug: true,ownerId:true } },
+      org: { select: { slug: true, ownerId: true } },
     },
   });
 
   if (!orgMembership) return null;
 
-  await assertOrgAccessPolicy({ userId, domain, orgId: orgMembership.orgId, assuranceId: params.assuranceId,
-    authenticationEvidenceId: params.authenticationEvidenceId, agentGrant: params.agentGrant }, prisma);
+  const isOrgManager =
+    orgMembership.role === 'owner' ||
+    orgMembership.role === 'admin' ||
+    orgMembership.org.ownerId === userId;
 
-  // The function exposes only this person's unpaid seat scopes to this relying party; the
-  // tenant connection has no read privileges on the underlying financial or credential tables.
-  const unpaid = await prisma.$queryRaw<Array<{ team_id: string | null }>>`
-    SELECT team_id FROM billing_pending_product_seats(${orgMembership.orgId},${userId},${domain})`;
-  if (unpaid.some(row => row.team_id === null)) return null;
-  const teamMemberships = await prisma.teamMember.findMany({
-    where: {
-      userId,
-      status: 'ACTIVE',
-      team: {
-        orgId: orgMembership.orgId,
-        lifecycleStatus: 'ACTIVE',
-        ...(unpaid.length ? { id: { notIn: unpaid.flatMap(row => row.team_id ? [row.team_id] : []) } } : {}),
-        org: { lifecycleStatus: 'ACTIVE' },
+  // Run org access policy, unpaid seat lookup, team memberships, org-managed teams,
+  // and optional group memberships in one parallel wave, then filter unpaid teams in JS.
+  const [policyRes, unpaidRes, teamMembershipsRes, admittedRes, groupMembershipsRes] = await Promise.all([
+    settle(assertOrgAccessPolicy({
+      userId, domain, orgId: orgMembership.orgId, assuranceId: params.assuranceId,
+      authenticationEvidenceId: params.authenticationEvidenceId, agentGrant: params.agentGrant,
+      prevalidatedAssurance: params.prevalidatedAssurance,
+    }, prisma)),
+    // The function exposes only this person's unpaid seat scopes to this relying party; the
+    // tenant connection has no read privileges on the underlying financial or credential tables.
+    settle(prisma.$queryRaw<Array<{ team_id: string | null }>>`
+      SELECT team_id FROM billing_pending_product_seats(${orgMembership.orgId},${userId},${domain})`),
+    settle(prisma.teamMember.findMany({
+      where: {
+        userId,
+        status: 'ACTIVE',
+        team: {
+          orgId: orgMembership.orgId,
+          lifecycleStatus: 'ACTIVE',
+          org: { lifecycleStatus: 'ACTIVE' },
+        },
+        AND: [productTeamMemberWhere(domain)],
       },
-      AND: [productTeamMemberWhere(domain)],
-    },
-    orderBy: { teamId: 'asc' },
-    select: {
-      teamId: true,
-      teamRole: true,
-    },
-  });
+      orderBy: { teamId: 'asc' },
+      select: { teamId: true, teamRole: true },
+    })),
+    isOrgManager
+      ? settle(prisma.team.findMany({
+          where: { orgId: orgMembership.orgId, AND: [activeTeamAuthorityWhere(userId)] },
+          select: { id: true },
+          orderBy: { id: 'asc' },
+        }))
+      : Promise.resolve({ ok: true as const, value: [] as Array<{ id: string }> }),
+    params.groupsEnabled
+      ? settle(prisma.groupMember.findMany({
+          where: { userId, group: { orgId: orgMembership.orgId } },
+          orderBy: { groupId: 'asc' },
+          select: { groupId: true, isAdmin: true },
+        }))
+      : Promise.resolve({ ok: true as const, value: [] as Array<{ groupId: string; isAdmin: boolean }> }),
+  ]);
 
+  if (!policyRes.ok) throw policyRes.error;
+  if (!unpaidRes.ok) throw unpaidRes.error;
+  const unpaid = unpaidRes.value;
+  if (unpaid.some((row) => row.team_id === null)) return null;
+  if (!teamMembershipsRes.ok) throw teamMembershipsRes.error;
+
+  const unpaidTeamIds = unpaid.length > 0
+    ? new Set(unpaid.flatMap((row) => (row.team_id ? [row.team_id] : [])))
+    : null;
   const teamRoles: Record<string, string> = {};
-  const teams = teamMemberships.map((row) => {
+  const teams: string[] = [];
+  for (const row of teamMembershipsRes.value) {
+    if (unpaidTeamIds?.has(row.teamId)) continue;
     teamRoles[row.teamId] = row.teamRole;
-    return row.teamId;
-  });
+    teams.push(row.teamId);
+  }
   // Effective org authority is not a TeamMember record. Claims list selectable
   // teams while retaining the org role as the source of that authority.
-  if(orgMembership.role==='owner'||orgMembership.role==='admin'||orgMembership.org.ownerId===userId) {
+  if (isOrgManager) {
+    if (!admittedRes.ok) throw admittedRes.error;
+    const managerRole = orgMembership.org.ownerId === userId ? 'owner' : orgMembership.role;
     // Org authority reaches every team, so a guest row it also holds never narrows it.
-    for(const teamId of teams)if(teamRoles[teamId]===GUEST_ROLE){
-      teamRoles[teamId]=orgMembership.org.ownerId===userId?'owner':orgMembership.role;
+    for (const teamId of teams) {
+      if (teamRoles[teamId] === GUEST_ROLE) teamRoles[teamId] = managerRole;
     }
-    const admitted=await prisma.team.findMany({where:{orgId:orgMembership.orgId,
-      ...(unpaid.length ? { id: { notIn: unpaid.flatMap(row => row.team_id ? [row.team_id] : []) } } : {}),
-      AND:[activeTeamAuthorityWhere(userId)]},select:{id:true},orderBy:{id:'asc'}});
-    for(const team of admitted)if(!teams.includes(team.id)){
-      teams.push(team.id);teamRoles[team.id]=orgMembership.org.ownerId===userId?'owner':orgMembership.role;
+    const existing = new Set(teams);
+    for (const team of admittedRes.value) {
+      if (unpaidTeamIds?.has(team.id) || existing.has(team.id)) continue;
+      teams.push(team.id);
+      teamRoles[team.id] = managerRole;
     }
     teams.sort();
   }
@@ -158,19 +198,8 @@ export async function getActiveUserOrgContext(
     return context;
   }
 
-  const groupMemberships = await prisma.groupMember.findMany({
-    where: {
-      userId,
-      group: {
-        orgId: orgMembership.orgId,
-      },
-    },
-    orderBy: { groupId: 'asc' },
-    select: {
-      groupId: true,
-      isAdmin: true,
-    },
-  });
+  if (!groupMembershipsRes.ok) throw groupMembershipsRes.error;
+  const groupMemberships = groupMembershipsRes.value;
 
   const groups = groupMemberships.map((row) => row.groupId);
   const groupAdmins = groupMemberships.filter((row) => row.isAdmin).map((row) => row.groupId);
@@ -198,13 +227,15 @@ export async function getActiveClientOrgContext(
     orgId: string;
     groupsEnabled?: boolean;
     agentGrant?: AgentGrantEvidence;
+    prevalidatedAssurance?: SessionAssurance | null;
+    policy?: ProductTeamPolicy;
   },
   deps?: OrgContextDeps,
 ): Promise<OrgContext | null> {
   const sameDomain = await getActiveUserOrgContext(params, deps);
   if (sameDomain) return sameDomain;
 
-  const policy = await resolveProductTeamPolicy(
+  const policy = params.policy ?? await resolveProductTeamPolicy(
     { domain: params.domain },
     {
       prisma: deps?.policyPrisma ?? (getAdminPrisma() as unknown as ProductTeamPolicyPrisma),
@@ -230,6 +261,7 @@ export async function getUserOrgContext(
     /** Resolve one requested organisation instead of the first active membership. */
     orgId?: string;
     agentGrant?: AgentGrantEvidence;
+    prevalidatedAssurance?: SessionAssurance | null;
   },
   deps?: OrgContextDeps,
 ): Promise<OrgContext | null> {
@@ -242,6 +274,7 @@ export async function getUserOrgContext(
       domain: params.domain,
       orgId: params.orgId,
       agentGrant: params.agentGrant,
+      prevalidatedAssurance: params.prevalidatedAssurance,
       groupsEnabled: params.config.org_features?.groups_enabled,
     },
     deps,

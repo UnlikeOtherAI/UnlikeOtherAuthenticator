@@ -1,5 +1,5 @@
 import { agentGrantSatisfiesSsoPolicy, type AgentGrantEvidence } from './agent-connection-grant-evidence.service.js';
-import type { PrismaClient } from '@prisma/client';
+import type { PrismaClient, SessionAssurance } from '@prisma/client';
 import { getAdminPrisma } from '../db/prisma.js';
 import { AppError } from '../utils/errors.js';
 import { currentSessionAssurance, validateSessionAssurance, type AssuranceDb } from './session-assurance.service.js';
@@ -28,7 +28,9 @@ export async function enterpriseReadiness(clientDomain: string, db = getAdminPri
 export async function assertOrgAccessPolicy(
   binding: { userId: string; domain: string; orgId: string; assuranceId?: string; authenticationEvidenceId?: string; allowConsumedEvidence?: boolean;
     /** An agent connection grant's evidence, already rechecked by its renewal. Never a session proof. */
-    agentGrant?: AgentGrantEvidence },
+    agentGrant?: AgentGrantEvidence;
+    /** Optional proof already validated in this exact request/transaction. */
+    prevalidatedAssurance?: SessionAssurance | null },
   db: AssuranceDb & Pick<PrismaClient, 'organisationEmailDomain'> = getAdminPrisma(),
 ): Promise<void> {
   let evidence: Awaited<ReturnType<typeof requireAuthenticationEvidence>> | undefined;
@@ -68,6 +70,12 @@ export async function assertOrgAccessPolicy(
     if (binding.agentGrant.subjectId === binding.userId && binding.agentGrant.sourceDomain === binding.domain
       && agentGrantSatisfiesSsoPolicy(binding.agentGrant, binding.orgId)) return;
     throw new AppError('FORBIDDEN', 403, 'SSO_TEAM_REAUTH_REQUIRED');
+  }
+  const prevalidated = binding.prevalidatedAssurance;
+  if (prevalidated && (!binding.assuranceId || prevalidated.id === binding.assuranceId) &&
+    prevalidated.userId === binding.userId && prevalidated.clientDomain === binding.domain &&
+    prevalidated.orgId === binding.orgId && prevalidated.method === 'sso') {
+    return;
   }
   const proof = binding.assuranceId ? await db.sessionAssurance.findUnique({ where: { id: binding.assuranceId } }) : currentSessionAssurance();
   if (!proof || proof.userId !== binding.userId || proof.clientDomain !== binding.domain ||

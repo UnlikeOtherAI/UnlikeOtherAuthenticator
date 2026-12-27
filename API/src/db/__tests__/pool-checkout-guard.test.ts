@@ -173,4 +173,20 @@ describe('guardPoolCheckouts', () => {
     expect(error.mock.calls[0][0]).toBe('[db:pool-checkout]');
     expect(error.mock.calls[0][1]).toMatch(nestedAdmin);
   });
+
+  it('reuses cached wrappers while honoring runtime spies on $transaction and raw methods', async () => {
+    const admin = guardPoolCheckouts(fakeClient().client, 'admin');
+    expect(admin.$transaction).toBe(admin.$transaction);
+    expect(admin.$queryRaw).toBe(admin.$queryRaw);
+
+    const txSpy = vi.spyOn(admin, '$transaction').mockRejectedValueOnce(new Error('tx-unavailable'));
+    await expect(admin.$transaction(async () => 'ok')).rejects.toThrow('tx-unavailable');
+    await expect(admin.$transaction(async (tx) => tx.user.findMany())).resolves.toEqual(['from-tx']);
+    txSpy.mockRestore();
+
+    const rawSpy = vi.spyOn(admin, '$queryRaw').mockRejectedValueOnce(new Error('raw-unavailable'));
+    await expect(admin.$queryRaw`SELECT 1`).rejects.toThrow('raw-unavailable');
+    rawSpy.mockRestore();
+    await expect(admin.$queryRaw`SELECT 1`).resolves.toEqual([]);
+  });
 });

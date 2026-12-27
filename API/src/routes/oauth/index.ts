@@ -16,16 +16,23 @@ import { registerOAuthRevokeRoute } from './revoke.js';
 import { registerOAuthTokenRoute } from './token.js';
 
 // Public-client / MCP OAuth profile (brief §22.14).
-export function registerOAuthRoutes(app: FastifyInstance): void {
+export function registerOAuthRoutes(
+  app: FastifyInstance,
+  options?: { includeWebsocket?: boolean; includeJwks?: boolean },
+): void {
   registerOAuthLifecycleStatus(app);
   registerNativeAppIcon(app);
   registerPublicSocialRoutes(app);
   registerOAuthAccountRoutes(app);
-  registerSettingsEvents(app);
+  if (options?.includeWebsocket !== false) {
+    registerSettingsEvents(app);
+  }
   registerKelpieConnectRoutes(app);
   registerKelpiePairRoutes(app);
   registerOAuthMetadataRoute(app);
-  registerOAuthJwksRoute(app);
+  if (options?.includeJwks !== false) {
+    registerOAuthJwksRoute(app);
+  }
   registerOAuthRegisterRoute(app);
   registerOAuthAuthorizeRoute(app);
   registerOAuthLoginRoute(app);

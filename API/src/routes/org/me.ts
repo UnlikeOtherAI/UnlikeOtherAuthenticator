@@ -66,54 +66,81 @@ export function registerOrgMeRoute(app: FastifyInstance): void {
       // with admin writers waiting for that epoch. See row-level-security.md §10.15.
       const { org, self, systemAdmin, assurance } = await runWithRequestAdminTransaction(request, async (prisma) => {
         let proof: Awaited<ReturnType<typeof validateSessionAssurance>> | undefined;
-        if (getEnv().DATABASE_URL) {
+        const hasDatabase = Boolean(getEnv().DATABASE_URL);
+        if (hasDatabase) {
           const context = request.tenantContext;
           if (!context) throw new Error('Organisation authority read requires tenantContext');
           await assertTenantEffectAuthority(request, context, prisma, prisma, { userEpochLock: 'shared' });
           // A proof or agent grant checked before acquiring this connection may have been revoked while queued.
-          if (claims.assuranceId) proof = await validateSessionAssurance({
-            id: claims.assuranceId, userId: claims.userId, credentialEpoch: claims.tokenVersion,
-            clientDomain: normalizedDomain, orgId: claims.active?.orgId ?? claims.org?.org_id,
-            teamId: claims.active?.teamId,
-          }, prisma);
-          if (claims.agentGrant?.id && claims.active) {
-            await admitAgentGrantAssertion({
-              handle: claims.agentGrant.id,
-              sourceDomain: normalizedDomain,
-              subjectId: claims.userId,
-              orgId: claims.active.orgId,
-              teamId: claims.active.teamId,
-              tokenVersion: claims.tokenVersion,
-              twoFaEnabled: config['2fa_enabled'] === true,
-              lock: true,
-            }, prisma);
-          }
+          const [validatedProof] = await Promise.all([
+            claims.assuranceId
+              ? validateSessionAssurance({
+                  id: claims.assuranceId, userId: claims.userId, credentialEpoch: claims.tokenVersion,
+                  clientDomain: normalizedDomain, orgId: claims.active?.orgId ?? claims.org?.org_id,
+                  teamId: claims.active?.teamId,
+                }, prisma)
+              : Promise.resolve(undefined),
+            claims.agentGrant?.id && claims.active
+              ? admitAgentGrantAssertion({
+                  handle: claims.agentGrant.id,
+                  sourceDomain: normalizedDomain,
+                  subjectId: claims.userId,
+                  orgId: claims.active.orgId,
+                  teamId: claims.active.teamId,
+                  tokenVersion: claims.tokenVersion,
+                  twoFaEnabled: config['2fa_enabled'] === true,
+                  lock: true,
+                }, prisma)
+              : Promise.resolve(undefined),
+          ]);
+          proof = validatedProof;
         }
+
+        // Run independent post-authority reads in one parallel wave on this pinned admin tx:
+        // domain role (for assurance), platform superuser, same-domain org context, product team
+        // policy, and self identity.
+        const [assuranceDomainRole, systemAdmin, initialContext, self, prefetchedPolicy] = await Promise.all([
+          proof
+            ? prisma.domainRole.findUnique({
+                where: { domain_userId: { domain: normalizedDomain, userId: claims.userId } },
+                select: { role: true },
+              })
+            : Promise.resolve(null),
+          !claims.agentGrant && hasDatabase
+            ? isPlatformSuperuser({ userId: claims.userId, prisma })
+            : Promise.resolve(false),
+          // Prefer the org the token is actually scoped to. A user can hold ACTIVE memberships in
+          // several organisations, and "the first active membership on this domain" would answer
+          // with a different org than every `/org/organisations/:orgId/**` call the same token can
+          // make — the sidebar and the surface it links to would disagree.
+          getUserOrgContext(
+            {
+              userId: claims.userId,
+              domain: normalizedDomain,
+              config,
+              assuranceId: claims.assuranceId,
+              agentGrant: claims.agentGrant,
+              ...(proof ? { prevalidatedAssurance: proof } : {}),
+              ...(claims.org?.org_id ? { orgId: claims.org.org_id } : {}),
+            },
+            { prisma },
+          ),
+          prisma.user.findUniqueOrThrow({
+            where: { id: claims.userId },
+            select: { id: true, name: true, email: true, userKey: true, lifecycleStatus: true },
+          }),
+          !claims.agentGrant
+            ? resolveProductTeamPolicy({ domain: normalizedDomain }, { prisma })
+            : Promise.resolve(undefined),
+        ]);
+        if (self.lifecycleStatus !== 'ACTIVE') throw new AppError('UNAUTHORIZED', 401, 'AUTHENTICATION_FAILED');
         // The proof this read just validated, in the words `POST /org/assurance/validate` uses,
         // so a product that needs both answers asks once. That route also requires the person's
         // role on this domain; without one the block is left out and the product asks there.
-        const assurance = proof && await prisma.domainRole.findUnique({
-          where: { domain_userId: { domain: normalizedDomain, userId: claims.userId } }, select: { role: true },
-        }) ? { ...assuranceValidationAnswer(proof), org_id: proof.orgId, team_id: proof.teamId } : undefined;
-        const systemAdmin = !claims.agentGrant && Boolean(getEnv().DATABASE_URL) && await isPlatformSuperuser({
-          userId: claims.userId,
-          prisma,
-        });
-        // Prefer the org the token is actually scoped to. A user can hold ACTIVE memberships in
-        // several organisations, and "the first active membership on this domain" would answer
-        // with a different org than every `/org/organisations/:orgId/**` call the same token can
-        // make — the sidebar and the surface it links to would disagree.
-        let context = await getUserOrgContext(
-          {
-            userId: claims.userId,
-            domain: normalizedDomain,
-            config,
-            assuranceId: claims.assuranceId,
-            agentGrant: claims.agentGrant,
-            ...(claims.org?.org_id ? { orgId: claims.org.org_id } : {}),
-          },
-          { prisma },
-        );
+        const assurance = proof && assuranceDomainRole
+          ? { ...assuranceValidationAnswer(proof), org_id: proof.orgId, team_id: proof.teamId }
+          : undefined;
+        let context = initialContext;
 
         // A recognized product can issue an exact team-scoped token for an organisation
         // owned by another product domain. Keep the legacy singular org block complete by
@@ -128,6 +155,7 @@ export function registerOrgMeRoute(app: FastifyInstance): void {
               orgId: selectedOrgId,
               assuranceId: claims.assuranceId,
               agentGrant: claims.agentGrant,
+              ...(proof ? { prevalidatedAssurance: proof } : {}),
               groupsEnabled: config.org_features?.groups_enabled,
             },
             { prisma, policyPrisma: prisma, crossProductPrisma: prisma },
@@ -142,7 +170,7 @@ export function registerOrgMeRoute(app: FastifyInstance): void {
           context = agentGrantOrgContext(context, teamId);
         }
         const sidebar = context && !claims.agentGrant;
-        const teamPolicy = sidebar ? await resolveProductTeamPolicy({ domain: normalizedDomain }, { prisma }) : undefined;
+        const teamPolicy = sidebar ? prefetchedPolicy : undefined;
         const [teamDirectory, pendingInvites] = sidebar ? await Promise.all([
           buildSidebarTeams(
             { userId: claims.userId, domain: normalizedDomain },
@@ -150,13 +178,13 @@ export function registerOrgMeRoute(app: FastifyInstance): void {
           ),
           buildSidebarPendingInvites(
             { userId: claims.userId, domain: normalizedDomain },
-            { prisma, invitePrisma: prisma, policy: teamPolicy },
+            {
+              prisma, invitePrisma: prisma, policy: teamPolicy,
+              ...(self.userKey !== undefined ? { callerUser: { email: self.email, userKey: self.userKey } } : {}),
+            },
           ),
         ]) : [[], []];
 
-        const self = await prisma.user.findUniqueOrThrow({ where: { id: claims.userId },
-          select: { id: true, name: true, email: true, lifecycleStatus: true } });
-        if (self.lifecycleStatus !== 'ACTIVE') throw new AppError('UNAUTHORIZED', 401, 'AUTHENTICATION_FAILED');
         return { org: context ? { ...context, team_directory: teamDirectory, pending_invites: pendingInvites } : null,
           self, systemAdmin, assurance };
       });

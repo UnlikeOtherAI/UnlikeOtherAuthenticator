@@ -17,6 +17,20 @@ import { acknowledgeMachineConsumer, machineReadyChallenge, MachineReadyInput } 
 import { registerMachineHttpErrors } from '../services/machine-http-errors.js';
 import { backendConfigIngressRateLimiter } from './auth/rate-limit-keys.js';
 
+const EmptyStrictBodySchema = z.object({}).strict();
+const MachineRequestIdParamSchema = z.object({ requestId: z.uuid() });
+const MachineProofBodySchema = z.object({ proof: MachineProof }).strict();
+const MachineRecoveryWithProofSchema = MachineRecoveryInput.extend({ proof: MachineProof }).strict();
+const MachineRevocationsQuerySchema = z.object({
+  domain: z.string(),
+  config_url: z.string(),
+  cursor: z.string().min(1).max(2000),
+  limit: z.coerce.number().int().min(1).max(200).default(100),
+}).strict();
+const MachineReconcileBodySchema = z.object({
+  enrollment_ids: z.array(z.uuid()).min(1).max(100),
+}).strict();
+
 export function registerMachineRoutes(app: FastifyInstance): void {
   app.get('/schemas/machine-enrollment-v1.json', async () => ({
     $schema: 'https://json-schema.org/draft/2020-12/schema', version: 1, capability: MACHINE_CAPABILITY,
@@ -43,7 +57,7 @@ export function registerMachineRoutes(app: FastifyInstance): void {
     const domain = (request: { config?: { domain: string } }) => request.config?.domain ?? machineRefused();
     routes.get('/capabilities', async () => machineCapabilities);
     routes.post('/management', async request => {
-      z.object({}).strict().parse(request.body);
+      EmptyStrictBodySchema.parse(request.body);
       const url = new URL('/auth', getPublicBaseUrl());
       if (!request.configUrl) machineRefused();
       url.searchParams.set('config_url', request.configUrl); url.searchParams.set('machine_management', 'true');
@@ -57,13 +71,13 @@ export function registerMachineRoutes(app: FastifyInstance): void {
       return createMachineRequest(domain(request), request.configUrl, request.config, request.body);
     });
     routes.post('/authorization-requests/:requestId/proof', async request => {
-      const { requestId } = z.object({ requestId: z.uuid() }).parse(request.params);
-      const { proof } = z.object({ proof: MachineProof }).strict().parse(request.body);
+      const { requestId } = MachineRequestIdParamSchema.parse(request.params);
+      const { proof } = MachineProofBodySchema.parse(request.body);
       return proveMachineRequest(domain(request), requestId, proof);
     });
     routes.post('/authorization-requests/:requestId/result', async request => {
-      const { requestId } = z.object({ requestId: z.uuid() }).parse(request.params);
-      z.object({}).strict().parse(request.body);
+      const { requestId } = MachineRequestIdParamSchema.parse(request.params);
+      EmptyStrictBodySchema.parse(request.body);
       return machineTransaction(tx => machineRequestResult(domain(request), requestId, tx));
     });
     routes.post('/challenges', async request => {
@@ -78,23 +92,22 @@ export function registerMachineRoutes(app: FastifyInstance): void {
     }
     routes.post('/recovery/challenge', async request => createMachineRecoveryChallenge(domain(request), request.body));
     routes.post('/recovery', async request => {
-      const { proof, ...input } = MachineRecoveryInput.extend({ proof: MachineProof }).strict().parse(request.body);
+      const { proof, ...input } = MachineRecoveryWithProofSchema.parse(request.body);
       return recoverMachineCredential(domain(request), input, proof);
     });
     routes.post('/revocations/checkpoint', async request => {
-      z.object({}).strict().parse(request.body); return machineCheckpoint(domain(request));
+      EmptyStrictBodySchema.parse(request.body); return machineCheckpoint(domain(request));
     });
     routes.get('/revocations', async request => {
-      const { cursor, limit } = z.object({ domain: z.string(), config_url: z.string(),
-        cursor: z.string().min(1).max(2000), limit: z.coerce.number().int().min(1).max(200).default(100) }).strict().parse(request.query);
+      const { cursor, limit } = MachineRevocationsQuerySchema.parse(request.query);
       return machineFeed(domain(request), cursor, limit);
     });
     routes.post('/reconcile', async request => {
-      const { enrollment_ids } = z.object({ enrollment_ids: z.array(z.uuid()).min(1).max(100) }).strict().parse(request.body);
+      const { enrollment_ids } = MachineReconcileBodySchema.parse(request.body);
       return machineTransaction(tx => reconcileMachineFences(domain(request), enrollment_ids, tx));
     });
     routes.post('/revocation-consumer/challenge', async request => {
-      z.object({}).strict().parse(request.body); return machineReadyChallenge(domain(request));
+      EmptyStrictBodySchema.parse(request.body); return machineReadyChallenge(domain(request));
     });
     routes.post('/revocation-consumer/ready', async request => machineBoundary(() =>
       acknowledgeMachineConsumer(domain(request), MachineReadyInput.parse(request.body))));

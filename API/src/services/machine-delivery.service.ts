@@ -1,6 +1,7 @@
 import { createHmac, randomBytes } from 'node:crypto';
 import { z } from 'zod';
 import { getAdminPrisma } from '../db/prisma.js';
+import { createAdaptiveScheduler } from '../utils/adaptive-scheduler.js';
 import { AppError } from '../utils/errors.js';
 import { machineEqual, machineHash, machineRefused } from './machine-crypto.js';
 import { machineClock, machineTransaction } from './machine-authority.service.js';
@@ -48,17 +49,24 @@ export async function acknowledgeMachineConsumer(domain: string, input: z.infer<
     return { ok: true, version: 1, machine_delivery_enabled: true };
   });
 }
-export async function deliverMachineEvents(shouldContinue: () => boolean = () => true) {
+const MachineEventAckSchema = z.object({
+  ok: z.literal(true),
+  version: z.literal(1),
+  event_id: z.string(),
+}).strict();
+
+export async function deliverMachineEvents(shouldContinue: () => boolean = () => true): Promise<number> {
   const db = getAdminPrisma();
   const consumers = await db.orgRevocationConsumer.findMany({ where: { enabled: true, machineCapabilityVersion: 1,
     machineNextAttemptAt: { lte: new Date() }, machineCursor: { not: null } }, take: 10, orderBy: { machineNextAttemptAt: 'asc' } });
+  let processed = 0;
   for (const consumer of consumers) {
-    if (!shouldContinue() || !consumer.machineCursor) return;
+    if (!shouldContinue() || !consumer.machineCursor) return processed;
     try {
       const batch = await machineFeed(consumer.clientDomain, consumer.machineCursor, 20);
       const secret = await openEnterpriseSecret(consumer.encryptedSecret, `revocations:${consumer.clientDomain}:${consumer.keyId}`);
       for (const event of batch.events) {
-        if (!shouldContinue()) return;
+        if (!shouldContinue()) return processed;
         const current = await db.orgRevocationConsumer.findUnique({ where: { clientDomain: consumer.clientDomain } });
         if (!current?.enabled || current.machineCapabilityVersion !== 1 || current.keyId !== consumer.keyId ||
           current.encryptedSecret !== consumer.encryptedSecret || current.machineCursor !== consumer.machineCursor ||
@@ -69,9 +77,11 @@ export async function deliverMachineEvents(shouldContinue: () => boolean = () =>
           method: 'POST', headers: { 'content-type': 'application/json', 'x-uoa-revocation-key-id': consumer.keyId,
             'x-uoa-revocation-timestamp': String(timestamp),
             'x-uoa-revocation-signature': signRevocationDelivery(body, secret, timestamp) }, body, limit: 4096 });
-        z.object({ ok: z.literal(true), version: z.literal(1), event_id: z.literal(event.id) }).strict().parse(JSON.parse(response));
+        const ack = MachineEventAckSchema.parse(JSON.parse(response));
+        if (ack.event_id !== event.id) throw new Error('MACHINE_EVENT_ACK_MISMATCH');
+        processed += 1;
       }
-      if (!shouldContinue()) return;
+      if (!shouldContinue()) return processed;
       await db.orgRevocationConsumer.updateMany({ where: { clientDomain: consumer.clientDomain,
         machineCursor: consumer.machineCursor, machineCapabilityVersion: 1, enabled: true, keyId: consumer.keyId,
         encryptedSecret: consumer.encryptedSecret, destination: consumer.destination }, data: {
@@ -85,15 +95,21 @@ export async function deliverMachineEvents(shouldContinue: () => boolean = () =>
           machineNextAttemptAt: new Date(Date.now() + Math.min(300000, 1000 * 2 ** failures)) } });
     }
   }
+  return processed;
 }
-export function startMachineEventDelivery(log: { error: (value: object, message: string) => void }) {
-  let stopped = false; let running: Promise<void> | undefined;
-  const tick = () => {
-    if (stopped || running) return;
-    running = deliverMachineEvents(() => !stopped).catch(() => {
+export function startMachineEventDelivery(
+  log: { error: (value: object, message: string) => void },
+  options?: { initialDelayMs?: number },
+) {
+  let stopped = false;
+  const scheduler = createAdaptiveScheduler({
+    minIntervalMs: 5_000,
+    maxIntervalMs: 60_000,
+    initialDelayMs: options?.initialDelayMs,
+    run: async () => (await deliverMachineEvents(() => !stopped)) > 0,
+    onError: () => {
       log.error({ code: 'MACHINE_EVENT_DELIVERY_UNAVAILABLE' }, 'Machine event delivery unavailable');
-    }).finally(() => { running = undefined; });
-  };
-  const timer = setInterval(tick, 5000); timer.unref(); tick();
-  return { stop: async () => { stopped = true; clearInterval(timer); await running; } };
+    },
+  });
+  return { stop: async () => { stopped = true; await scheduler.stop(); } };
 }

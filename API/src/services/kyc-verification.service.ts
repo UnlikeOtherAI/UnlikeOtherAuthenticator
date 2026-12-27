@@ -1,11 +1,12 @@
 import type { Prisma, PrismaClient } from '@prisma/client';
-import Stripe from 'stripe';
-import { getDomain } from 'tldts';
+import type Stripe from 'stripe';
 
 import { getEnv } from '../config/env.js';
 import { getAdminPrisma } from '../db/prisma.js';
 import { clientService } from '../utils/client-service.js';
 import { AppError } from '../utils/errors.js';
+import { getStripeConstructor } from '../utils/stripe-lazy.js';
+import { getRegistrableDomain } from '../utils/tldts-lazy.js';
 import { STRIPE_BILLING_API_VERSION, stripeSecretKeyLivemode } from './billing-stripe-client.service.js';
 import { GUEST_ROLE } from './role-grants.js';
 
@@ -62,7 +63,8 @@ export function resolveStripeIdentityRuntime(): { client: StripeIdentityClient; 
   const livemode = stripeSecretKeyLivemode(key);
   let client = cachedIdentityClients.get(key);
   if (!client) {
-    client = new Stripe(key, {
+    const StripeClient = getStripeConstructor();
+    client = new StripeClient(key, {
       apiVersion: STRIPE_BILLING_API_VERSION,
       maxNetworkRetries: 2,
       timeout: 20_000,
@@ -206,7 +208,7 @@ export function validateKycReturnUrl(returnUrl: string, verifiedDomain: string):
     if (isLoopback) {
       throw new AppError('BAD_REQUEST', 400, 'KYC_RETURN_URL_INVALID');
     }
-    const registrable = getDomain(serviceHostname, { allowPrivateDomains: true });
+    const registrable = getRegistrableDomain(serviceHostname, { allowPrivateDomains: true });
     const matchesDomain =
       host === serviceHostname ||
       host.endsWith(`.${serviceHostname}`) ||

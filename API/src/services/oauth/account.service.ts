@@ -1,13 +1,13 @@
 import { credentialArtifactSource } from '../credential-artifact.service.js';
 import { authorizeCredentialSurface } from '../credential-route-registry.service.js';
 import { publicCredentialSource } from './credential-source.service.js';
-import { createLocalJWKSet, jwtVerify } from 'jose';
+import { jwtVerify } from 'jose';
 import type { Prisma, PrismaClient } from '@prisma/client';
 import { getPublicBaseUrl } from '../../config/env.js';
 import { AppError } from '../../utils/errors.js';
 import { assertNotBannedAtLogin } from '../ban-policy.service.js';
 import { assertEmailDomainAllowedForLogin } from '../login-domain-policy.service.js';
-import { getAccessTokenPublicJwks } from './access-token.service.js';
+import { getAccessTokenLocalJwks } from './access-token.service.js';
 import { getOAuthClient } from './client.service.js';
 import { buildMcpClientConfig } from './config.service.js';
 import { validatePublicScopes } from './scopes.service.js';
@@ -19,7 +19,7 @@ import { isActiveUser } from '../entity-lifecycle.service.js';
 export async function verifyPublicAccountToken(authorization: string | undefined, scope: string) {
   try {
     if (!authorization?.startsWith('Bearer ')) throw new Error('missing');
-    const { payload } = await jwtVerify(authorization.slice(7), createLocalJWKSet(await getAccessTokenPublicJwks()), {
+    const { payload } = await jwtVerify(authorization.slice(7), await getAccessTokenLocalJwks(), {
       algorithms: ['RS256'], typ: 'at+jwt', issuer: getPublicBaseUrl(), audience: getPublicBaseUrl(),
       requiredClaims: ['sub', 'exp', 'iat', 'tv', 'client_id', 'domain', 'token_use'],
     });
@@ -44,7 +44,7 @@ export async function verifyPublicAccountToken(authorization: string | undefined
 export async function authorizePublicAccount(
   account: Awaited<ReturnType<typeof verifyPublicAccountToken>>, prisma: Prisma.TransactionClient,
   surface: 'public_access' | 'kelpie_connect' | 'kelpie_pair' = 'public_access',
-): Promise<void> {
+) {
   await lockProductTeamPolicyShared(prisma);
   const client = await getOAuthClient(account.clientId, prisma);
   if (!client) throw new AppError('UNAUTHORIZED', 401, 'AUTHENTICATION_FAILED');
@@ -53,19 +53,24 @@ export async function authorizePublicAccount(
   await authorizeCredentialSurface(surface, { userId: account.userId, clientDomain: account.domain, nativeApp: client.nativeApp?.identifier,
     credentialEpoch: account.credentialEpoch, assuranceId: account.assuranceId,
     authenticationEvidenceId: account.authenticationEvidenceId, allowConsumedEvidence: true, artifact: account.artifact }, prisma);
-  const user = await prisma.user.findUnique({ where: { id: account.userId }, select: { lifecycleStatus: true, accountExpiresAt: true, twoFaEnabled: true } });
-  const policy = await resolveTwoFaPolicy({ config: account.config, userId: account.userId }, { prisma });
+  const [user, policy] = await Promise.all([
+    prisma.user.findUnique({ where: { id: account.userId }, select: { lifecycleStatus: true, accountExpiresAt: true, twoFaEnabled: true } }),
+    resolveTwoFaPolicy({ config: account.config, userId: account.userId }, { prisma }),
+  ]);
   if (!user || !isActiveUser(user) || !isTwoFaAuthenticationSufficient({ policy, twoFaEnabled: user.twoFaEnabled, twoFaCompleted: account.twoFaCompleted })) {
     throw new AppError('UNAUTHORIZED', 401, 'AUTHENTICATION_FAILED');
   }
   try {
     const db = prisma as unknown as PrismaClient;
-    await assertEmailDomainAllowedForLogin({ userId: account.userId, domain: account.domain }, { prisma: db });
-    await assertNotBannedAtLogin({ userId: account.userId, domain: account.domain, ip: null }, { prisma: db });
+    await Promise.all([
+      assertEmailDomainAllowedForLogin({ userId: account.userId, domain: account.domain }, { prisma: db }),
+      assertNotBannedAtLogin({ userId: account.userId, domain: account.domain, ip: null }, { prisma: db }),
+    ]);
   } catch (error) {
     if (error instanceof AppError && error.statusCode === 403) {
       throw new AppError('UNAUTHORIZED', 401, 'AUTHENTICATION_FAILED');
     }
     throw error;
   }
+  return client;
 }
