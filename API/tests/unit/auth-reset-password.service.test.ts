@@ -279,6 +279,39 @@ describe('resetPasswordWithToken', () => {
     };
   }
 
+  it.each(['commit', 'rollback'])('keeps the reset result private and clears failures only on commit (%s)', async (outcome) => {
+    const stores = makeConsumePrisma();
+    const onPasswordReset = vi.fn();
+    const prisma = {
+      ...stores,
+      $transaction: async (fn: (tx: unknown) => Promise<unknown>) => {
+        const result = await fn({ ...stores, externalIdentity: { findFirst: async () => null } });
+        expect(onPasswordReset).not.toHaveBeenCalled();
+        if (outcome === 'rollback') throw new Error('commit failed');
+        return result;
+      },
+    };
+    const reset = resetPasswordWithToken(
+      { token: 'fixture', password: 'fixture', config: baseConfig(), configUrl: 'https://client.example.com/auth-config' },
+      {
+        prisma: prisma as never,
+        env: testEnv(),
+        sharedSecret: 'fixture',
+        hashEmailToken: () => 'fixture',
+        hashPassword: async () => 'fixture',
+        revokeAllRefreshTokensForUser: vi.fn() as never,
+        onPasswordReset,
+      },
+    );
+    if (outcome === 'rollback') {
+      await expect(reset).rejects.toThrow('commit failed');
+      expect(onPasswordReset).not.toHaveBeenCalled();
+    } else {
+      await expect(reset).resolves.toEqual({ userId: 'u1' });
+      expect(onPasswordReset).toHaveBeenCalledExactlyOnceWith('existing@example.com');
+    }
+  });
+
   it('rejects a sibling reset token from a superseded credential epoch', async () => {
     const prisma = makeConsumePrisma({ tokenVersion: 6, userTokenVersion: 7 });
     const revokeAllRefreshTokensForUser = vi.fn(async () => undefined);

@@ -15,6 +15,7 @@ export type ApiSuccess<T> = {
 export type ApiFailure = {
   ok: false;
   status: number;
+  retryAfter?: number;
   /** The generic error string from `{ error }` if present, otherwise null. */
   error: string | null;
   /** Machine-readable public error code when the API intentionally exposes one. */
@@ -98,7 +99,9 @@ export async function request<T>(
   const json = await parseJsonSafe(response);
 
   if (!response.ok) {
+    const seconds = response.status === 429 ? Number(response.headers?.get('Retry-After')) : 0;
     return {
+      ...(Number.isSafeInteger(seconds) && seconds > 0 ? { retryAfter: seconds } : {}),
       ok: false,
       status: response.status,
       error: extractError(json),

@@ -42,6 +42,17 @@ registration, then returns it to `false` and redeploys. Set the non-secret `TRUS
 the exact Caddy/Docker proxy network or CIDR so API rate limits and login/audit logs see the real
 client address; do not leave the Cloud Run/local default on the self-hosted stack.
 
+For dev only, the default setting now resolves the single Caddy container through Docker DNS.
+The receiver uses the container named `caddy` on the external `edge` network. The API accepts
+the rightmost forwarded address only from that private peer after the forward lookup and
+`caddy.edge` reverse lookup agree. It checks again on the first request after five seconds.
+Missing or ambiguous results disable forwarded addresses and log a warning. An explicit proxy
+IP or CIDR overrides discovery. Staging and production still use the configured list.
+
+After deploying dev, confirm the API logs report "Dev Caddy peer verified on edge". Compare
+two test sign-ins from different networks in the login log. Each should show the corresponding
+client address. Keep addresses, tokens and codes out of issue comments.
+
 ## Session-record custody key
 
 The API seals session records under a key it must be able to find (`ENTERPRISE_SSO_CUSTODY_PROVIDER`).

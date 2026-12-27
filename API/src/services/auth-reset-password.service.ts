@@ -36,6 +36,7 @@ type ResetPasswordPrisma = Pick<PrismaClient, '$transaction'> & {
 };
 
 type ResetPasswordDeps = {
+  onPasswordReset?: (userKey: string) => void;
   afterRefreshSessionLock?: () => Promise<void>;
   beforeRefreshSessionLock?: () => Promise<void>;
   env?: ReturnType<typeof getEnv>;
@@ -321,8 +322,10 @@ export async function resetPasswordWithToken(
       prisma: tx,
     });
 
-    return { userId: epoch.userId };
+    return { userId: epoch.userId, userKey: tokenRow.userKey };
   });
 
-  return result;
+  // A rolled-back reset must leave the password failure counter intact.
+  deps?.onPasswordReset?.(result.userKey);
+  return { userId: result.userId };
 }

@@ -1,4 +1,6 @@
 import React, { useState } from 'react';
+import { SignInService } from '../components/ui/SignInService.js';
+import { signInFeedback } from '../utils/sign-in-feedback.js';
 import { Button } from '../components/ui/Button.js';
 import { Input } from '../components/ui/Input.js';
 import { usePopup } from '../hooks/use-popup.js';
@@ -21,12 +23,12 @@ export function AccountRenewalPage(): React.JSX.Element {
   const [twoFactorCode, setTwoFactorCode] = useState('');
   const [busy, setBusy] = useState(false);
   const [sent, setSent] = useState(false);
-  const [error, setError] = useState(false);
+  const [error, setError] = useState<string | null>(null);
 
   async function submit(event: React.FormEvent) {
     event.preventDefault();
     setBusy(true);
-    setError(false);
+    setError(null);
     const path = clientId ? '/oauth/account-renewal' : '/auth/account-renewal';
     const query = clientId ? { client_id: clientId, redirect_uri: redirectUrl } : { config_url: configUrl };
     const result = challengeId
@@ -34,12 +36,13 @@ export function AccountRenewalPage(): React.JSX.Element {
       : await postJson<{ email: string }, { challengeId: string }>(`${path}/start`,
         { email: email.trim() }, query);
     setBusy(false);
-    if (!result.ok) { setError(true); return; }
+    if (!result.ok) { setError(signInFeedback(t, result, t('auth.renewal.error'))); return; }
     if (challengeId) setSent(true);
     else setChallengeId((result.data as { challengeId: string }).challengeId);
   }
 
   return <div className="flex flex-col gap-4">
+    <SignInService />
     <p role="status" className="rounded-[var(--uoa-radius-input)] border border-[var(--uoa-color-danger)] px-3 py-2 text-sm font-medium text-[var(--uoa-color-danger)]">
       {t('auth.renewal.expired')}
     </p>
@@ -55,9 +58,9 @@ export function AccountRenewalPage(): React.JSX.Element {
           <Input label={t('auth.accessStatus.totp')} inputMode="numeric" pattern="[0-9]{6}" maxLength={6}
             value={twoFactorCode} onChange={event => setTwoFactorCode(event.currentTarget.value)} />
         </>}
-        {error ? <p role="alert" className="text-sm text-[var(--uoa-color-danger)]">{t('auth.renewal.error')}</p> : null}
+        {error ? <p role="alert" className="text-sm text-[var(--uoa-color-danger)]">{error}</p> : null}
         <Button type="submit" disabled={busy}>{busy ? '…' : t(challengeId ? 'auth.renewal.submit' : 'auth.accessStatus.send')}</Button>
-        {challengeId ? <Button type="button" variant="secondary" onClick={() => { setChallengeId(null); setCode(''); setTwoFactorCode(''); setError(false); }}>
+        {challengeId ? <Button type="button" variant="secondary" onClick={() => { setChallengeId(null); setCode(''); setTwoFactorCode(''); setError(null); }}>
           {t('auth.accessStatus.restart')}</Button> : null}
       </form>}
     <Button type="button" variant="secondary" onClick={() => setView('login')}>{t('auth.renewal.back')}</Button>

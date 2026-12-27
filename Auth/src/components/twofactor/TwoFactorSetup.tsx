@@ -4,6 +4,7 @@ import { TwoFactorInput } from '../form/TwoFactorInput.js';
 import { Button } from '../ui/Button.js';
 import { QrCodeDisplay } from './QrCodeDisplay.js';
 import { usePopup, type TwoFactorSetupState } from '../../hooks/use-popup.js';
+import { signInFeedback } from '../../utils/sign-in-feedback.js';
 import { useTranslation } from '../../i18n/use-translation.js';
 import { postJson } from '../../utils/api.js';
 
@@ -16,7 +17,7 @@ type EnrollResponse = {
 
 export function TwoFactorSetup(): React.JSX.Element {
   const { t } = useTranslation();
-  const { configUrl, redirectTo, twoFactorSetup } = usePopup();
+  const { configUrl, redirectTo, twoFactorSetup, setView } = usePopup();
   const [setup, setSetup] = useState<TwoFactorSetupState | null>(twoFactorSetup);
   const [code, setCode] = useState('');
   const [loadingSetup, setLoadingSetup] = useState(Boolean(twoFactorSetup && !twoFactorSetup.qr_svg));
@@ -41,7 +42,7 @@ export function TwoFactorSetup(): React.JSX.Element {
       setLoadingSetup(false);
 
       if (!result.ok) {
-        setError(t('twoFactor.setup.error'));
+        setError(signInFeedback(t, result, t('twoFactor.setup.error')));
         return;
       }
 
@@ -72,7 +73,7 @@ export function TwoFactorSetup(): React.JSX.Element {
     setSubmitting(false);
 
     if (!result.ok) {
-      setError(t('twoFactor.setup.error'));
+      setError(signInFeedback(t, result, t('twoFactor.setup.error')));
       return;
     }
 
@@ -110,7 +111,11 @@ export function TwoFactorSetup(): React.JSX.Element {
           label={t('twoFactor.code.label')}
         />
 
-        {error ? <p className="text-sm text-[var(--uoa-color-danger)]">{error}</p> : null}
+        {error && <>
+          <p role="alert" className="text-sm text-[var(--uoa-color-danger)]">{error}</p>
+          <button type="button" className="text-sm text-[var(--uoa-color-primary)] hover:underline"
+            onClick={() => setView('login')}>{t('nav.backToLogin')}</button>
+        </>}
 
         <div className="mt-2">
           <Button variant="primary" type="submit" disabled={done || submitting || loadingSetup || code.length !== 6}>

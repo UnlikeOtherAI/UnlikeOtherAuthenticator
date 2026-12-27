@@ -5,6 +5,7 @@ import { Input } from '../ui/Input.js';
 import { PasswordInput } from '../ui/PasswordInput.js';
 import { PasswordRequirements } from './PasswordRequirements.js';
 import { usePopup } from '../../hooks/use-popup.js';
+import { signInFeedback } from '../../utils/sign-in-feedback.js';
 import { useTranslation } from '../../i18n/use-translation.js';
 import { postJson, type ApiResult } from '../../utils/api.js';
 import { checkPasswordPolicy } from '../../utils/password-policy.js';
@@ -72,7 +73,7 @@ export function SetPasswordForm(): React.JSX.Element {
         setError(t('form.setPassword.linkInvalid'));
         return;
       default:
-        setError(t('form.setPassword.error'));
+        setError(signInFeedback(t, result, t('form.setPassword.error')));
     }
   }
 

@@ -1,12 +1,13 @@
 import type { FastifyRequest } from 'fastify';
 
 import { parseBearerOrRawToken } from './org-role-guard.js';
-import { AppError } from '../utils/errors.js';
+import { RateLimitError, type LimitScope } from '../utils/errors.js';
 
 type KeyBuilder = (request: FastifyRequest) => string;
 
 type RateLimitOptions = {
   keyBuilder: KeyBuilder;
+  scope?: LimitScope;
   /**
    * A fixed ceiling, or one resolved per request when a route's callers are not
    * all the same kind of principal — e.g. an end user versus the tenant's own
@@ -23,6 +24,7 @@ type KeyedRateLimitOptions = { limit: number; windowMs: number };
 type WindowState = {
   count: number;
   resetAt: number;
+  failed?: Set<symbol>;
 };
 
 const windows = new Map<string, WindowState>();
@@ -68,7 +70,7 @@ function ensureCapacity(now: number) {
   }
 }
 
-function consume(key: string, limit: number, windowMs: number) {
+function consume(key: string, limit: number, windowMs: number, scope: LimitScope = 'other') {
   if (!key) {
     return;
   }
@@ -78,16 +80,49 @@ function consume(key: string, limit: number, windowMs: number) {
 
   if (!existing || existing.resetAt <= now) {
     ensureCapacity(now);
-    windows.set(key, { count: 1, resetAt: now + windowMs });
-    return;
+    const created: WindowState = { count: 1, resetAt: now + windowMs };
+    windows.set(key, created);
+    return created;
   }
 
+  if (existing.count >= limit) {
+    throw new RateLimitError(Math.ceil((existing.resetAt - now) / 1000), scope);
+  }
   existing.count += 1;
-  windows.set(key, existing);
+  return existing;
+}
 
-  if (existing.count > limit) {
-    throw new AppError('RATE_LIMITED', 429);
-  }
+// Used only after committed credential replacement. Pending checks are still
+// counted, and a late settlement cannot clear any newer failure.
+export function clearSettledFailures(key: string): void {
+  const bucket = windows.get(key);
+  if (!bucket?.failed) return;
+  bucket.count -= bucket.failed.size;
+  bucket.failed.clear();
+  if (!bucket.count) windows.delete(key);
+}
+
+// Reserve before the async check so parallel requests cannot all use the last slot.
+// Only clear failures already settled at admission. A concurrent failure or an
+// entirely new window must survive a late success.
+export function reserveAttempt(key: string, limit: number, windowMs: number, scope: 'identity' | 'ip') {
+  const bucket = consume(key, limit, windowMs, scope);
+  if (!bucket) throw new Error('Missing attempt key');
+  const previous = scope === 'identity' ? [...(bucket.failed ?? [])] : [];
+  let settled = false;
+  return (result: 'success' | 'failure' | 'cancel') => {
+    if (settled) return;
+    settled = true;
+    if (result === 'failure') {
+      if (scope === 'identity') (bucket.failed ??= new Set()).add(Symbol());
+      return;
+    }
+    bucket.count -= 1;
+    if (result === 'success') {
+      for (const id of previous) if (bucket.failed?.delete(id)) bucket.count -= 1;
+    }
+    if (!bucket.count && windows.get(key) === bucket) windows.delete(key);
+  };
 }
 
 export function createKeyedRateLimiter({ limit, windowMs }: KeyedRateLimitOptions) {
@@ -96,9 +131,9 @@ export function createKeyedRateLimiter({ limit, windowMs }: KeyedRateLimitOption
   };
 }
 
-export function createRateLimiter({ keyBuilder, limit, windowMs }: RateLimitOptions) {
+export function createRateLimiter({ keyBuilder, limit, windowMs, scope }: RateLimitOptions) {
   return async function rateLimiter(request: FastifyRequest) {
-    consume(keyBuilder(request), typeof limit === 'function' ? limit(request) : limit, windowMs);
+    consume(keyBuilder(request), typeof limit === 'function' ? limit(request) : limit, windowMs, scope);
   };
 }
 

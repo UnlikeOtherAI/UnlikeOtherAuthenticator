@@ -2564,6 +2564,10 @@ paths:
                 $ref: '#/components/schemas/ErrorResponse'
         '429':
           description: Rate limited.
+          headers:
+            Retry-After:
+              description: Seconds until the current rate limit resets.
+              schema: { type: integer, minimum: 1 }
           content:
             application/json:
               schema:
@@ -3280,6 +3284,10 @@ paths:
                 message: "If you have an account with us, we've sent you instructions"
         '429':
           description: Rate limited.
+          headers:
+            Retry-After:
+              description: Seconds until the current rate limit resets.
+              schema: { type: integer, minimum: 1 }
           content:
             application/json:
               schema:
@@ -3325,6 +3333,10 @@ paths:
                 $ref: '#/components/schemas/ErrorResponse'
         '429':
           description: Rate limited.
+          headers:
+            Retry-After:
+              description: Seconds until the current rate limit resets.
+              schema: { type: integer, minimum: 1 }
           content:
             application/json:
               schema:
@@ -3822,6 +3834,10 @@ paths:
                 $ref: '#/components/schemas/ErrorResponse'
         '429':
           description: Rate limited.
+          headers:
+            Retry-After:
+              description: Seconds until the current rate limit resets.
+              schema: { type: integer, minimum: 1 }
           content:
             application/json:
               schema:
@@ -3860,6 +3876,10 @@ paths:
                 message: We sent instructions to your email
         '429':
           description: Rate limited.
+          headers:
+            Retry-After:
+              description: Seconds until the current rate limit resets.
+              schema: { type: integer, minimum: 1 }
           content:
             application/json:
               schema:
@@ -3902,6 +3922,10 @@ paths:
                 $ref: '#/components/schemas/ErrorResponse'
         '429':
           description: Rate limited.
+          headers:
+            Retry-After:
+              description: Seconds until the current rate limit resets.
+              schema: { type: integer, minimum: 1 }
           content:
             application/json:
               schema:

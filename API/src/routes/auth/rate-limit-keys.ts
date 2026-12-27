@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import type { FastifyRequest } from 'fastify';
 
+import { sharedAttemptLimit } from './credential-attempts.js';
 import { createRateLimiter } from '../../middleware/rate-limiter.js';
 import { TOKEN_EXCHANGE_GRANT_TYPE } from '../../services/confidential-token-exchange.service.js';
 
@@ -49,6 +50,7 @@ function ipRateLimiter(prefix: string, limit: number, windowMs: number): RateLim
   return createRateLimiter({
     limit,
     windowMs,
+    scope: 'ip',
     keyBuilder: (request) => authIpKey(prefix, request),
   });
 }
@@ -65,6 +67,7 @@ function globalRateLimiter(prefix: string, limit: number): RateLimiter {
   return createRateLimiter({
     limit,
     windowMs: MINUTE_MS,
+    scope: 'global',
     keyBuilder: () => `${prefix}:global`,
   });
 }
@@ -73,6 +76,7 @@ function bodyRateLimiter(prefix: string, key: string, limit: number, windowMs: n
   return createRateLimiter({
     limit,
     windowMs,
+    scope: key === 'email' ? 'identity' : 'challenge',
     keyBuilder: (request) => authBodyKey(prefix, request, key),
   });
 }
@@ -84,9 +88,8 @@ function authIpDomainKey(prefix: string, request: FastifyRequest, domain: string
 }
 
 export const loginRateLimiter = composeRateLimiters(
-  ipRateLimiter('auth:login', 10, MINUTE_MS),
+  sharedAttemptLimit('auth:login', 10, MINUTE_MS),
   globalRateLimiter('auth:login', 60_000),
-  bodyRateLimiter('auth:login', 'email', 5, 15 * MINUTE_MS),
 );
 
 export const registerRateLimiter = composeRateLimiters(
@@ -130,7 +133,6 @@ export const sessionChoicesRateLimiter = composeRateLimiters(
 export const resetRequestRateLimiter = composeRateLimiters(
   ipRateLimiter('auth:reset-request', 10, MINUTE_MS),
   globalRateLimiter('auth:reset-request', 12_000),
-  bodyRateLimiter('auth:reset-request', 'email', 3, HOUR_MS),
 );
 
 export const tokenConsumeRateLimiter = composeRateLimiters(
@@ -206,18 +208,18 @@ export async function confidentialTokenExchangeDomainRateLimiter(
 // Compound IP-only and per-challenge-token buckets so an attacker spraying many IPs
 // can't burn another user's IP budget against the same `twofa_token`.
 export const twoFactorVerifyRateLimiter = composeRateLimiters(
-  ipRateLimiter('auth:twofa-verify', 5, 15 * MINUTE_MS),
+  sharedAttemptLimit('auth:twofa-verify', 5, 15 * MINUTE_MS),
   globalRateLimiter('auth:twofa-verify', 12_000),
   bodyRateLimiter('auth:twofa-verify', 'twofa_token', 5, 15 * MINUTE_MS),
 );
 
 export const twoFactorSetupRateLimiter = composeRateLimiters(
-  ipRateLimiter('auth:twofa-setup', 5, 15 * MINUTE_MS),
+  sharedAttemptLimit('auth:twofa-setup', 5, 15 * MINUTE_MS),
   globalRateLimiter('auth:twofa-setup', 12_000),
 );
 
 export const twoFactorEnrollRateLimiter = composeRateLimiters(
-  ipRateLimiter('auth:twofa-enroll', 5, 15 * MINUTE_MS),
+  sharedAttemptLimit('auth:twofa-enroll', 5, 15 * MINUTE_MS),
   globalRateLimiter('auth:twofa-enroll', 12_000),
   bodyRateLimiter('auth:twofa-enroll', 'setup_token', 5, 15 * MINUTE_MS),
 );

@@ -8,6 +8,7 @@ import {
 } from '../../services/auth-reset-password.service.js';
 import { readPasswordResetContinuation } from '../../services/password-reset-continuation.service.js';
 import { AppError } from '../../utils/errors.js';
+import { clearCredentialFailures, recoveryMailboxLimit } from './credential-attempts.js';
 import { resetRequestRateLimiter, tokenConsumeRateLimiter } from './rate-limit-keys.js';
 
 const SUCCESS_MESSAGE = "If you have an account with us, we've sent you instructions";
@@ -30,7 +31,7 @@ export function registerAuthResetPasswordRoutes(app: FastifyInstance): void {
   app.post(
     '/auth/reset-password/request',
     {
-      preHandler: [resetRequestRateLimiter, configVerifier],
+      preHandler: [resetRequestRateLimiter, configVerifier, recoveryMailboxLimit],
     },
     async (request, reply) => {
       const parsed = RequestBodySchema.safeParse(request.body);
@@ -78,7 +79,10 @@ export function registerAuthResetPasswordRoutes(app: FastifyInstance): void {
           config: request.config,
           configUrl: request.configUrl,
         },
-        { prisma: request.adminDb },
+        {
+          prisma: request.adminDb,
+          onPasswordReset: (userKey) => clearCredentialFailures('password', userKey),
+        },
       );
 
       reply.status(200).send({ ok: true });

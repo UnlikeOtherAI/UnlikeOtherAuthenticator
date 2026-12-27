@@ -15,6 +15,7 @@ import {
   isTariffSnapshotJwksEnabled,
   requireEnv,
 } from './config/env.js';
+import { devCaddyProxy } from './config/dev-caddy.js';
 import { resolveTrustProxy } from './config/trust-proxy.js';
 import { connectPrisma, disconnectPrisma } from './db/prisma.js';
 import { registerErrorHandler } from './middleware/error-handler.js';
@@ -50,10 +51,11 @@ export async function createApp(): Promise<FastifyInstance> {
     await preloadBillingAssertionSigningKey();
   }
 
+  const devProxy = devCaddyProxy(env);
   const app = fastify({
     // Public direct peers must never be trusted based only on their hop count.
     // Defaults to Cloud Run/local proxies; self-hosted deployments pin their own proxy IPs/CIDRs.
-    trustProxy: resolveTrustProxy(env),
+    trustProxy: devProxy?.trustProxy ?? resolveTrustProxy(env),
     // Defence-in-depth caps. The only request body we expect anywhere near this size
     // is the signed config JWT (capped to 64 KiB at the fetch layer). Per-route
     // `bodyLimit` overrides exist where larger bodies are legitimate (e.g. `/email/send`).
@@ -166,6 +168,10 @@ export async function createApp(): Promise<FastifyInstance> {
           },
   });
   setAppLogger(app.log);
+  if (devProxy) {
+    // Refresh before the first consumer of request.ip, including throttles.
+    app.addHook('onRequest', devProxy.onRequest);
+  }
 
   await app.register(rawBody, {
     field: 'rawBody',

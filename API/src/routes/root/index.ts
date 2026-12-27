@@ -60,6 +60,11 @@ export function registerRootRoute(app: FastifyInstance): void {
       description:
         'Centralized OAuth and authentication service used by multiple products, including one-time first-hop assertions, audience-bound chained confidential exchange, and paged organisation membership rosters.',
       version,
+      auth_rate_limits: {
+        status: 429,
+        retry_after: 'Retry-After gives whole seconds until the current limit resets. Do not retry automatically.',
+        recovery: 'A generic acknowledgement does not confirm mailbox registration or delivery.',
+      },
       machine_enrollment: machineCapabilities,
       nessie_usage_admission: {
         failure: '402 NESSIE_PREPAID_SETUP_REQUIRED',

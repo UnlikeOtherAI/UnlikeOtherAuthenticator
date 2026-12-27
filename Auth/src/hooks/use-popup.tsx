@@ -282,6 +282,10 @@ export function PopupProvider(props: {
   // view change, not before.
   const setView = useCallback((v: AuthView) => {
     setNotice(null);
+    if (v === 'login') {
+      setTwoFaToken(null);
+      setTwoFactorSetup(null);
+    }
     setViewState(v);
   }, []);
   const setPendingEmail = useCallback((email: string | null) => setPendingEmailState(email), []);

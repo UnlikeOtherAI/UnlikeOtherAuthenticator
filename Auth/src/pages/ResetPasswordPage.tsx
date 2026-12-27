@@ -1,4 +1,5 @@
 import React from 'react';
+import { SignInService } from '../components/ui/SignInService.js';
 
 import { ResetPasswordForm } from '../components/form/ResetPasswordForm.js';
 import { usePopup } from '../hooks/use-popup.js';
@@ -12,6 +13,7 @@ export function ResetPasswordPage(): React.JSX.Element {
 
   return (
     <div>
+      <SignInService />
       <h1 className={`text-balance ${classNames.title}`}>{t('auth.resetPassword.title')}</h1>
       <ResetPasswordForm />
       <div className="mt-4 text-center text-sm">
