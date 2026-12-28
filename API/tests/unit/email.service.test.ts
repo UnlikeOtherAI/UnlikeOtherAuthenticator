@@ -230,7 +230,7 @@ describe('createEmailProvider', () => {
     }
 
     const send = vi.fn(async () => undefined);
-    const SESClient = vi.fn(() => ({ send }));
+    const SESClient = vi.fn(class { readonly send = send; });
     const loadSesModule = vi.fn(async () => ({
       SESClient: SESClient as unknown as SesModule['SESClient'],
       SendEmailCommand: SendEmailCommand as unknown as SesModule['SendEmailCommand'],
@@ -313,7 +313,7 @@ describe('createEmailProvider', () => {
     });
 
     const loadSesModule = vi.fn(async () => ({
-      SESClient: vi.fn(() => ({ send })) as unknown as SesModule['SESClient'],
+      SESClient: vi.fn(class { readonly send = send; }) as unknown as SesModule['SESClient'],
       SendEmailCommand: SendEmailCommand as unknown as SesModule['SendEmailCommand'],
       SESServiceException: SESServiceException as unknown as SesModule['SESServiceException'],
     }));
