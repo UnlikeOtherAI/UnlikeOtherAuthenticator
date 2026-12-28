@@ -4,7 +4,7 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { exportJWK, generateKeyPair, SignJWT } from 'jose';
 
-import { getAdminAuthDomain } from '../../src/config/env.js';
+import { getAdminAuthDomain, getPublicBaseUrl } from '../../src/config/env.js';
 import { createApp } from '../../src/app.js';
 import { ORG_SUBJECT_ASSERTION_AUDIENCE } from '../../src/middleware/org-role-guard.js';
 import { lockAndAssertAuthenticationEpochShared } from '../../src/services/authentication-epoch.service.js';
@@ -257,6 +257,55 @@ describe.skipIf(!hasDatabase)('user-facing /org/me org context', () => {
       await app.close();
     }
   });
+  it('uses a fresh signed admin action for each factor setting and reset', async () => {
+    const domain = 'factor.example.com';
+    const configUrl = 'https://' + domain + '/auth-config';
+    const configJwt = await signTestConfigJwt(baseClientConfigPayload({
+      domain, '2fa_enabled': true, redirect_urls: ['https://' + domain + '/oauth/callback'],
+      jwks_url: 'https://' + domain + '/.well-known/jwks.json',
+      org_features: { enabled: true, allow_user_create_org: true },
+    }));
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(configJwt, { status: 200 })));
+    const db = handle!.prisma;
+    const domainHash = await seedDomainSecret(db, domain);
+    const owner = await createTestUser(handle!, 'factor-owner@example.com');
+    const admin = await createTestUser(handle!, 'factor-admin@example.com');
+    const member = await createTestUser(handle!, 'factor-member@example.com');
+    const org = await db.organisation.create({ data: { name: 'Factor test', domain,
+      slug: 'factor-test', ownerId: owner.id } });
+    const team = await db.team.create({ data: { orgId: org.id, name: 'Team', slug: 'team', isDefault: true } });
+    for (const [userId, role] of [[owner.id, 'owner'], [admin.id, 'admin'], [member.id, 'member']]) {
+      await db.orgMember.create({ data: { orgId: org.id, userId, role } });
+      await db.teamMember.create({ data: { teamId: team.id, userId, teamRole: 'member' } });
+      await db.domainRole.create({ data: { domain, userId, role: 'USER' } });
+    }
+    const pair = await generateKeyPair('RS256');
+    subjectJwks.keys = [{ ...await exportJWK(pair.publicKey), kid: 'factor-admin', alg: 'RS256', use: 'sig' }];
+    const app = await createApp();
+    const path = '/org/organisations/' + org.id + '/two-factor';
+    const query = '?' + new URLSearchParams({ domain, config_url: configUrl });
+    const sign = (action: string) => new SignJWT({
+      tv: 0, source_domain: domain, active: { orgId: org.id, teamId: team.id },
+    }).setProtectedHeader({ alg: 'RS256', kid: 'factor-admin', typ: 'JWT' })
+      .setIssuer(domain).setAudience(new URL(path + action, getPublicBaseUrl()).href).setSubject(admin.id)
+      .setJti(crypto.randomUUID()).setIssuedAt().setExpirationTime('45s').sign(pair.privateKey);
+    const headers = (assertion: string) => ({ authorization: 'Bearer ' + domainHash, 'x-uoa-subject-assertion': assertion });
+    try {
+      const proof = await sign('/required');
+      const update = () => app.inject({ method: 'PATCH', url: path + query, headers: headers(proof), payload: { required: true } });
+      const changed = await update();
+      expect(changed.statusCode, changed.body).toBe(200);
+      expect(changed.json()).toMatchObject({ required: true, after: 'REQUIRED' });
+      expect((await update()).statusCode).toBe(401);
+      const policy = await app.inject({ method: 'GET', url: path + query, headers: headers(await sign('/read')) });
+      expect(policy.json()).toMatchObject({ required: true });
+      const reset = '/reset/' + member.id;
+      const result = await app.inject({ method: 'POST', url: path + reset + query, headers: headers(await sign(reset)) });
+      expect(result.statusCode, result.body).toBe(200);
+      expect(result.json()).toMatchObject({ reset: true, reenrollmentRequired: true });
+    } finally { await app.close(); }
+  });
+
   it('resolves platform authority live for token and signed assertion callers without trusting tenant roles', async () => {
     const domain = 'client.example.com';
     const configUrl = `https://${domain}/auth-config`;
