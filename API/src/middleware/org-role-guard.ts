@@ -175,6 +175,8 @@ async function resolveSubjectAssertionClaims(
       '/org/me',
       '/org/organisations/:orgId/teams/:teamId',
       '/org/organisations/:orgId/teams/:teamId/members',
+      '/org/kyc/status',
+      '/org/organisations/:orgId/contracts/:contractKey',
     ].includes(request.routeOptions?.url ?? ''),
   });
   if (!assertion.active) throw invalidSubjectAssertion();
