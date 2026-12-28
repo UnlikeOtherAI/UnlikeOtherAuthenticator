@@ -1,7 +1,9 @@
-vi.mock('../../src/services/authentication-evidence.service.js', () => ({
+vi.mock('../../src/services/authentication-evidence.service.js', async importOriginal => ({
+  ...await importOriginal<typeof import('../../src/services/authentication-evidence.service.js')>(),
   recordIndependentAuthentication: vi.fn().mockResolvedValue('test-evidence'),
   finalizeAuthenticationEvidence: vi.fn(),
 }));
+import type { PrismaClient } from '@prisma/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { LOGIN_SESSION_AUDIENCE } from '../../src/config/constants.js';
@@ -254,12 +256,36 @@ describe('POST /auth/login — team chooser wiring (Phase 3b Task 7)', () => {
 
     expect(res.statusCode).toBe(200);
     const body = res.json() as { twofa_token: string };
+    // The signed challenge refers to the evidence minted by the mocked login.
+    const prisma = {
+      authenticationEvidence: {
+        findUnique: vi.fn().mockResolvedValue({
+          id: 'test-evidence',
+          userId: 'user-1',
+          clientDomain: 'client.example.com',
+          credentialEpoch: 0,
+          purpose: 'authorize',
+          provenance: 'independent',
+          method: 'email_password',
+          amr: ['email_password'],
+          observedAt: new Date(),
+          expiresAt: new Date(Date.now() + 60_000),
+        }),
+      },
+      user: { findUnique: vi.fn().mockResolvedValue({ tokenVersion: 0, lifecycleStatus: 'ACTIVE' }) },
+      orgSsoPolicy: { findUnique: vi.fn().mockResolvedValue(null) },
+    } as unknown as PrismaClient;
     const challenge = await verifyTwoFaChallenge({
+      prisma,
       token: body.twofa_token,
       sharedSecret: process.env.SHARED_SECRET as string,
       audience: process.env.AUTH_SERVICE_IDENTIFIER as string,
     });
-    expect(challenge).toMatchObject({ orgId: 'org-cross', teamId: 'team-cross' });
+    expect(challenge).toMatchObject({
+      orgId: 'org-cross',
+      teamId: 'team-cross',
+      authenticationEvidenceId: 'test-evidence',
+    });
     expect(resolveTwoFaPolicyMock).toHaveBeenCalledWith(
       expect.objectContaining({ orgId: 'org-cross' }),
       expect.anything(),
