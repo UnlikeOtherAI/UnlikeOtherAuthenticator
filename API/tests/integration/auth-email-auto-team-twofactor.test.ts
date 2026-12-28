@@ -265,6 +265,9 @@ describe.skipIf(!hasDatabase)('email exact-one team 2FA completion', () => {
     await db.orgMember.create({ data: { orgId: team.orgId, userId: person.id, role } });
     await db.teamMember.create({ data: { teamId: team.teamId, userId: person.id, teamRole: 'member' } });
     const admin = await db.user.findUniqueOrThrow({ where: { id: team.userId } });
+    // In an empty test domain the first login would otherwise bootstrap
+    // the reset target as the service superuser.
+    await db.domainRole.create({ data: { domain, userId: admin.id, role: 'SUPERUSER' } });
     const actor = { actorUserId: admin.id, tokenVersion: admin.tokenVersion, domain, orgId: team.orgId };
     await expect(manageOrgFactor(db, { ...actor, actorUserId: person.id, tokenVersion: person.tokenVersion },
       { kind: 'policy', required: false })).rejects.toMatchObject({ statusCode: 403 });
@@ -294,6 +297,17 @@ describe.skipIf(!hasDatabase)('email exact-one team 2FA completion', () => {
         expect(enrolled.statusCode, enrolled.body).toBe(200);
         expect(await db.authorizationCode.count({ where: { userId: person.id } })).toBe(round);
         if (round === 1) {
+          const again = 'already-enrolled-login-token-' + role;
+          await createEmailToken(email, again);
+          const challenged = await app.inject({ method: 'POST',
+            url: '/auth/verify-email?' + new URLSearchParams({ config_url: configUrl, redirect_url: redirectUrl,
+              code_challenge: pkceChallenge, code_challenge_method: 'S256' }),
+            payload: { token: again },
+          });
+          expect(challenged.statusCode).toBe(200);
+          expect(challenged.json()).toMatchObject({ twofa_required: true });
+          expect(challenged.json()).not.toHaveProperty('code');
+          expect(await db.authorizationCode.count({ where: { userId: person.id } })).toBe(1);
           await manageOrgFactor(db, actor, { kind: 'reset', userId: person.id });
           await manageOrgFactor(db, actor, { kind: 'policy', required: false });
           expect(await db.user.findUnique({ where: { id: person.id } })).toMatchObject({
