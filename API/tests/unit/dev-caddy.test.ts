@@ -32,6 +32,11 @@ function fixture() {
 afterEach(() => { vi.useRealTimers(); });
 
 describe('dev Caddy peer', () => {
+  it.each(['auth.cadeom.com', 'staging-auth.cadeom.com'])('recognises the managed %s stack', host => {
+    expect(devCaddyProxy({ ...dev, PUBLIC_BASE_URL: 'https://' + host,
+      ADMIN_AUTH_DOMAIN: host, AUTH_SERVICE_IDENTIFIER: host })).not.toBeNull();
+  });
+
   it('leaves other stacks and operator settings alone', () => {
     const lookup = vi.fn();
     for (const override of [

@@ -25,11 +25,12 @@ async function edgePeer(dns: DockerDns): Promise<string | null> {
 }
 
 // The trusted renderer supplies the local-ingress default when there is no
-// environment override. Only this dev stack has the managed caddy.edge peer.
+// environment override. These three deployments share the managed caddy.edge peer.
 export function devCaddyProxy(env: Deployment, resolver = dockerResolver) {
-  const host = 'dev-auth.cadeom.com';
+  const host = env.AUTH_SERVICE_IDENTIFIER;
+  if (!host || !['dev-auth.cadeom.com', 'staging-auth.cadeom.com', 'auth.cadeom.com'].includes(host)) return null;
   if (env.NODE_ENV !== 'production' || env.PUBLIC_BASE_URL !== 'https://' + host ||
-      env.AUTH_SERVICE_IDENTIFIER !== host || env.ADMIN_AUTH_DOMAIN !== host ||
+      env.ADMIN_AUTH_DOMAIN !== host ||
       env.TRUST_PROXY !== 'loopback,linklocal') return null;
 
   const dns = resolver();
@@ -39,8 +40,8 @@ export function devCaddyProxy(env: Deployment, resolver = dockerResolver) {
   async function refresh(log: FastifyBaseLogger) {
     const next = await edgePeer(dns).catch(() => null);
     if (next !== current) {
-      if (next) log.info('Dev Caddy peer verified on edge');
-      else log.warn('Dev Caddy peer unavailable or ambiguous. Ignoring forwarded addresses');
+      if (next) log.info('Caddy peer verified on edge');
+      else log.warn('Caddy peer unavailable or ambiguous. Ignoring forwarded addresses');
     }
     current = next;
     expiresAt = Date.now() + 5000;
