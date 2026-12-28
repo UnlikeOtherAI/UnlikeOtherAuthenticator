@@ -1,3 +1,4 @@
+import { registerSecurityEvents } from './security-events.js';
 import { registerHistoricalUserRoutes } from './historical-users.js';
 import type { FastifyInstance } from 'fastify';
 import { registerProductDeletionJobs } from './deletion-jobs.js';
@@ -12,6 +13,7 @@ import { registerDomainUsersRoute } from './users.js';
 import { registerDomainSignatureRoutes } from './signatures.js';
 
 export function registerDomainRoutes(app: FastifyInstance): void {
+  registerSecurityEvents(app);
   registerHistoricalUserRoutes(app);
   registerProductDeletionJobs(app);
   registerTeamArchiveReceipts(app);

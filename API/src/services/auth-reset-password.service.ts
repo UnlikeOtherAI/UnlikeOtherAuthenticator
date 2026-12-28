@@ -36,6 +36,7 @@ type ResetPasswordPrisma = Pick<PrismaClient, '$transaction'> & {
 };
 
 type ResetPasswordDeps = {
+  auditChange?: (tx: PrismaClient, userId: string) => Promise<void>;
   onPasswordReset?: (userKey: string) => void;
   afterRefreshSessionLock?: () => Promise<void>;
   beforeRefreshSessionLock?: () => Promise<void>;
@@ -322,6 +323,7 @@ export async function resetPasswordWithToken(
       prisma: tx,
     });
 
+    await deps?.auditChange?.(tx, epoch.userId);
     return { userId: epoch.userId, userKey: tokenRow.userKey };
   });
 

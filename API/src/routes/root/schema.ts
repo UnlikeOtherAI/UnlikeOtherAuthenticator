@@ -1,3 +1,4 @@
+import { securityEventEndpoints } from './schema.security-events.js';
 import { machineEndpoints } from './schema.machine.js';
 import { embeddedKelpieEndpoints } from './schema.embedded-kelpie.js';
 import { billingModeEndpoints } from './schema.billing-modes.js';
@@ -45,6 +46,7 @@ const orgContractEndpoints: EndpointSchema[] = withOrgContract([
 ]);
 
 export const endpoints: EndpointSchema[] = [
+  ...securityEventEndpoints,
   ...machineEndpoints,
   ...organisationBillingEndpoints,
   ...billingModeEndpoints,

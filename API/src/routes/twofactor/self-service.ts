@@ -1,3 +1,4 @@
+import { identifySecurityAttempt, auditFailure, enqueueSecurityEvent } from '../../services/domain-security-event.service.js';
 import { rememberCompletedSocialProvider } from '../../services/social/social-browser-preference.service.js';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import type { PrismaClient } from '@prisma/client';
@@ -177,7 +178,7 @@ export function registerTwoFactorSelfServiceRoutes(app: FastifyInstance): void {
 
   app.post(
     '/2fa/enroll',
-    { preHandler: [twoFactorEnrollRateLimiter, configVerifier] },
+    { preHandler: [twoFactorEnrollRateLimiter, configVerifier], onError: auditFailure('two_factor_failed') },
     async (request, reply) => {
       const config = request.config;
       const configUrl = request.configUrl;
@@ -204,6 +205,7 @@ export function registerTwoFactorSelfServiceRoutes(app: FastifyInstance): void {
         request.accessTokenClaims = claims;
       }
 
+      identifySecurityAttempt(request, { userId: setup.userId, orgId: setup.orgId });
       const outcome = await runWithRequestAdminTransaction(request, async (prisma) => {
         await lockProductTeamPolicyShared(prisma);
         await lockAndAssertAuthenticationEpoch(
@@ -237,6 +239,8 @@ export function registerTwoFactorSelfServiceRoutes(app: FastifyInstance): void {
           enrollTwoFactorForUser({ userId: lockedSetup.userId, totpSecret, code }, { prisma }),
         );
 
+        await enqueueSecurityEvent(prisma, request, 'two_factor_enrolled',
+          { userId: lockedSetup.userId, orgId: lockedSetup.orgId });
         if (!lockedSetup.redirectUrl) {
           return null;
         }
@@ -329,7 +333,8 @@ export function registerTwoFactorSelfServiceRoutes(app: FastifyInstance): void {
           config,
           orgId: claims.active?.orgId,
         },
-        { prisma: request.adminDb },
+        { prisma: request.adminDb, auditChange: (tx, userId) =>
+          enqueueSecurityEvent(tx, request, 'two_factor_disabled', { userId, orgId: claims.active?.orgId }) },
       );
 
       reply.status(200).send({ ok: true });

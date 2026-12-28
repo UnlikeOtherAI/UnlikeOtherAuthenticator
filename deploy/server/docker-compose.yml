@@ -32,6 +32,7 @@ services:
       HOST: 0.0.0.0
       PORT: '3000'
       AUTH_ACCESS_STATUS_ENABLED: 'false'
+      DOMAIN_SECURITY_EVENTS_ENABLED: 'true'
       DEBUG_ENABLED: 'false'
       AI_TRANSLATION_PROVIDER: disabled
       MCP_OAUTH_PUBLIC_PROFILE_ENABLED: 'false'

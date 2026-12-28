@@ -28,6 +28,7 @@ type TwoFaResetConsumePrisma = Pick<PrismaClient, '$transaction'> & {
 };
 
 type TwoFaResetDeps = {
+  auditChange?: (tx: PrismaClient, userId: string) => Promise<void>;
   afterRefreshSessionLock?: () => Promise<void>;
   beforeRefreshSessionLock?: () => Promise<void>;
   env?: ReturnType<typeof getEnv>;
@@ -270,6 +271,7 @@ export async function resetTwoFaWithToken(
       prisma: tx,
     });
 
+    await deps?.auditChange?.(tx, epoch.userId);
     return { userId: epoch.userId };
   });
 

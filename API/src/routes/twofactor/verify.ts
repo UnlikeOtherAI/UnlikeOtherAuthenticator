@@ -1,3 +1,4 @@
+import { identifySecurityAttempt, auditFailure } from '../../services/domain-security-event.service.js';
 import { rememberCompletedSocialProvider } from '../../services/social/social-browser-preference.service.js';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
@@ -28,6 +29,7 @@ export function registerTwoFactorVerifyRoute(app: FastifyInstance): void {
     '/2fa/verify',
     {
       preHandler: [twoFactorVerifyRateLimiter, configVerifier],
+      onError: auditFailure('two_factor_failed'),
     },
     async (request, reply) => {
       const { twofa_token, code } = BodySchema.parse(request.body);
@@ -59,6 +61,7 @@ export function registerTwoFactorVerifyRoute(app: FastifyInstance): void {
         throw new AppError('UNAUTHORIZED', 401, 'AUTHENTICATION_FAILED');
       }
 
+      identifySecurityAttempt(request, { userId: challenge.userId, orgId: challenge.orgId });
       const outcome = await runWithRequestAdminTransaction(request, async (prisma) => {
         await lockProductTeamPolicyShared(prisma);
         await lockAndAssertAuthenticationEpoch(

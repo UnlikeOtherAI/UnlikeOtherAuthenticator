@@ -130,6 +130,7 @@ const EnvSchema = z
     ),
     REFRESH_TOKEN_TTL_DAYS: z.coerce.number().int().min(1).max(90).default(30),
     TOKEN_PRUNE_RETENTION_DAYS: z.coerce.number().int().min(0).max(365).default(7),
+    DOMAIN_SECURITY_EVENTS_ENABLED: z.preprocess(normalizeBoolean, z.boolean().default(false)),
     LOG_RETENTION_DAYS: z.coerce.number().int().positive().max(365).default(90),
     // Product-API bulkhead (middleware/product-api-bulkhead.ts): the per-instance cap on
     // concurrently executing product data-API requests (/org/*, /domain/*, /settings/*, ...),

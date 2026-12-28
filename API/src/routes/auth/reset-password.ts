@@ -1,3 +1,4 @@
+import { enqueueSecurityEvent } from '../../services/domain-security-event.service.js';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 
@@ -81,6 +82,7 @@ export function registerAuthResetPasswordRoutes(app: FastifyInstance): void {
         },
         {
           prisma: request.adminDb,
+          auditChange: (tx, userId) => enqueueSecurityEvent(tx, request, 'password_reset', { userId }),
           onPasswordReset: (userKey) => clearCredentialFailures('password', userKey),
         },
       );

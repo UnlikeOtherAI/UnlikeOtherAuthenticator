@@ -6614,3 +6614,19 @@ model ProductErasureReceipt {
   @@index([domainId, acknowledgedAt])
   @@map("product_erasure_receipts")
 }
+
+// Delivered independently of finite-retention login logs. Only the admin connection handles this outbox.
+model DomainSecurityEvent {
+  id        String   @id @default(uuid()) @db.Uuid
+  domainId  String   @map("domain_id")
+  orgId     String?  @map("org_id")
+  subjectId String?  @map("subject_id")
+  action    String
+  result    String
+  category  String?
+  ip        String?
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  @@index([domainId, createdAt, id], map: "domain_security_events_delivery_idx")
+  @@map("domain_security_events")
+}

@@ -1,3 +1,4 @@
+import { enqueueSecurityEvent } from '../../services/domain-security-event.service.js';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 
@@ -65,7 +66,7 @@ export function registerTwoFactorResetRoutes(app: FastifyInstance): void {
         token,
         config: request.config,
         configUrl: request.configUrl,
-      });
+      }, { auditChange: (tx, subject) => enqueueSecurityEvent(tx, request, 'two_factor_reset', { userId: subject }) });
 
       clearCredentialFailures('verify', userId);
       clearCredentialFailures('enroll', userId);

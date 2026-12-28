@@ -1,3 +1,4 @@
+import { identifySecurityAttempt, auditFailure } from '../../services/domain-security-event.service.js';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 
@@ -58,6 +59,7 @@ export function registerAuthLoginRoute(app: FastifyInstance): void {
     '/auth/login',
     {
       preHandler: [loginRateLimiter, configVerifier],
+      onError: auditFailure('login_failed'),
     },
     async (request, reply) => {
       const { email, password, remember_me } = LoginBodySchema.parse(request.body);
@@ -96,6 +98,7 @@ export function registerAuthLoginRoute(app: FastifyInstance): void {
         await lockProductTeamPolicyShared(prisma);
         const adminIdentity = await resolveAdminPasswordIdentity(prisma, config, configUrl, email);
         const identity = adminIdentity ?? buildUserIdentity({ email, domain: config.domain, userScope: config.user_scope });
+        identifySecurityAttempt(request, { userKey: identity.userKey });
         const { userId, twoFaEnabled, credentialEpoch } = await checkCredential(
           request, 'password', identity.userKey,
           () => loginWithEmailPassword({ email, password, config, adminIdentity }, { prisma }),

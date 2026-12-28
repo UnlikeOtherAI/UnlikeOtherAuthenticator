@@ -15,6 +15,7 @@ import { resolveTwoFaPolicy } from './twofactor-policy.service.js';
 type DisablePrisma = PrismaClient;
 
 type DisableDeps = {
+  auditChange?: (tx: PrismaClient, userId: string) => Promise<void>;
   afterRefreshSessionLock?: () => Promise<void>;
   beforeRefreshSessionLock?: () => Promise<void>;
   prisma?: DisablePrisma;
@@ -96,6 +97,7 @@ export async function disableTwoFactorForUser(
       { prisma: tx },
     );
     await clearTwoFactor(params.userId, tx);
+    await deps?.auditChange?.(tx, params.userId);
     await (deps?.revokeAllRefreshTokensForUser ?? revokeAllRefreshTokensForUser)(params.userId, {
       prisma: tx,
     });
