@@ -274,7 +274,7 @@ describe('billing, telephone, signature, and email audit regressions', () => {
       testEnv({ EMAIL_PROVIDER: 'ses', AWS_REGION: 'eu-west-1', EMAIL_FROM: 'noreply@unlikeotherai.com' }),
       {
         loadSesModule: vi.fn(async () => ({
-          SESClient: vi.fn(() => ({ send: sesSend })),
+          SESClient: vi.fn(class { readonly send = sesSend; }),
           SendEmailCommand,
           SESServiceException: class extends Error {},
         })) as never,
