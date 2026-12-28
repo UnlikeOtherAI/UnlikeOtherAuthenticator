@@ -30,6 +30,7 @@ import { llmIntroMarkdown } from './llm-intro.js';
 import { llmJobGrantsMarkdown } from './llm-job-grants.js';
 import { llmAgentGrantsMarkdown } from './llm-agent-grants.js';
 import { jobComputeContinuationMarkdown } from './schema.job-compute-continuation.js';
+import { orgFactorMarkdown } from './schema.org-twofactor.js';
 import { publicTeamLookupMarkdown } from './schema.public-team-lookup.js';
 import { llmSettingsMarkdown } from './llm-settings.js';
 import { llmSignaturesMarkdown } from './llm-signatures.js';
@@ -82,7 +83,7 @@ ${llmBillingMarkdown}\n${llmBillingRegionMarkdown}\n${llmBillingSmsMarkdown}\n${
 export function registerLlmRoute(app: FastifyInstance): void {
   app.get('/llm', async (_request, reply) => {
     reply.header('Cache-Control', 'no-store');
-    reply.type('text/markdown; charset=utf-8').send(`${renderLlmMarkdown()}\n${machineEnrollmentMarkdown}\n${llmOrganisationBillingMarkdown}\n${llmSmsOperatorsMarkdown}\n${llmRegistrationMarkdown}\n${jobComputeContinuationMarkdown}\n${publicTeamLookupMarkdown}\n` +
+    reply.type('text/markdown; charset=utf-8').send(`${renderLlmMarkdown()}\n${machineEnrollmentMarkdown}\n${llmOrganisationBillingMarkdown}\n${llmSmsOperatorsMarkdown}\n${llmRegistrationMarkdown}\n${jobComputeContinuationMarkdown}\n${publicTeamLookupMarkdown}\n${orgFactorMarkdown}\n` +
       'Admin Onboarding uses POST /internal/admin/onboarding/search, /internal/admin/onboarding/review, /internal/admin/onboarding/apply and /internal/admin/onboarding/status with a live MFA-verified Admin SUPERUSER session. Search by organisation, team, service or owner. Review an organisation, team and up to 200 email addresses with explicit team role (member|admin) and optional organisation role (member|admin). Existing active roles are never changed by onboarding. Only apply writes. Supply the reviewed draft, revision, unique requestId and confirmAdmins. Check status by requestId after an uncertain response. Existing recipients join directly. New ones use the approved signed service configuration and a mailbox invitation (privileged orgRole invites bind to the reviewed user_scope identity key). Never send credentials or a config URL from the form. PATCH /internal/admin/organisations/:orgId/members/:userId updates an active member organisation role (member|admin) without changing ownership. GET /internal/admin/organisations and /internal/admin/users accept optional q and domain query parameters for server-side filtering beyond the latest 100 rows. See /api admin_onboarding.\n' +
       'A registered product may set signed login_flow.team_interface to family or work with auto selection and one callback. The Authenticator lists only matching teams and invites, and can create a matching first team when organisation creation is enabled. Token responses confirm the applied team_interface.\n' +
       'Hosted sign-in may narrow its chooser with signed config login_flow.organization_id. Carry the same config URL through code exchange. Teams, invites and creation choices stay within that organization; no eligible team leaves a recoverable empty chooser. Omit the field for all organizations. This grants no membership and does not constrain later workspace-switch grants.\n' +

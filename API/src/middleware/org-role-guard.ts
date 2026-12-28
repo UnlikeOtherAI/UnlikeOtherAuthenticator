@@ -1,3 +1,4 @@
+import { consumeConfidentialAssertion } from '../services/confidential-assertion-use.service.js';
 import { requireIdentityEmail } from '../services/entity-lifecycle.service.js';
 import type { FastifyReply, FastifyRequest } from 'fastify';
 
@@ -150,6 +151,7 @@ export async function resolveActingUserClaims(token: string): Promise<AccessToke
 async function resolveSubjectAssertionClaims(
   request: FastifyRequest,
   subjectAssertion: string,
+  actionAudience?: string,
 ): Promise<AccessTokenClaims> {
   const sourceDomain = normalizeDomain(request.config?.domain ?? '');
   const configJwt = request.configJwt?.trim();
@@ -159,7 +161,7 @@ async function resolveSubjectAssertionClaims(
     subjectToken: subjectAssertion,
     configJwt,
     sourceDomain,
-    audience: ORG_SUBJECT_ASSERTION_AUDIENCE,
+    audience: actionAudience ?? ORG_SUBJECT_ASSERTION_AUDIENCE,
     allowAgentGrant: request.method === 'GET' && [
       '/org/me',
       '/org/organisations/:orgId/teams/:teamId',
@@ -167,6 +169,11 @@ async function resolveSubjectAssertionClaims(
     ].includes(request.routeOptions?.url ?? ''),
   });
   if (!assertion.active) throw invalidSubjectAssertion();
+  if (actionAudience) {
+    await consumeConfidentialAssertion({
+      sourceDomain, jti: assertion.jti, expiresAtEpochSeconds: assertion.exp,
+    });
+  }
 
   const requestTeamId = (request.params as { teamId?: string } | undefined)?.teamId;
   if (assertion.verifiedAgentGrant && requestTeamId && requestTeamId !== assertion.active.teamId) {
@@ -426,4 +433,11 @@ export function requireOrgRole(...requiredRoles: string[]) {
 
     request.accessTokenClaims = claims;
   };
+}
+
+/** Sensitive actions require the person, exact action audience and a fresh one-use assertion. */
+export async function resolveOrgAction(request: FastifyRequest, audience: string) {
+  const assertion = resolveOrgSubjectAssertionHeader(request);
+  if (!assertion || request.headers[ORG_ACCESS_TOKEN_HEADER] !== undefined) throw invalidSubjectAssertion();
+  return resolveSubjectAssertionClaims(request, assertion, audience);
 }

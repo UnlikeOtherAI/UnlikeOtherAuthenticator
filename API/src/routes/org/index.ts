@@ -1,5 +1,6 @@
 import type { FastifyInstance } from 'fastify';
 
+import { registerOrgTwoFactor } from './twofactor.js';
 import { registerOrgMeRoute } from './me.js';
 import { registerOrganisationRoutes } from './organisations.js';
 import { registerOrganisationMemberRoutes } from './organisation-members.js';
@@ -15,6 +16,7 @@ import { registerInvitationApprovalRoutes } from './invitation-approvals.js';
 import { registerMemberInvitationRoutes } from './member-invitations.js';
 
 export function registerOrgRoutes(app: FastifyInstance): void {
+  registerOrgTwoFactor(app);
   registerOrgMeRoute(app);
   registerOrganisationRoutes(app);
   registerOrganisationMemberRoutes(app);

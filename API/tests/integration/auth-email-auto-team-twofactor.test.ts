@@ -1,5 +1,6 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { manageOrgFactor } from '../../src/services/org-twofactor.service.js';
 import { createApp } from '../../src/app.js';
 import { verifyTwoFaChallenge } from '../../src/services/twofactor-challenge.service.js';
 import { verifyTwoFaSetupToken } from '../../src/services/twofactor-setup-token.service.js';
@@ -253,6 +254,56 @@ describe.skipIf(!hasDatabase)('email exact-one team 2FA completion', () => {
     } finally {
       await app.close();
     }
+  });
+
+  it.each(['member', 'guest'])('requires setup before issuing a code for a %s, including after reset', async (role) => {
+    await handle.prisma.clientDomain.update({ where: { domain }, data: { twoFaPolicy: 'OPTIONAL' } });
+    const team = await createUserTeam({ email: role + '-admin@example.test' });
+    const db = handle.prisma;
+    const email = role + '@example.test';
+    const person = await db.user.create({ data: { email, userKey: email } });
+    await db.orgMember.create({ data: { orgId: team.orgId, userId: person.id, role } });
+    await db.teamMember.create({ data: { teamId: team.teamId, userId: person.id, teamRole: 'member' } });
+    const admin = await db.user.findUniqueOrThrow({ where: { id: team.userId } });
+    const actor = { actorUserId: admin.id, tokenVersion: admin.tokenVersion, domain, orgId: team.orgId };
+    await expect(manageOrgFactor(db, { ...actor, actorUserId: person.id, tokenVersion: person.tokenVersion },
+      { kind: 'policy', required: false })).rejects.toMatchObject({ statusCode: 403 });
+    await manageOrgFactor(db, actor, { kind: 'policy', required: true });
+    await installConfig();
+    const app = await createApp();
+    try {
+      for (const round of [1, 2]) {
+        const token = 'factor-test-' + role + '-long-email-login-token-' + round;
+        await createEmailToken(email, token);
+        const response = await app.inject({
+          method: 'GET',
+          url: '/auth/email/link?' + new URLSearchParams({ config_url: configUrl, redirect_url: redirectUrl,
+            code_challenge: pkceChallenge, code_challenge_method: 'S256', token }),
+        });
+        expect(response.statusCode, response.body).toBe(302);
+        const redirect = new URL(String(response.headers.location), 'http://localhost');
+        expect(redirect.searchParams.get('twofa_enroll_required')).toBe('true');
+        expect(redirect.searchParams.has('code')).toBe(false);
+        expect(await db.authorizationCode.count({ where: { userId: person.id } })).toBe(round - 1);
+        const setup_token = redirect.searchParams.get('twofa_setup_token');
+        const setup = await app.inject({ method: 'POST', url: '/2fa/setup?config_url=' + encodeURIComponent(configUrl),
+          payload: { setup_token } });
+        expect(setup.statusCode).toBe(200);
+        const enrolled = await app.inject({ method: 'POST', url: '/2fa/enroll?config_url=' + encodeURIComponent(configUrl),
+          payload: { setup_token, code: computeTotp({ secret: setup.json().manual_secret, nowMs: Date.now() }) } });
+        expect(enrolled.statusCode, enrolled.body).toBe(200);
+        expect(await db.authorizationCode.count({ where: { userId: person.id } })).toBe(round);
+        if (round === 1) {
+          await manageOrgFactor(db, actor, { kind: 'reset', userId: person.id });
+          await manageOrgFactor(db, actor, { kind: 'policy', required: false });
+          expect(await db.user.findUnique({ where: { id: person.id } })).toMatchObject({
+            twoFaEnabled: false, twoFaSecret: null, tokenVersion: person.tokenVersion + 1, twoFaReenrollRequired: true,
+          });
+        }
+      }
+      expect(await db.orgAuditLog.findFirst({ where: { orgId: team.orgId, action: 'member.two_factor_reset' } }))
+        .toMatchObject({ actorUserId: admin.id, targetId: person.id, metadata: { result: 'success', before: true, after: false } });
+    } finally { await app.close(); }
   });
 
   it('verify-email returns the create-team chooser for a new zero-team user', async () => {

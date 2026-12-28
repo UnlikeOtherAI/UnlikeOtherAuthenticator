@@ -10,6 +10,7 @@ type EnrollPrisma = {
       where: { id: string; twoFaEnabled: boolean };
       data: {
         twoFaEnabled: boolean;
+        twoFaReenrollRequired: boolean;
         twoFaSecret: string;
         twoFaLastAcceptedCounter: number;
       };
@@ -69,6 +70,7 @@ export async function enrollTwoFactorForUser(
     where: { id: params.userId, twoFaEnabled: false },
     data: {
       twoFaEnabled: true,
+      twoFaReenrollRequired: false,
       twoFaSecret: encrypted,
       twoFaLastAcceptedCounter: matchedCounter,
     },

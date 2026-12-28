@@ -466,6 +466,7 @@ model User {
   passwordHash                         String?                                   @map("password_hash")
   name                                 String?
   twoFaEnabled                         Boolean                                   @default(false) @map("2fa_enabled")
+  twoFaReenrollRequired                Boolean                                   @default(false) @map("two_fa_reenroll_required")
   twoFaSecret                          String?                                   @map("2fa_secret")
   twoFaLastAcceptedCounter             Int?                                      @map("2fa_last_accepted_counter")
   avatarUrl                            String?                                   @map("avatar_url")

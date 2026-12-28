@@ -15,6 +15,12 @@ const policyRank: Record<TwoFaPolicyValue, number> = {
 };
 
 type PolicyPrisma = {
+  user?: {
+    findUnique(args: {
+      where: { id: string };
+      select: { twoFaReenrollRequired: true };
+    }): Promise<{ twoFaReenrollRequired: boolean } | null>;
+  };
   clientDomain: {
     findUnique(args: {
       where: { domain: string };
@@ -87,7 +93,7 @@ export async function resolveTwoFaPolicy(
   }
 
   const prisma = prismaClient(deps);
-  const [domainPolicy, orgPolicies, selectedOrgPolicy] = await Promise.all([
+  const [domainPolicy, orgPolicies, selectedOrgPolicy, enrollment] = await Promise.all([
     prisma.clientDomain.findUnique({
       where: { domain: params.config.domain },
       select: { twoFaPolicy: true },
@@ -109,7 +115,11 @@ export async function resolveTwoFaPolicy(
           select: { twoFaPolicy: true },
         })
       : Promise.resolve(null),
+    params.userId && prisma.user
+      ? prisma.user.findUnique({ where: { id: params.userId }, select: { twoFaReenrollRequired: true } })
+      : Promise.resolve(null),
   ]);
+  if (enrollment?.twoFaReenrollRequired) return 'REQUIRED';
 
   let effective: TwoFaPolicyValue = domainPolicy?.twoFaPolicy ?? 'OPTIONAL';
   for (const org of orgPolicies) {
