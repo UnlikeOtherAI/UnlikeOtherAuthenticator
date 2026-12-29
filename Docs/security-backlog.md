@@ -19,7 +19,8 @@ defense in depth), **Low** (nit / future-proofing), **Info** (good practice note
 - **Evidence:** The message-level `raw` option bypasses nodemailer's `disableFileAccess` / `disableUrlAccess` protections, enabling arbitrary local file read and full-response SSRF embedded into the delivered message. The current `sendMail` call only passes `from`, `to`, `replyTo`, `subject`, `text`, `html` — **no `raw`, no `attachments`, no file/URL content sources** — and all string fields come from server-side templates (`email.templates.ts`), not untrusted raw messages.
 - **Impact (this codebase):** The exploit vector (`raw` → bypass → file read / SSRF) is **not reachable with current usage**. The audit flags the installed *version*, not a triggered code path. Effective risk today is low/theoretical; the concern is regression — a future change that adds `raw`/`attachments` would expose it.
 - **Fix:** Bump `nodemailer` to `>= 9.0.1` (and `@types/nodemailer` accordingly). Note `^7 → 9` is a major jump; the `createTransport`/`sendMail` surface used here is trivial and stable across versions, but verify the lockfile, `pnpm audit`, and the email tests after the bump. Until then, do not introduce the `raw` or file/URL-based `attachments` options.
-- **Status:** Deferred (decided 2026-06-18 — not acutely exploitable; revisit at next audit). Owner: TBD.
+- **Previous status:** Deferred (decided 2026-06-18 — not acutely exploitable; revisit at next audit).
+- **Status:** Closed 2026-12-29. `API/package.json` now declares `nodemailer: ^10.0.6` and the lockfile resolves `10.6.11`, above the patched `9.0.1`. `pnpm audit` reports no nodemailer finding, and no advisory exception remains.
 
 ### D2. `deepmerge-ts <8.0.0` — stack exhaustion — patched by a temporary `pnpm.overrides` pin
 - **Found:** 2026-08-17 (CI `Dependency audit` job, `pnpm audit --audit-level high`). No source change caused it — the advisory was published after the lockfile was written.

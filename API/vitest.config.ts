@@ -1,7 +1,10 @@
-import { defineConfig } from 'vitest/config';
+import { configDefaults, defineConfig } from 'vitest/config';
 
 export default defineConfig({
   test: {
+    // Vitest 4 no longer excludes build output by default, and CI builds before it
+    // tests, so the compiled copies in dist would run as well.
+    exclude: [...configDefaults.exclude, 'dist/**'],
     setupFiles: ['./tests/setup.ts'],
     // DB-backed integration files each provision an isolated Postgres schema
     // and run `prisma migrate deploy` in beforeAll; under concurrent file
