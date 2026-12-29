@@ -15,8 +15,10 @@ export async function enqueueSecurityEvent(
   const domain = request.config.domain;
   const service = await tx.clientDomain.findUnique({ where: { domain }, select: { id: true } });
   if (!service) return;
-  const person = identity.userId || identity.userKey ? await tx.user.findUnique({
-    where: identity.userId ? { id: identity.userId } : { userKey: identity.userKey! },
+  const where = identity.userId ? { id: identity.userId }
+    : identity.userKey ? { userKey: identity.userKey } : null;
+  const person = where ? await tx.user.findUnique({
+    where,
     select: { id: true, orgMembers: {
       where: { status: 'ACTIVE', org: { domain, lifecycleStatus: 'ACTIVE' },
         ...(identity.orgId ? { orgId: identity.orgId } : {}) },
@@ -30,7 +32,7 @@ export async function enqueueSecurityEvent(
   const category = !failed ? null : error instanceof RateLimitError ? 'limit_' + error.scope
     : error instanceof AppError && error.statusCode < 500 ? 'refused' : 'service_error';
   await tx.domainSecurityEvent.create({ data: {
-    domainId: service.id, orgId, subjectId: orgId ? person!.id : null, action,
+    domainId: service.id, orgId, subjectId: orgId && person ? person.id : null, action,
     result: failed ? 'failure' : 'success', category, ip: isIP(request.ip) ? request.ip : null,
   } });
 }

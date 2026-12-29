@@ -11,6 +11,8 @@ type RetryRuntime = {
   sleep?: (delayMs: number) => Promise<void>;
   timeoutMs?: number;
   isolationLevel?: Prisma.TransactionIsolationLevel;
+  /** Only for find-or-create work, where a lost insert race finds the row on retry. */
+  retryUniqueConflict?: boolean;
 };
 
 type CreditRetryExhaustedMessage =
@@ -19,10 +21,12 @@ type CreditRetryExhaustedMessage =
   | 'BILLING_CREDIT_SETTLEMENT_RETRY_EXHAUSTED'
   | 'BILLING_SMS_RESOURCE_RETRY_EXHAUSTED';
 
-function isRetryableTransactionError(error: unknown): boolean {
+function isRetryableTransactionError(error: unknown, retryUniqueConflict: boolean): boolean {
   const candidate = error as { code?: unknown; meta?: { code?: unknown } } | null;
   return (
-    candidate?.code === 'P2034' || (candidate?.code === 'P2010' && candidate.meta?.code === '40001')
+    candidate?.code === 'P2034' ||
+    (candidate?.code === 'P2010' && candidate.meta?.code === '40001') ||
+    (retryUniqueConflict && candidate?.code === 'P2002')
   );
 }
 
@@ -51,7 +55,7 @@ export async function runBillingSerializableTransaction<T>(
         ...(runtime.timeoutMs ? { timeout: runtime.timeoutMs } : {}),
       });
     } catch (error) {
-      if (!isRetryableTransactionError(error)) throw error;
+      if (!isRetryableTransactionError(error, runtime.retryUniqueConflict ?? false)) throw error;
       if (attempt === MAX_ATTEMPTS - 1) {
         throw new AppError('INTERNAL', 503, retryExhaustedMessage);
       }

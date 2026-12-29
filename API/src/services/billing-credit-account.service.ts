@@ -166,6 +166,8 @@ async function ensureScopedCreditAccount(
       return creditAccount;
     },
     'BILLING_CREDIT_ACCOUNT_RETRY_EXHAUSTED',
+    // Two first uses of one scope can both miss the row and race to insert it.
+    { retryUniqueConflict: true },
   );
 }
 

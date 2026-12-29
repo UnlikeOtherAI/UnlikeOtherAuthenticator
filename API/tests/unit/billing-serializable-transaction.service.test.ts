@@ -63,6 +63,33 @@ describe('billing serializable transaction retries', () => {
     expect(transaction).toHaveBeenCalledTimes(2);
   });
 
+  it('retries a lost insert race only when the caller opts in', async () => {
+    const conflict = { code: 'P2002' };
+    const raceOnce = () => {
+      let attempts = 0;
+      return vi.fn(async (callback: (tx: Prisma.TransactionClient) => Promise<unknown>) => {
+        attempts += 1;
+        if (attempts === 1) throw conflict;
+        return callback({} as Prisma.TransactionClient);
+      });
+    };
+    const run = (transaction: ReturnType<typeof vi.fn>, retryUniqueConflict?: boolean) =>
+      runBillingSerializableTransaction(
+        runner(transaction),
+        async () => 'found',
+        'BILLING_CREDIT_ACCOUNT_RETRY_EXHAUSTED',
+        { random: () => 0, sleep: async () => undefined, retryUniqueConflict },
+      );
+
+    const optedIn = raceOnce();
+    await expect(run(optedIn, true)).resolves.toBe('found');
+    expect(optedIn).toHaveBeenCalledTimes(2);
+
+    const byDefault = raceOnce();
+    await expect(run(byDefault)).rejects.toBe(conflict);
+    expect(byDefault).toHaveBeenCalledTimes(1);
+  });
+
   it.each([
     'BILLING_ACCESS_RETRY_EXHAUSTED',
     'BILLING_CREDIT_ACCOUNT_RETRY_EXHAUSTED',
