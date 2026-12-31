@@ -3,6 +3,7 @@ import { z } from 'zod';
 
 import { requireAdminSuperuser } from '../../../middleware/admin-superuser.js';
 import {
+  CONFIDENTIAL_DELEGATION_SCOPES,
   createConfidentialDelegationMapping,
   deleteConfidentialDelegationMapping,
   listConfidentialDelegationMappings,
@@ -10,18 +11,12 @@ import {
   updateConfidentialDelegationMapping,
 } from '../../../services/confidential-delegation.service.js';
 
-const ScopeSchema = z.enum([
-  'ai.invoke',
-  'billing.read',
-  'token.provision',
-  'memory.read',
-  'memory.write',
-  'session:broker',
-]);
+// The service owns the scope list, so a scope added there cannot be refused here.
+const ScopeSchema = z.enum(CONFIDENTIAL_DELEGATION_SCOPES);
 const ScopesSchema = z
   .array(ScopeSchema)
   .min(1)
-  .max(5)
+  .max(CONFIDENTIAL_DELEGATION_SCOPES.length)
   .refine((scopes) => new Set(scopes).size === scopes.length, 'Duplicate scopes are not allowed.');
 const MappingIdSchema = z.object({
   mappingId: z.string().trim().min(1),

@@ -158,6 +158,33 @@ describe('internal confidential delegation admin routes', () => {
     }
   });
 
+  it('accepts every scope the service supports, including agent.connection', async () => {
+    const { createApp } = await import('../../src/app.js');
+    const { CONFIDENTIAL_DELEGATION_SCOPES } = await import(
+      '../../src/services/confidential-delegation.service.js'
+    );
+    expect(CONFIDENTIAL_DELEGATION_SCOPES).toContain('agent.connection');
+    const app = await createApp();
+    try {
+      for (const scope of CONFIDENTIAL_DELEGATION_SCOPES) {
+        const response = await app.inject({
+          method: 'POST',
+          url: '/internal/admin/confidential-delegations',
+          headers: { authorization: 'Bearer admin-token' },
+          payload: {
+            source_domain: 'api.example.com',
+            product: 'example',
+            resource: 'https://api.example.com/mcp',
+            scopes: [scope],
+          },
+        });
+        expect(response.statusCode, scope).toBe(201);
+      }
+    } finally {
+      await app.close();
+    }
+  });
+
   it('creates, updates, and deletes mappings with the authenticated actor', async () => {
     const { createApp } = await import('../../src/app.js');
     const app = await createApp();

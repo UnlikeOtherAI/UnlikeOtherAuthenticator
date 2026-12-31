@@ -432,7 +432,8 @@ an inexact resource (including path/trailing-slash differences), duplicate or
 unsupported scopes, and scope widening all fail closed before assertion
 verification. Supported delegation scopes are \`ai.invoke\`, \`billing.read\`,
 \`memory.read\`, \`memory.write\`, and \`token.provision\`; the last is a separate high-privilege app capability
-and is never implied by \`ai.invoke\`. The response and token contain only what that request asked
+and is never implied by \`ai.invoke\`. A mapping may also list \`agent.connection\`, which permits agent
+connection grants and can never be requested here. The response and token contain only what that request asked
 for, never the full mapping allowlist.
 
 \`memory.read\` and \`memory.write\` are explicit resource-bound scopes. Neither
