@@ -241,7 +241,7 @@ function completeLocalCatalog() {
 }
 
 describe('local Stripe commercial catalog reconciliation', () => {
-  it('plans the complete five-service catalog without writing in dry-run mode', async () => {
+  it('plans the complete six-service catalog without writing in dry-run mode', async () => {
     const db = emptyLocalCatalog();
     const actions = await reconcileLocalStripeCommercialCatalog({
       db: db as never,
@@ -251,7 +251,7 @@ describe('local Stripe commercial catalog reconciliation', () => {
 
     // Per service: three currency policies, fifteen offers and fifteen reload options;
     // then the account, fifteen credit catalogs and the four DeepWater rows.
-    expect(actions).toHaveLength(185);
+    expect(actions).toHaveLength(218);
     expect(actions.every((action) => action.outcome === 'created')).toBe(true);
     expect(actions).toContainEqual({
       resource: 'credit_auto_top_up_option',
@@ -268,7 +268,7 @@ describe('local Stripe commercial catalog reconciliation', () => {
       key: 'nessie/credits_gbp_1000/v1',
       outcome: 'created',
     });
-    expect(actions.filter((action) => action.resource === 'credit_auto_top_up_option')).toHaveLength(75);
+    expect(actions.filter((action) => action.resource === 'credit_auto_top_up_option')).toHaveLength(90);
     expect(actions).toContainEqual({ resource: 'credit_auto_top_up_option', key: 'nessie/refill_gbp_1000/v1',
       outcome: 'created' });
     expect(actions).toContainEqual({
@@ -384,7 +384,7 @@ describe('local Stripe commercial catalog reconciliation', () => {
 
     // Per service: three currency policies, fifteen offers and fifteen reload options;
     // then the account, fifteen credit catalogs and the four DeepWater rows.
-    expect(actions).toHaveLength(185);
+    expect(actions).toHaveLength(218);
     expect(actions.every((action) => action.outcome === 'no-op')).toBe(true);
     expect(db.featureFlagDefinition.create).not.toHaveBeenCalled();
     expect(db.billingCreditTopUpCatalog.update).not.toHaveBeenCalled();
