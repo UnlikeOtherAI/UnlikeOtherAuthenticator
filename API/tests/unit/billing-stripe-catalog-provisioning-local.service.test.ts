@@ -280,8 +280,9 @@ describe('local Stripe commercial catalog reconciliation', () => {
     expect(db.billingStripeAccount.create).not.toHaveBeenCalled();
   });
 
-  it('covers SalesNerd and not DeepSignal', () => {
+  it('covers SalesNerd and Brewski but not DeepSignal', () => {
     expect(PROVISIONED_BILLING_SERVICE_IDENTIFIERS).toContain('salesnerd');
+    expect(PROVISIONED_BILLING_SERVICE_IDENTIFIERS).toContain('brewski');
     expect(PROVISIONED_BILLING_SERVICE_IDENTIFIERS).not.toContain('deepsignal');
   });
 

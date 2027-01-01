@@ -9,7 +9,7 @@ import { resolveBillingTariffForMonth } from './billing-tariff-history.service.j
 import { majorAmountToMinorRounded } from './billing-money.service.js';
 import type { OrganisationAccrualLine } from './billing-organisation-accrual-totals.service.js';
 
-const products=['nessie','deepwater','deepsignal','deeptest','docgen','salesnerd'];
+const products=['nessie','deepwater','deepsignal','deeptest','docgen','salesnerd','brewski'];
 type Period={month:string;start:Date;end:Date;asOf:Date};
 export async function readOrganisationAccruedUsage(input:{organisationId:string;accountId:string;period:Period;excludeProducts?:ReadonlySet<string>},
   prisma:PrismaClient,deps:{discover?:typeof fetchLedgerHistoricalBillingTeams;fetch?:typeof fetchLedgerMeteringUsage;

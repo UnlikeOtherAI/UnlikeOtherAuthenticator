@@ -835,7 +835,7 @@ Prerequisites:
   such as `SHARED_SECRET`, which keeps the documented two-secret operator job
   isolated from the runtime service configuration.
 - The catalog covers the billing services `nessie`, `deepwater`, `deeptest`,
-  `salesnerd` and `docgen`, and needs exactly one active, feature-flags-enabled
+  `salesnerd`, `docgen` and `brewski`, and needs exactly one active, feature-flags-enabled
   app identified as `deepwater-api`. Each covered service gets USD, EUR and GBP
   funding policies, the 15 top-up offers, the USD `default` automatic top-up
   option, and the 15 shared credit catalogs. A covered service that is not
@@ -859,7 +859,7 @@ Prerequisites:
   are neither copied into source nor supplied on the command line.
 
 The exact Stripe contract (shared by `nessie`, `deepwater`, `deeptest`,
-`salesnerd` and `docgen`) is:
+`salesnerd`, `docgen` and `brewski`) is:
 
 | Object                    | Lookup/terms                                                      | Exact metadata                                                                                      |
 | ------------------------- | ----------------------------------------------------------------- | --------------------------------------------------------------------------------------------------- |
