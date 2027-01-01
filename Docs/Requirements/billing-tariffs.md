@@ -1765,7 +1765,7 @@ A consumer on credits protocol 2.3.0 sees these values in the credits view
   the region's captured rate (`region`); `usd` for a US region or none.
 
 The same offers are projected for the covered services `nessie`, `deepwater`,
-`deeptest`, `salesnerd` and `docgen` that are registered and active. A covered
+`deeptest`, `salesnerd`, `docgen` and `brewski` that are registered and active. A covered
 one not yet registered is skipped until it is. Another active service (such as
 `deepsignal`) is not provisioned, and the catalog retires what it had given it
 beyond its original USD policy, offers and option. Each receives top-up and

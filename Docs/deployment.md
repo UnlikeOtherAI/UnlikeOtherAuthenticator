@@ -145,6 +145,23 @@ DocGen's Ledger binding. The exchanged UOA access token has `azp` and
 separate claim. This mapping is operator state and is not seeded or created by
 deploy.
 
+### Brewski Ledger delegation
+
+Brewski is a registered UOA Billing Service with its own prepaid tariff. Its
+image generation is charged to the organisation's shared credits through
+Ledger, so UOA accepts `brewski` in the Ledger metering schemas, organisation
+accruals and the shared-credit catalog.
+
+Ledger must not record `brewski` usage before this release of UOA is live: an
+older UOA rejects an organisation's whole usage response when it names a
+product it does not know.
+
+Brewski has two confidential-delegation mappings from
+`source_domain=api.brewskiapp.com`, both operator state: `ai.invoke` for
+`https://ledger.unlikeotherai.com`, and `agent.connection` for its own MCP
+resource. Because it needs both, it is not in the code-enforced
+single-binding list that DocGen and SalesNerd use.
+
 ### The two hardened receivers
 
 DeepTest and DocGen do not take a general root shell. Their CI keys are pinned in

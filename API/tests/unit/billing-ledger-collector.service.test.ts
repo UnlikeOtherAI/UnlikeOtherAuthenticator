@@ -295,15 +295,15 @@ describe('Ledger raw metering collector', () => {
     }
   });
 
-  it('accepts SalesNerd raw usage without requiring a UOA billing tariff', async () => {
+  it.each(['salesnerd', 'brewski'] as const)('accepts %s raw usage', async (product) => {
     const response = rawMeteringResponse();
-    response.product = 'salesnerd';
-    response.totals.usageByService[0]!.billingProduct = 'salesnerd';
-    response.totals.costs[0]!.billingProduct = 'salesnerd';
-    response.breakdown[0]!.billingProduct = 'salesnerd';
+    response.product = product;
+    response.totals.usageByService[0]!.billingProduct = product;
+    response.totals.costs[0]!.billingProduct = product;
+    response.breakdown[0]!.billingProduct = product;
     const result = await fetchLedgerMeteringUsage(
       {
-        product: 'salesnerd',
+        product,
         organisationId: 'org_123',
         teamId: 'team_123',
         billingMonth: '2026-07',
@@ -320,8 +320,8 @@ describe('Ledger raw metering collector', () => {
       },
     );
 
-    expect(result.product).toBe('salesnerd');
-    expect(result.lines[0]?.billingProduct).toBe('salesnerd');
+    expect(result.product).toBe(product);
+    expect(result.lines[0]?.billingProduct).toBe(product);
   });
 
   it('requests one exact team portfolio with the statement product only as perspective', async () => {

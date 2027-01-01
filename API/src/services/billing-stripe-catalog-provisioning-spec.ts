@@ -5,6 +5,7 @@ export const PROVISIONED_BILLING_SERVICE_IDENTIFIERS = [
   'deeptest',
   'docgen',
   'salesnerd',
+  'brewski',
 ] as const;
 
 /**
