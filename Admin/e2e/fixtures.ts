@@ -348,7 +348,7 @@ export async function installFixtures(page: Page) {
       return json({ exceptions: paidUsageExceptions, has_more: false });
     if (path.endsWith('/invoice-profile'))
       return json({ error: 'No synthetic buyer profile' }, 404);
-    if (path === '/bans') return json([...data.bans.emails, ...data.bans.ips]);
+    if (path === '/bans') return json(data.bans);
     if (path === '/search') return json([{ type: 'user', user: data.users[0] }]);
     unexpected.push(`GET ${path}`);
     return json({ error: 'Missing fixture' }, 404);

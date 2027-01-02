@@ -9,10 +9,10 @@ export function useActivityQuery(userId?: string) {
     queryFn: () => api.get<LoginLog[]>(`/internal/admin/logs?limit=500${userId ? `&userId=${encodeURIComponent(userId)}` : ''}`),
   });
 }
-export function useUserLogsQuery(userId: string) {
+export function useUserLogsQuery(userId: string, enabled = true) {
   return useQuery({
     queryKey: ['admin', 'user-activity', userId],
-    enabled: !!userId,
+    enabled: Boolean(userId) && enabled,
     queryFn: () => api.get<LoginLog[]>(`/internal/admin/logs?limit=100&userId=${encodeURIComponent(userId)}`),
   });
 }

@@ -19,9 +19,12 @@ type SidebarBadge = {
 };
 
 export function Sidebar() {
-  const { data: integrationRequests } = useIntegrationRequestsQuery('PENDING');
-  const pendingIntegrationCount = integrationRequests?.length ?? 0;
-  const { adminUser } = useAdminSession();
+  const { adminUser, pendingIntegrationRequestsCount: sessionPendingCount } = useAdminSession();
+  const { data: integrationRequests } = useIntegrationRequestsQuery(
+    'PENDING',
+    sessionPendingCount === undefined,
+  );
+  const pendingIntegrationCount = integrationRequests?.length ?? sessionPendingCount ?? 0;
   const { signOut } = useAdminSessionActions();
   const [signingOut, setSigningOut] = useState(false);
   const [logoutError, setLogoutError] = useState(false);
@@ -72,7 +75,7 @@ export function Sidebar() {
         <div className="border-t border-slate-800 p-2">
           <button aria-label="Sign out" className="flex w-full items-center gap-2 rounded-lg px-2 py-2 text-left transition-colors hover:bg-slate-800" type="button" disabled={signingOut} onClick={() => void logout()}>
             {adminUser?.id ? (
-              <UserAvatar userId={adminUser.id} label={adminUser.email} />
+              <UserAvatar eager userId={adminUser.id} label={adminUser.email} />
             ) : (
               <Avatar label={adminUser?.email ?? 'Administrator'} />
             )}

@@ -69,7 +69,7 @@ export function CreateBillingContractDialog({
   onClose: () => void;
   open: boolean;
 }) {
-  const { data: organisations = [] } = useOrganisationsQuery();
+  const { data: organisations = [] } = useOrganisationsQuery(undefined, open);
   const create = useCreateBillingContractMutation();
   const form = useForm<BillingContractFormValues>({
     resolver: zodResolver(BillingContractFormSchema),

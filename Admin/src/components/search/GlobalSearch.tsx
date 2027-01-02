@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { useQuery } from '@tanstack/react-query';
+import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import { Link } from 'react-router';
 
 import { Icon } from '../icons/Icon';
@@ -15,8 +15,9 @@ export function GlobalSearch() {
   const rootRef = useRef<HTMLDivElement | null>(null);
   const { data = [], isFetching, isError, refetch } = useQuery({
     queryKey: ['admin', 'search', query],
-    queryFn: () => adminService.search(query),
+    queryFn: ({ signal }) => adminService.search(query, signal),
     enabled: query.length > 0,
+    placeholderData: keepPreviousData,
   });
 
   useEffect(() => {

@@ -1,4 +1,4 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
 import { adminService } from '../../services/admin-service';
 import { adminDirectoryService } from '../../services/admin-directory-service';
@@ -42,11 +42,14 @@ export function useDomainAgreementSignaturesQuery(
   });
 }
 
-export function useOrganisationsQuery(search?: string) {
+export function useOrganisationsQuery(search?: string, enabled = true) {
   const q = search?.trim() || '';
   return useQuery({
     queryKey: q ? ['admin', 'organisations', q] : ['admin', 'organisations'],
-    queryFn: () => (q ? adminDirectoryService.getOrganisations({ q }) : adminService.getOrganisations()),
+    queryFn: ({ signal }) =>
+      q ? adminDirectoryService.getOrganisations({ q }, signal) : adminDirectoryService.getOrganisations(undefined, signal),
+    enabled,
+    placeholderData: keepPreviousData,
   });
 }
 
@@ -71,8 +74,8 @@ export function useOrganisationQuery(orgId: string | undefined) {
   });
 }
 
-export function useTeamsQuery() {
-  return useQuery({ queryKey: ['admin', 'teams'], queryFn: adminService.getTeams });
+export function useTeamsQuery(enabled = true) {
+  return useQuery({ queryKey: ['admin', 'teams'], queryFn: adminService.getTeams, enabled });
 }
 
 export function useTeamQuery(orgId: string | undefined, teamId: string | undefined) {
@@ -84,7 +87,7 @@ export function useTeamQuery(orgId: string | undefined, teamId: string | undefin
 }
 
 function teamAvatarQueryKey(teamId: string | null | undefined) {
-  return ['admin', 'team-avatar', teamId];
+  return ['avatar', 'team', teamId];
 }
 
 export function useTeamAvatarQuery(teamId: string | null | undefined) {
@@ -137,10 +140,14 @@ export function useUsersQuery(
       : deletionRequested
         ? ['admin', 'users', 'deletion-requested']
         : ['admin', 'users'],
-    queryFn: () =>
-      hasFilter
-        ? adminDirectoryService.getUsers({ deletionRequested, q, domain: dom, status: st || undefined })
-        : adminService.getUsers(deletionRequested),
+    queryFn: ({ signal }) =>
+      adminDirectoryService.getUsers(
+        hasFilter
+          ? { deletionRequested, q, domain: dom, status: st || undefined }
+          : { deletionRequested },
+        signal,
+      ),
+    placeholderData: keepPreviousData,
   });
 }
 
@@ -149,7 +156,11 @@ export function useCreateUserMutation() {
   return useMutation({
     gcTime: 0,
     mutationFn: adminService.createUser,
-    onSuccess: () => { void queryClient.invalidateQueries({ queryKey: ['admin'] }); },
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ['admin', 'users'] });
+      void queryClient.invalidateQueries({ queryKey: ['admin', 'dashboard'] });
+      void queryClient.invalidateQueries({ queryKey: ['admin', 'domains'] });
+    },
   });
 }
 
@@ -162,7 +173,7 @@ export function useUserQuery(userId: string | null) {
 }
 
 function userAvatarQueryKey(userId: string | null | undefined) {
-  return ['admin', 'user-avatar', userId];
+  return ['avatar', 'user', userId];
 }
 
 export function useUserAvatarQuery(userId: string | null | undefined) {
@@ -220,12 +231,20 @@ export function useSettingsQuery() {
   return useQuery({ queryKey: ['admin', 'settings'], queryFn: adminService.getSettings });
 }
 
+export function useBansQuery() {
+  return useQuery({
+    queryKey: ['admin', 'bans'],
+    queryFn: ({ signal }) => adminDirectoryService.getBans(signal),
+  });
+}
+
 export function useCreateBanMutation() {
   const queryClient = useQueryClient();
 
   return useMutation({
     mutationFn: adminService.createBan,
     onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ['admin', 'bans'] });
       void queryClient.invalidateQueries({ queryKey: ['admin', 'settings'] });
     },
   });
@@ -237,6 +256,7 @@ export function useDeleteBanMutation() {
   return useMutation({
     mutationFn: (id: string) => adminService.deleteBan(id),
     onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ['admin', 'bans'] });
       void queryClient.invalidateQueries({ queryKey: ['admin', 'settings'] });
     },
   });
@@ -329,10 +349,11 @@ export function useDeleteKillSwitchMutation(appId: string) {
   });
 }
 
-export function useIntegrationRequestsQuery(status?: IntegrationRequestStatus) {
+export function useIntegrationRequestsQuery(status?: IntegrationRequestStatus, enabled = true) {
   return useQuery({
     queryKey: ['admin', 'integration-requests', status ?? 'all'],
     queryFn: () => adminService.getIntegrationRequests(status),
+    enabled,
   });
 }
 

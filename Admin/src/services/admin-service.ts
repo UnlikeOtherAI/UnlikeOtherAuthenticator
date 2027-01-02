@@ -135,66 +135,26 @@ export const adminService = {
       { enabled, retention_days: retentionDays },
     ),
   createDomainAgreement: (domain: string, input: AgreementInput) =>
-    api.post<DomainAgreement>(
-      `/internal/admin/domains/${encodeURIComponent(domain)}/signatures/agreements`,
-      agreementBody(input),
-    ),
+    api.post<DomainAgreement>(`/internal/admin/domains/${encodeURIComponent(domain)}/signatures/agreements`, agreementBody(input)),
   updateDomainAgreement: (domain: string, agreementId: string, input: AgreementInput) =>
-    api.put<DomainAgreement>(
-      `/internal/admin/domains/${encodeURIComponent(domain)}/signatures/agreements/${encodeURIComponent(agreementId)}`,
-      agreementBody(input),
-    ),
-  uploadDomainAgreementVersion: (
-    domain: string,
-    agreementId: string,
-    file: File,
-    input: AgreementVersionInput,
-  ) =>
-    api.postForm<DomainAgreementVersion>(
-      `/internal/admin/domains/${encodeURIComponent(domain)}/signatures/agreements/${encodeURIComponent(agreementId)}/versions`,
-      versionForm(file, input),
-    ),
-  updateDomainAgreementVersion: (
-    domain: string,
-    agreementId: string,
-    versionId: string,
-    input: AgreementVersionInput,
-  ) =>
-    api.put<DomainAgreementVersion>(
-      `/internal/admin/domains/${encodeURIComponent(domain)}/signatures/agreements/${encodeURIComponent(agreementId)}/versions/${encodeURIComponent(versionId)}`,
-      versionBody(input),
-    ),
-  replaceDomainAgreementVersionSource: (
-    domain: string,
-    agreementId: string,
-    versionId: string,
-    file: File,
-  ) => {
+    api.put<DomainAgreement>(`/internal/admin/domains/${encodeURIComponent(domain)}/signatures/agreements/${encodeURIComponent(agreementId)}`, agreementBody(input)),
+  uploadDomainAgreementVersion: (domain: string, agreementId: string, file: File, input: AgreementVersionInput) =>
+    api.postForm<DomainAgreementVersion>(`/internal/admin/domains/${encodeURIComponent(domain)}/signatures/agreements/${encodeURIComponent(agreementId)}/versions`, versionForm(file, input)),
+  updateDomainAgreementVersion: (domain: string, agreementId: string, versionId: string, input: AgreementVersionInput) =>
+    api.put<DomainAgreementVersion>(`/internal/admin/domains/${encodeURIComponent(domain)}/signatures/agreements/${encodeURIComponent(agreementId)}/versions/${encodeURIComponent(versionId)}`, versionBody(input)),
+  replaceDomainAgreementVersionSource: (domain: string, agreementId: string, versionId: string, file: File) => {
     const form = new FormData();
     form.set('file', file);
-    return api.putForm<DomainAgreementVersion>(
-      `/internal/admin/domains/${encodeURIComponent(domain)}/signatures/agreements/${encodeURIComponent(agreementId)}/versions/${encodeURIComponent(versionId)}/source`,
-      form,
-    );
+    return api.putForm<DomainAgreementVersion>(`/internal/admin/domains/${encodeURIComponent(domain)}/signatures/agreements/${encodeURIComponent(agreementId)}/versions/${encodeURIComponent(versionId)}/source`, form);
   },
   publishDomainAgreementVersion: (domain: string, agreementId: string, versionId: string) =>
-    api.post<DomainAgreementVersion>(
-      `/internal/admin/domains/${encodeURIComponent(domain)}/signatures/agreements/${encodeURIComponent(agreementId)}/versions/${encodeURIComponent(versionId)}/publish`,
-      {},
-    ),
+    api.post<DomainAgreementVersion>(`/internal/admin/domains/${encodeURIComponent(domain)}/signatures/agreements/${encodeURIComponent(agreementId)}/versions/${encodeURIComponent(versionId)}/publish`, {}),
   withdrawDomainAgreementVersion: (domain: string, agreementId: string, versionId: string) =>
-    api.post<DomainAgreementVersion>(
-      `/internal/admin/domains/${encodeURIComponent(domain)}/signatures/agreements/${encodeURIComponent(agreementId)}/versions/${encodeURIComponent(versionId)}/withdraw`,
-      {},
-    ),
+    api.post<DomainAgreementVersion>(`/internal/admin/domains/${encodeURIComponent(domain)}/signatures/agreements/${encodeURIComponent(agreementId)}/versions/${encodeURIComponent(versionId)}/withdraw`, {}),
   deleteDomainAgreementVersion: (domain: string, agreementId: string, versionId: string) =>
-    api.delete<unknown>(
-      `/internal/admin/domains/${encodeURIComponent(domain)}/signatures/agreements/${encodeURIComponent(agreementId)}/versions/${encodeURIComponent(versionId)}`,
-    ),
+    api.delete<unknown>(`/internal/admin/domains/${encodeURIComponent(domain)}/signatures/agreements/${encodeURIComponent(agreementId)}/versions/${encodeURIComponent(versionId)}`),
   downloadDomainAgreementVersionSource: (domain: string, agreementId: string, versionId: string) =>
-    api.getBlob(
-      `/internal/admin/domains/${encodeURIComponent(domain)}/signatures/agreements/${encodeURIComponent(agreementId)}/versions/${encodeURIComponent(versionId)}/source`,
-    ),
+    api.getBlob(`/internal/admin/domains/${encodeURIComponent(domain)}/signatures/agreements/${encodeURIComponent(agreementId)}/versions/${encodeURIComponent(versionId)}/source`),
   searchDomainAgreementSignatures: (domain: string, input: AgreementSignatureSearchInput) => {
     const query = new URLSearchParams();
     if (input.query) query.set('q', input.query);
@@ -422,7 +382,8 @@ export const adminService = {
     ),
   deleteKillSwitch: (appId: string, killSwitchId: string) =>
     api.delete<AppFlagSummary>(`/internal/admin/apps/${encodeURIComponent(appId)}/kill-switches/${encodeURIComponent(killSwitchId)}`),
-  search: (query: string) => api.get<SearchResult[]>(`/internal/admin/search?q=${encodeURIComponent(query)}`),
+  search: (query: string, signal?: AbortSignal) =>
+    api.get<SearchResult[]>(`/internal/admin/search?q=${encodeURIComponent(query)}`, { signal }),
   getIntegrationRequests: (status?: IntegrationRequestStatus) => {
     const suffix = status ? `?status=${status}` : '';
     return api.get<IntegrationRequestSummary[]>(`/internal/admin/integration-requests${suffix}`);

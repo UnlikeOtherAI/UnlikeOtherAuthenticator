@@ -40,8 +40,8 @@ export function BillingAdjustmentDialog({
   open: boolean;
   service: BillingService;
 }) {
-  const { data: organisations = [] } = useOrganisationsQuery();
-  const { data: teams = [] } = useTeamsQuery();
+  const { data: organisations = [] } = useOrganisationsQuery(undefined, open);
+  const { data: teams = [] } = useTeamsQuery(open);
   const create = useCreateBillingAdjustmentMutation(service.id);
   const form = useForm<BillingAdjustmentFormValues>({
     resolver: zodResolver(BillingAdjustmentFormSchema),

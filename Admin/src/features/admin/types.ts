@@ -312,6 +312,7 @@ export type AdminData = {
     users: BanRecord[];
   };
   apps: AppFlagSummary[];
+  pendingIntegrationRequestsCount?: number;
 };
 
 export type IntegrationRequestStatus = 'PENDING' | 'ACCEPTED' | 'DECLINED';

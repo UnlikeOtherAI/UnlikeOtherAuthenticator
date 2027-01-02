@@ -41,7 +41,12 @@ export function AdminAuthCallbackPage() {
     }
 
     void exchangeAdminAuthorizationCode(code, pending)
-      .then((token) => completeSignIn(token.access_token, token.expires_in))
+      .then((token) =>
+        completeSignIn(token.access_token, token.expires_in, {
+          adminUser: token.admin_user,
+          pendingIntegrationRequestsCount: token.pending_integration_requests_count,
+        }),
+      )
       .then(() => {
         if (cancelled) return;
         clearPendingAdminLogin();

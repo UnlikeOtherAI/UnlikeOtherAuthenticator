@@ -46,7 +46,7 @@ export function UserDetailPage() {
   const tab = ['profile', 'security', 'activity'].includes(rawTab) ? rawTab : 'memberships';
   const userQuery = useUserQuery(userId ?? null);
   const orgsQuery = useOrganisationsQuery();
-  const logsQuery = useUserLogsQuery(userId ?? '');
+  const logsQuery = useUserLogsQuery(userId ?? '', tab === 'activity');
   const user = userQuery.data;
   const organisations = orgsQuery.data ?? [];
   const memberships = buildMemberships(organisations, userId);
@@ -54,12 +54,16 @@ export function UserDetailPage() {
   const { pageItems, pagination } = usePagination(memberships);
   const resetTwoFa = useMutation({
     mutationFn: () => adminService.resetUserTwoFactor(userId ?? ''),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['admin'] }),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ['admin', 'user', userId] });
+      void queryClient.invalidateQueries({ queryKey: ['admin', 'users'] });
+      void queryClient.invalidateQueries({ queryKey: ['admin', 'dashboard'] });
+    },
   });
 
   if (userQuery.isError) return <div role="alert">Could not load user. <Button onClick={() => void userQuery.refetch()}>Retry</Button></div>;
 
-  if (userQuery.isLoading || orgsQuery.isLoading) {
+  if (userQuery.isLoading) {
     return <p className="text-sm text-gray-400">Loading user...</p>;
   }
 
@@ -72,7 +76,7 @@ export function UserDetailPage() {
       <PageHeader
         title={user.name ?? user.email ?? 'Deleted user'}
         description={`${user.email} · Registered ${user.created}`}
-        leading={<UserAvatar userId={user.id} label={user.name ?? user.email ?? 'Deleted user'} size="md" />}
+        leading={<UserAvatar eager userId={user.id} label={user.name ?? user.email ?? 'Deleted user'} size="md" />}
         badges={
           <>
             <StatusBadge status={user.status} />
@@ -94,8 +98,8 @@ export function UserDetailPage() {
       </Card>}
       <div className="mb-5 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
         <Metric label="Services" value={String(user.domains.length)} />
-        <Metric label="Organisations" value={String(organisations.filter((org) => org.members.some((member) => member.id === user.id)).length)} />
-        <Metric label="Teams" value={String(memberships.length)} />
+        <Metric label="Organisations" value={orgsQuery.isLoading ? '—' : String(organisations.filter((org) => org.members.some((member) => member.id === user.id)).length)} />
+        <Metric label="Teams" value={orgsQuery.isLoading ? '—' : String(memberships.length)} />
         <Metric label="Last Login" value={user.lastLogin} />
       </div>
       <SegmentedTabs value={tab} onChange={setTab} options={[{ label: 'Memberships', value: 'memberships' }, { label: 'Profile', value: 'profile' }, { label: 'Security', value: 'security' }, { label: 'Activity', value: 'activity' }]} />
@@ -174,7 +178,7 @@ export function UserDetailPage() {
 
             </tr>
           ))}
-        {pageItems.length === 0 && !orgsQuery.isError ? <tr><Td colSpan={5}>No teams in the loaded organisation directory.</Td></tr> : null}
+        {orgsQuery.isLoading ? <tr><Td colSpan={5}>Loading memberships...</Td></tr> : pageItems.length === 0 && !orgsQuery.isError ? <tr><Td colSpan={5}>No teams in the loaded organisation directory.</Td></tr> : null}
         </DataTable>
         <PaginationFooter {...pagination} />
       </Card>

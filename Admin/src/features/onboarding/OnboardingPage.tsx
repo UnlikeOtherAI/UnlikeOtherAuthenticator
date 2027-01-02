@@ -1,11 +1,4 @@
-import {
-  createContext,
-  useContext,
-  useEffect,
-  useRef,
-  useState,
-  type PropsWithChildren,
-} from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router';
 import { useQueryClient } from '@tanstack/react-query';
 import { Button } from '../../components/ui/Button';
@@ -18,12 +11,13 @@ import {
   onboarding,
   targetError,
   type Form,
-  type Review,
-  type Result,
 } from './model';
+import { OnboardingProvider, useOnboarding, type OnboardingState } from './OnboardingContext';
 import { PeopleStep } from './PeopleStep';
 import { TargetStep } from './TargetStep';
 import { actionLabel, adminCount, Results, ReviewStep } from './ReviewStep';
+
+export { OnboardingProvider };
 
 const steps = ['Start', 'Organisation and team', 'People and roles', 'Review'];
 const options = [
@@ -31,38 +25,7 @@ const options = [
   ['Team', 'Add a team to an organisation. Add people now or later.'],
   ['Organisation', 'Set up an owner and a default team. Add people now or later.'],
 ] as const;
-type State = {
-  form: Form;
-  plan?: Review;
-  requestId?: string;
-  result?: Result;
-  uncertain?: boolean;
-  busy?: string;
-  step: number;
-};
-const initial: State = { form: empty, step: 1 };
-const Context = createContext<{ state: State; update: (next: State) => void } | null>(null);
-
-export function OnboardingProvider({ children }: PropsWithChildren) {
-  const [state, update] = useState(initial);
-  const dirty = !!state.form.start && !state.result;
-  useEffect(() => {
-    if (!dirty) return;
-    function warn(e: BeforeUnloadEvent) {
-      e.preventDefault();
-      e.returnValue = true;
-    }
-    window.addEventListener('beforeunload', warn);
-    return () => window.removeEventListener('beforeunload', warn);
-  }, [dirty]);
-  return <Context.Provider value={{ state, update }}>{children}</Context.Provider>;
-}
-
-function useOnboarding() {
-  const value = useContext(Context);
-  if (!value) throw new Error('Missing OnboardingProvider');
-  return value;
-}
+const initial: OnboardingState = { form: empty, step: 1 };
 
 export function OnboardingPage() {
   const { state, update } = useOnboarding();

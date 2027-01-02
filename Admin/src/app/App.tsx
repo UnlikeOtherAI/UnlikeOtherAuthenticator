@@ -1,77 +1,115 @@
-import { OnboardingPage, OnboardingProvider } from '../features/onboarding/OnboardingPage';
-import { DeletionJobPage } from '../pages/DeletionJobPage';
+import { lazy, Suspense, type ComponentType } from 'react';
 import { Navigate, Route, Routes } from 'react-router';
-import { NativeAppsPage } from '../pages/NativeAppsPage';
-import { NativeAppDetailPage } from '../pages/NativeAppDetailPage';
 
 import { AdminSessionGuard } from '../features/auth/admin-session';
+import { OnboardingProvider } from '../features/onboarding/OnboardingContext';
 import { AdminUiProvider } from '../features/shell/admin-ui';
-import { AdminLayout } from '../layouts/AdminLayout';
-import { AdminAuthCallbackPage } from '../pages/AdminAuthCallbackPage';
-import { ApiKeysPage } from '../pages/ApiKeysPage';
-import { BillingPage } from '../pages/BillingPage';
-import { ConnectionErrorsPage } from '../pages/ConnectionErrorsPage';
-import { FeatureAudienceGroupPage } from '../pages/FeatureAudienceGroupPage';
-import { FeatureFlagDetailPage } from '../pages/FeatureFlagDetailPage';
-import { FeatureFlagsPage } from '../pages/FeatureFlagsPage';
-import { DashboardPage } from '../pages/DashboardPage';
-import { DirectoryDomainsPage } from '../pages/DirectoryDomainsPage';
-import { DomainDetailPage } from '../pages/DomainDetailPage';
-import { IntegrationRequestsPage } from '../pages/IntegrationRequestsPage';
-import { LogsPage } from '../pages/LogsPage';
 import { LoginPage } from '../pages/LoginPage';
-import { OrganisationDetailPage } from '../pages/OrganisationDetailPage';
-import { OrganisationsPage } from '../pages/OrganisationsPage';
-import { SignupFunnelPage } from '../pages/SignupFunnelPage';
-import { SettingsPage, BansPage, DelegationsPage, LifecycleTemplatesPage } from '../pages/SettingsPage';
-import { SuperUsersPage } from '../pages/SuperUsersPage';
-import { TeamDetailPage } from '../pages/TeamDetailPage';
-import { UserDetailPage } from '../pages/UserDetailPage';
-import { TeamsPage } from '../pages/TeamsPage';
-import { UsersPage } from '../pages/UsersPage';
+
+function lazyNamed<T extends Record<string, unknown>, K extends keyof T>(
+  loader: () => Promise<T>,
+  exportName: K,
+) {
+  return lazy(() => loader().then((m) => ({ default: m[exportName] as ComponentType })));
+}
+
+const AdminLayout = lazyNamed(() => import('../layouts/AdminLayout'), 'AdminLayout');
+const AdminAuthCallbackPage = lazyNamed(() => import('../pages/AdminAuthCallbackPage'), 'AdminAuthCallbackPage');
+const DashboardPage = lazyNamed(() => import('../pages/DashboardPage'), 'DashboardPage');
+const NativeAppsPage = lazyNamed(() => import('../pages/NativeAppsPage'), 'NativeAppsPage');
+const NativeAppDetailPage = lazyNamed(() => import('../pages/NativeAppDetailPage'), 'NativeAppDetailPage');
+const IntegrationRequestsPage = lazyNamed(() => import('../pages/IntegrationRequestsPage'), 'IntegrationRequestsPage');
+const DirectoryDomainsPage = lazyNamed(() => import('../pages/DirectoryDomainsPage'), 'DirectoryDomainsPage');
+const DomainDetailPage = lazyNamed(() => import('../pages/DomainDetailPage'), 'DomainDetailPage');
+const OrganisationsPage = lazyNamed(() => import('../pages/OrganisationsPage'), 'OrganisationsPage');
+const OrganisationDetailPage = lazyNamed(() => import('../pages/OrganisationDetailPage'), 'OrganisationDetailPage');
+const TeamDetailPage = lazyNamed(() => import('../pages/TeamDetailPage'), 'TeamDetailPage');
+const TeamsPage = lazyNamed(() => import('../pages/TeamsPage'), 'TeamsPage');
+const OnboardingPage = lazyNamed(() => import('../features/onboarding/OnboardingPage'), 'OnboardingPage');
+const UsersPage = lazyNamed(() => import('../pages/UsersPage'), 'UsersPage');
+const UserDetailPage = lazyNamed(() => import('../pages/UserDetailPage'), 'UserDetailPage');
+const SuperUsersPage = lazyNamed(() => import('../pages/SuperUsersPage'), 'SuperUsersPage');
+const LogsPage = lazyNamed(() => import('../pages/LogsPage'), 'LogsPage');
+const ConnectionErrorsPage = lazyNamed(() => import('../pages/ConnectionErrorsPage'), 'ConnectionErrorsPage');
+const SignupFunnelPage = lazyNamed(() => import('../pages/SignupFunnelPage'), 'SignupFunnelPage');
+const FeatureFlagsPage = lazyNamed(() => import('../pages/FeatureFlagsPage'), 'FeatureFlagsPage');
+const FeatureAudienceGroupPage = lazyNamed(() => import('../pages/FeatureAudienceGroupPage'), 'FeatureAudienceGroupPage');
+const FeatureFlagDetailPage = lazyNamed(() => import('../pages/FeatureFlagDetailPage'), 'FeatureFlagDetailPage');
+const ApiKeysPage = lazyNamed(() => import('../pages/ApiKeysPage'), 'ApiKeysPage');
+const BillingPage = lazyNamed(() => import('../pages/BillingPage'), 'BillingPage');
+const SettingsPage = lazyNamed(() => import('../pages/SettingsPage'), 'SettingsPage');
+const BansPage = lazyNamed(() => import('../pages/BansPage'), 'BansPage');
+const DeletionJobPage = lazyNamed(() => import('../pages/DeletionJobPage'), 'DeletionJobPage');
+const LifecycleTemplatesPage = lazyNamed(() => import('../pages/LifecycleTemplatesPage'), 'LifecycleTemplatesPage');
+const DelegationsPage = lazyNamed(() => import('../pages/DelegationsPage'), 'DelegationsPage');
+
+const routeFallback = (
+  <p role="status" className="p-4 text-sm text-gray-400">
+    Loading...
+  </p>
+);
+
+const shellFallback = (
+  <div className="flex h-full items-center justify-center bg-gray-50">
+    <p role="status" className="text-sm text-gray-400">
+      Loading admin...
+    </p>
+  </div>
+);
 
 export function App() {
   return (
     <Routes>
       <Route path="/login" element={<LoginPage />} />
-      <Route path="/auth/callback" element={<AdminAuthCallbackPage />} />
+      <Route
+        path="/auth/callback"
+        element={
+          <Suspense fallback={shellFallback}>
+            <AdminAuthCallbackPage />
+          </Suspense>
+        }
+      />
       <Route
         element={
           <AdminSessionGuard>
             <AdminUiProvider>
-              <OnboardingProvider><AdminLayout /></OnboardingProvider>
+              <OnboardingProvider>
+                <Suspense fallback={shellFallback}>
+                  <AdminLayout />
+                </Suspense>
+              </OnboardingProvider>
             </AdminUiProvider>
           </AdminSessionGuard>
         }
       >
-        <Route index element={<DashboardPage />} />
-        <Route path="dashboard" element={<DashboardPage />} />
-        <Route path="apps" element={<NativeAppsPage />} />
-        <Route path="apps/:appId" element={<NativeAppDetailPage />} />
-        <Route path="integrations" element={<IntegrationRequestsPage />} />
-        <Route path="domains" element={<DirectoryDomainsPage />} />
-        <Route path="domains/:domainId" element={<DomainDetailPage />} />
-        <Route path="organisations" element={<OrganisationsPage />} />
-        <Route path="organisations/:orgId" element={<OrganisationDetailPage />} />
-        <Route path="organisations/:orgId/teams/:teamId" element={<TeamDetailPage />} />
-        <Route path="teams" element={<TeamsPage />} />
-        <Route path="onboarding" element={<OnboardingPage />} />
-        <Route path="users" element={<UsersPage />} />
-        <Route path="users/:userId" element={<UserDetailPage />} />
-        <Route path="superusers" element={<SuperUsersPage />} />
-        <Route path="logs" element={<LogsPage />} />
-        <Route path="connection-errors" element={<ConnectionErrorsPage />} />
-        <Route path="signup-funnel" element={<SignupFunnelPage />} />
-        <Route path="feature-flags" element={<FeatureFlagsPage />} />
-        <Route path="feature-flags/:appId/groups/:groupId" element={<FeatureAudienceGroupPage />} />
-        <Route path="feature-flags/:appId" element={<FeatureFlagDetailPage />} />
-        <Route path="api-keys" element={<ApiKeysPage />} />
-        <Route path="billing" element={<BillingPage />} />
-        <Route path="settings" element={<SettingsPage />} />
-        <Route path="bans" element={<BansPage />} />
-        <Route path="deletion-jobs/:jobId" element={<DeletionJobPage />} />
-        <Route path="access-reasons" element={<LifecycleTemplatesPage />} />
-        <Route path="delegations" element={<DelegationsPage />} />
+        <Route index element={<Suspense fallback={routeFallback}><DashboardPage /></Suspense>} />
+        <Route path="dashboard" element={<Suspense fallback={routeFallback}><DashboardPage /></Suspense>} />
+        <Route path="apps" element={<Suspense fallback={routeFallback}><NativeAppsPage /></Suspense>} />
+        <Route path="apps/:appId" element={<Suspense fallback={routeFallback}><NativeAppDetailPage /></Suspense>} />
+        <Route path="integrations" element={<Suspense fallback={routeFallback}><IntegrationRequestsPage /></Suspense>} />
+        <Route path="domains" element={<Suspense fallback={routeFallback}><DirectoryDomainsPage /></Suspense>} />
+        <Route path="domains/:domainId" element={<Suspense fallback={routeFallback}><DomainDetailPage /></Suspense>} />
+        <Route path="organisations" element={<Suspense fallback={routeFallback}><OrganisationsPage /></Suspense>} />
+        <Route path="organisations/:orgId" element={<Suspense fallback={routeFallback}><OrganisationDetailPage /></Suspense>} />
+        <Route path="organisations/:orgId/teams/:teamId" element={<Suspense fallback={routeFallback}><TeamDetailPage /></Suspense>} />
+        <Route path="teams" element={<Suspense fallback={routeFallback}><TeamsPage /></Suspense>} />
+        <Route path="onboarding" element={<Suspense fallback={routeFallback}><OnboardingPage /></Suspense>} />
+        <Route path="users" element={<Suspense fallback={routeFallback}><UsersPage /></Suspense>} />
+        <Route path="users/:userId" element={<Suspense fallback={routeFallback}><UserDetailPage /></Suspense>} />
+        <Route path="superusers" element={<Suspense fallback={routeFallback}><SuperUsersPage /></Suspense>} />
+        <Route path="logs" element={<Suspense fallback={routeFallback}><LogsPage /></Suspense>} />
+        <Route path="connection-errors" element={<Suspense fallback={routeFallback}><ConnectionErrorsPage /></Suspense>} />
+        <Route path="signup-funnel" element={<Suspense fallback={routeFallback}><SignupFunnelPage /></Suspense>} />
+        <Route path="feature-flags" element={<Suspense fallback={routeFallback}><FeatureFlagsPage /></Suspense>} />
+        <Route path="feature-flags/:appId/groups/:groupId" element={<Suspense fallback={routeFallback}><FeatureAudienceGroupPage /></Suspense>} />
+        <Route path="feature-flags/:appId" element={<Suspense fallback={routeFallback}><FeatureFlagDetailPage /></Suspense>} />
+        <Route path="api-keys" element={<Suspense fallback={routeFallback}><ApiKeysPage /></Suspense>} />
+        <Route path="billing" element={<Suspense fallback={routeFallback}><BillingPage /></Suspense>} />
+        <Route path="settings" element={<Suspense fallback={routeFallback}><SettingsPage /></Suspense>} />
+        <Route path="bans" element={<Suspense fallback={routeFallback}><BansPage /></Suspense>} />
+        <Route path="deletion-jobs/:jobId" element={<Suspense fallback={routeFallback}><DeletionJobPage /></Suspense>} />
+        <Route path="access-reasons" element={<Suspense fallback={routeFallback}><LifecycleTemplatesPage /></Suspense>} />
+        <Route path="delegations" element={<Suspense fallback={routeFallback}><DelegationsPage /></Suspense>} />
       </Route>
       <Route path="*" element={<Navigate to="/dashboard" replace />} />
     </Routes>
