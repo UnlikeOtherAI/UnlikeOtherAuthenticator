@@ -1,5 +1,5 @@
 import { requireIdentityEmail } from './entity-lifecycle.service.js';
-import type { PrismaClient } from '@prisma/client';
+import { Prisma, type PrismaClient } from '@prisma/client';
 
 import { getEnv } from '../config/env.js';
 import { getAdminPrisma } from '../db/prisma.js';
@@ -44,6 +44,90 @@ export async function assertEmailDomainAllowedForLogin(
   if (!prisma || typeof prisma.clientDomain?.findUnique !== 'function') return;
 
   const loginDomain = normalizeDomain(params.domain);
+  const rawPrisma = prisma as Partial<PrismaClient>;
+  if (typeof rawPrisma.$queryRaw === 'function') {
+    const rows = await rawPrisma.$queryRaw<
+      Array<{
+        _fp: number;
+        u_id: string | null;
+        u_email: string | null;
+        is_superuser: boolean | null;
+        cd_domains: string[] | null;
+        cd_emails: string[] | null;
+        org_restrictions: Array<{ domains: string[]; emails: string[] }> | null;
+        team_restrictions: Array<{ domains: string[]; emails: string[] }> | null;
+      }>
+    >(Prisma.sql`
+      WITH u AS (
+        SELECT id, email::text AS email
+        FROM users
+        WHERE id = ${params.userId} AND lifecycle_status = 'ACTIVE'
+        LIMIT 1
+      )
+      SELECT
+        1 AS _fp,
+        u.id AS u_id,
+        u.email AS u_email,
+        CASE WHEN u.id IS NOT NULL THEN EXISTS (
+          SELECT 1 FROM domain_roles dr
+          WHERE dr.user_id = u.id AND dr.domain = ${loginDomain} AND dr.role = 'SUPERUSER'
+        ) ELSE false END AS is_superuser,
+        cd.allowed_email_domains AS cd_domains,
+        cd.allowed_emails AS cd_emails,
+        CASE WHEN u.id IS NOT NULL THEN (
+          SELECT COALESCE(
+            json_agg(json_build_object('domains', o.allowed_email_domains, 'emails', o.allowed_emails)),
+            '[]'::json
+          )
+          FROM org_members om
+          JOIN organisations o ON o.id = om.org_id
+          WHERE om.user_id = u.id
+            AND (
+              o.domain = ${loginDomain}
+              OR (${Boolean(params.orgId)} AND om.org_id = ${params.orgId ?? null} AND om.status = 'ACTIVE')
+            )
+            AND (cardinality(o.allowed_email_domains) > 0 OR cardinality(o.allowed_emails) > 0)
+        ) ELSE NULL END AS org_restrictions,
+        CASE WHEN u.id IS NOT NULL THEN (
+          SELECT COALESCE(
+            json_agg(json_build_object('domains', t.allowed_email_domains, 'emails', t.allowed_emails)),
+            '[]'::json
+          )
+          FROM team_members tm
+          JOIN teams t ON t.id = tm.team_id
+          JOIN organisations o ON o.id = t.org_id
+          WHERE tm.user_id = u.id
+            AND (
+              o.domain = ${loginDomain}
+              OR (${Boolean(params.teamId)} AND tm.team_id = ${params.teamId ?? null} AND tm.status = 'ACTIVE')
+            )
+            AND (cardinality(t.allowed_email_domains) > 0 OR cardinality(t.allowed_emails) > 0)
+        ) ELSE NULL END AS team_restrictions
+      FROM (SELECT 1) _one
+      LEFT JOIN u ON TRUE
+      LEFT JOIN client_domains cd ON cd.domain = ${loginDomain}
+    `);
+    const r = rows?.[0];
+    if (r && r._fp === 1) {
+      if (!r.u_id || r.is_superuser) return;
+      const restrictionLists: ScopeRestriction[] = [
+        { domains: r.cd_domains ?? [], emails: r.cd_emails ?? [] },
+        ...(r.org_restrictions ?? []),
+        ...(r.team_restrictions ?? []),
+      ]
+        .map((scope) => ({ domains: lowerList(scope.domains), emails: lowerList(scope.emails) }))
+        .filter((scope) => scope.domains.length > 0 || scope.emails.length > 0);
+      if (restrictionLists.length === 0) return;
+      const email = requireIdentityEmail(r.u_email).trim().toLowerCase();
+      const emailDomain = extractEmailDomain(requireIdentityEmail(r.u_email));
+      const allowed = restrictionLists.every(
+        (scope) =>
+          (emailDomain !== null && scope.domains.includes(emailDomain)) || scope.emails.includes(email),
+      );
+      if (!allowed) throw new AppError('FORBIDDEN', 403, 'EMAIL_DOMAIN_NOT_ALLOWED');
+      return;
+    }
+  }
 
   const [user, clientDomain] = await Promise.all([
     prisma.user.findUnique({

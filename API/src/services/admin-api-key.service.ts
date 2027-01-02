@@ -87,6 +87,9 @@ export async function revokeAdminApiKey(id: string): Promise<AdminApiKeyRecord> 
  * per-domain scan in domain-secret.service.ts). When DATABASE_URL is unset the service runs
  * DB-less (matching admin-superuser.ts / domain-secret.service.ts) and cannot verify.
  */
+const ADMIN_KEY_TOUCH_INTERVAL_MS = 60_000;
+const lastTouchedByAdminKeyId = new Map<string, number>();
+
 export async function verifyAdminApiKey(rawKey: string): Promise<{ id: string }> {
   if (!getEnv().DATABASE_URL) throw new AppError('UNAUTHORIZED', 401);
 
@@ -100,12 +103,20 @@ export async function verifyAdminApiKey(rawKey: string): Promise<{ id: string }>
     throw new AppError('UNAUTHORIZED', 401);
   }
 
-  // Best-effort lastUsedAt touch. Awaited (never fire-and-forget — an unhandled rejection
-  // must not crash the process) but its failure must not block a valid request.
-  try {
-    await prisma.adminApiKey.update({ where: { id: row.id }, data: { lastUsedAt: new Date() } });
-  } catch {
-    // Swallow: the key is valid; a failed touch is non-fatal.
+  // Best-effort lastUsedAt touch, throttled to once per 60s per key (matching billing-app-key).
+  const nowMs = Date.now();
+  const lastTouch = lastTouchedByAdminKeyId.get(row.id) ?? 0;
+  if (nowMs - lastTouch >= ADMIN_KEY_TOUCH_INTERVAL_MS) {
+    lastTouchedByAdminKeyId.set(row.id, nowMs);
+    if (lastTouchedByAdminKeyId.size > 512) {
+      const oldest = lastTouchedByAdminKeyId.keys().next().value;
+      if (oldest !== undefined) lastTouchedByAdminKeyId.delete(oldest);
+    }
+    try {
+      await prisma.adminApiKey.update({ where: { id: row.id }, data: { lastUsedAt: new Date(nowMs) } });
+    } catch {
+      // Swallow: the key is valid; a failed touch is non-fatal.
+    }
   }
 
   return { id: row.id };

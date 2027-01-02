@@ -11,6 +11,10 @@ import { pendingInviteWhereForCaller } from './pending-invite-scope.service.js';
 import {
   type ProductTeamPolicy,
 } from './product-team-policy.service.js';
+import {
+  tryFastBuildSidebarPendingInvites,
+  tryFastBuildSidebarTeams,
+} from './team-directory-fast.service.js';
 
 // Gap-fix A Task 1 (design §11.4 "sidebar team stack" + §11.3 icons): the `GET /org/me`
 // sidebar enrichment. Split out of `org-context.service.ts` (per the gap-fix spec) rather than
@@ -132,6 +136,16 @@ export async function buildSidebarTeams(
   const policy = deps?.policy ?? { scope: 'client_domain' as const };
   const allActive = policy.scope === 'all_active_memberships';
   const directoryClient = allActive ? (deps?.crossProductPrisma ?? getAdminPrisma()) : prisma;
+
+  if (directoryClient === prisma) {
+    const fast = await tryFastBuildSidebarTeams(prisma as Partial<PrismaClient>, {
+      userId: params.userId,
+      domain: params.domain,
+      allActive,
+      now: deps?.now ? deps.now() : new Date(),
+    });
+    if (fast !== null) return fast;
+  }
 
   // Under `all_active_memberships`, the cross-product query is a strict superset of the
   // same-domain query — run it once alongside `organisationManagedTeams` in a single wave.
@@ -284,6 +298,16 @@ export async function buildSidebarPendingInvites(
 
   const invitePrisma = deps?.invitePrisma ?? getAdminPrisma();
   const policy = deps?.policy ?? { scope: 'client_domain' as const };
+
+  const fastInvites = await tryFastBuildSidebarPendingInvites(invitePrisma as Partial<PrismaClient>, {
+    email: requireIdentityEmail(user.email),
+    userId: params.userId,
+    userKey: user.userKey ?? null,
+    domain: params.domain,
+    allActive: policy.scope === 'all_active_memberships',
+    now,
+  });
+  if (fastInvites !== null) return fastInvites;
 
   const invites = await invitePrisma.teamInvite.findMany({
     where: pendingInviteWhereForCaller({

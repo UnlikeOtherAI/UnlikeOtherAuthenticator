@@ -183,18 +183,20 @@ export function registerTeamRoutes(app: FastifyInstance): void {
       const includeInvited = include === 'invited';
 
       setTenantContextFromRequest(request, { orgId, userId: tenantUserId(request) });
-      const team = await request.withTenantTx((tx) =>
-        getTeam(
-          {
-            orgId,
-            teamId,
-            domain,
-            ...orgCaller(request),
-            includeInvited,
-            config: requireVerifiedConfig(request),
-          },
-          { prisma: asPrismaClient(tx) },
-        ),
+      const team = await request.withTenantTx(
+        (tx) =>
+          getTeam(
+            {
+              orgId,
+              teamId,
+              domain,
+              ...orgCaller(request),
+              includeInvited,
+              config: requireVerifiedConfig(request),
+            },
+            { prisma: asPrismaClient(tx) },
+          ),
+        { userEpochLock: 'shared' },
       );
 
       reply.status(200).send(team);

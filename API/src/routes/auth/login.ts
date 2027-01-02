@@ -8,6 +8,8 @@ import { configVerifier } from '../../middleware/config-verifier.js';
 import { runWithRequestAdminTransaction } from '../../plugins/tenant-context.plugin.js';
 import { resolveAdminPasswordIdentity } from '../../services/admin-password-identity.service.js';
 import { loginWithEmailPassword } from '../../services/auth-login.service.js';
+import { verifyPassword } from '../../services/password.service.js';
+import { isActiveUser } from '../../services/entity-lifecycle.service.js';
 import { recordAuthFunnelStep } from '../../services/auth-funnel.service.js';
 import { lockAndAssertAuthenticationEpoch } from '../../services/authentication-epoch.service.js';
 import { parseRequestAccessFlag } from '../../services/access-request-flow.service.js';
@@ -90,22 +92,55 @@ export function registerAuthLoginRoute(app: FastifyInstance): void {
           { prisma: request.adminDb },
         );
 
+      // Verify the password OUTSIDE the admin transaction so Argon2 CPU work
+      // never holds a pooled database connection across concurrent logins.
+      const bucketIdentity = buildUserIdentity({ email, domain: config.domain, userScope: config.user_scope });
+      let preVerified: Awaited<ReturnType<typeof loginWithEmailPassword>>;
+      try {
+        const adminIdentity = await resolveAdminPasswordIdentity(request.adminDb, config, configUrl, email);
+        preVerified = await checkCredential(
+          request,
+          'password',
+          bucketIdentity.userKey,
+          () => loginWithEmailPassword(
+            { email, password, config, adminIdentity },
+            { prisma: request.adminDb, preVerifyOnly: true },
+          ),
+        );
+      } catch (err: unknown) {
+        await recordLoginSubmitted('failed');
+        throw err;
+      }
+
       // The shared policy fence and its BYPASSRLS policy re-read must use the
       // same transaction as challenge/setup/code issuance.
       const outcome = await runWithRequestAdminTransaction(request, async (prisma) => {
         await lockProductTeamPolicyShared(prisma);
-        const adminIdentity = await resolveAdminPasswordIdentity(prisma, config, configUrl, email);
-        // Key the per-identity attempt bucket strictly on the configured domain/scope —
-        // never switch buckets based on a pre-auth SUPERUSER grant lookup (anti-enumeration).
-        const bucketIdentity = buildUserIdentity({ email, domain: config.domain, userScope: config.user_scope });
-        const { userId, twoFaEnabled, credentialEpoch } = await checkCredential(
-          request, 'password', bucketIdentity.userKey,
-          () => loginWithEmailPassword({ email, password, config, adminIdentity }, { prisma }),
-        );
+        const { userId, twoFaEnabled, credentialEpoch, verifiedPasswordHash } = preVerified;
         const authenticationState = await lockAndAssertAuthenticationEpoch(
           { userId, domain: config.domain, credentialEpoch },
           { prisma, fallbackTwoFaEnabled: twoFaEnabled },
         );
+        // Re-check passwordHash under the canonical epoch lock to close any race
+        // with a concurrent password reset during Argon2 verification.
+        if (verifiedPasswordHash !== undefined) {
+          const lockedUser = await prisma.user.findUnique({
+            where: { id: userId },
+            select: { passwordHash: true, lifecycleStatus: true, accountExpiresAt: true },
+          });
+          if (!lockedUser || lockedUser.lifecycleStatus !== 'ACTIVE') {
+            throw new AppError('UNAUTHORIZED', 401, 'AUTHENTICATION_FAILED');
+          }
+          if (
+            lockedUser.passwordHash !== verifiedPasswordHash &&
+            !(await verifyPassword(password, lockedUser.passwordHash))
+          ) {
+            throw new AppError('UNAUTHORIZED', 401, 'AUTHENTICATION_FAILED');
+          }
+          if (!isActiveUser(lockedUser)) {
+            throw new AppError('FORBIDDEN', 403, 'ACCOUNT_EXPIRED');
+          }
+        }
 
         const redirectUrl = selectRedirectUrl({
           allowedRedirectUrls: config.redirect_urls,
@@ -189,9 +224,8 @@ export function registerAuthLoginRoute(app: FastifyInstance): void {
         await recordLoginSubmitted('failed');
         throw err;
       });
-      await recordLoginSubmitted('succeeded');
-
       if (outcome.kind === 'twofa') {
+        await recordLoginSubmitted('succeeded');
         reply
           .status(200)
           .send({ ok: true, twofa_required: true, twofa_token: outcome.twofa_token });
@@ -199,6 +233,7 @@ export function registerAuthLoginRoute(app: FastifyInstance): void {
       }
 
       if (outcome.kind === 'twofa_enroll_required') {
+        await recordLoginSubmitted('succeeded');
         reply.status(200).send({
           ok: true,
           kind: 'twofa_enroll_required',
@@ -209,14 +244,16 @@ export function registerAuthLoginRoute(app: FastifyInstance): void {
       }
 
       if (outcome.kind === 'team_chooser') {
+        await recordLoginSubmitted('succeeded');
         reply.status(200).send({ login_token: outcome.loginToken, ...outcome.choices });
         return;
       }
 
       // After the login committed, never inside it: a failed best-effort write inside the
       // transaction would abort it, and the issued code would silently roll back with it.
-      try {
-        await recordLoginLog(
+      await Promise.all([
+        recordLoginSubmitted('succeeded'),
+        recordLoginLog(
           {
             userId: outcome.userId,
             email,
@@ -229,10 +266,10 @@ export function registerAuthLoginRoute(app: FastifyInstance): void {
                 : null,
           },
           { prisma: request.adminDb },
-        );
-      } catch (err) {
-        request.log.error({ err }, 'failed to record login log');
-      }
+        ).catch((err: unknown) => {
+          request.log.error({ err }, 'failed to record login log');
+        }),
+      ]);
 
       reply.status(200).send({
         ok: true,

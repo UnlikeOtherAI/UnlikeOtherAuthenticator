@@ -1,6 +1,6 @@
 import { isIP } from 'node:net';
 import { requireIdentityEmail } from './entity-lifecycle.service.js';
-import type { BanType, PrismaClient } from '@prisma/client';
+import { Prisma, type BanType, type PrismaClient } from '@prisma/client';
 
 import { getEnv } from '../config/env.js';
 import { getAdminPrisma } from '../db/prisma.js';
@@ -178,6 +178,76 @@ export async function assertNotBannedAtLogin(
   if (!prisma || typeof prisma.ban?.findMany !== 'function') return;
 
   const loginDomain = normalizeDomain(params.domain);
+  const rawPrisma = prisma as Partial<PrismaClient>;
+  if (typeof rawPrisma.$queryRaw === 'function') {
+    const rows = await rawPrisma.$queryRaw<
+      Array<{
+        _fp: number;
+        u_id: string | null;
+        u_email: string | null;
+        is_superuser: boolean | null;
+        bans: Array<{ type: BanType; value: string }> | null;
+      }>
+    >(Prisma.sql`
+      WITH u AS (
+        SELECT id, email::text AS email
+        FROM users
+        WHERE id = ${params.userId} AND lifecycle_status = 'ACTIVE'
+        LIMIT 1
+      ),
+      is_su AS (
+        SELECT EXISTS (
+          SELECT 1 FROM domain_roles dr
+          WHERE dr.user_id = (SELECT id FROM u) AND dr.domain = ${loginDomain} AND dr.role = 'SUPERUSER'
+        ) AS flag
+      ),
+      matched_bans AS (
+        SELECT b.type::text AS type, b.value
+        FROM bans b
+        WHERE (SELECT id FROM u) IS NOT NULL
+          AND NOT (SELECT flag FROM is_su)
+          AND (
+            (b.domain = ${loginDomain} AND b.org_id IS NULL AND b.team_id IS NULL)
+            OR (${Boolean(params.orgId)} AND b.org_id = ${params.orgId ?? null})
+            OR (${Boolean(params.teamId)} AND b.team_id = ${params.teamId ?? null})
+            OR b.org_id IN (
+              SELECT om.org_id FROM org_members om
+              JOIN organisations o ON o.id = om.org_id
+              WHERE om.user_id = (SELECT id FROM u) AND o.domain = ${loginDomain}
+            )
+            OR b.team_id IN (
+              SELECT tm.team_id FROM team_members tm
+              JOIN teams t ON t.id = tm.team_id
+              JOIN organisations o ON o.id = t.org_id
+              WHERE tm.user_id = (SELECT id FROM u) AND o.domain = ${loginDomain}
+            )
+          )
+      )
+      SELECT
+        1 AS _fp,
+        u.id AS u_id,
+        u.email AS u_email,
+        (SELECT flag FROM is_su) AS is_superuser,
+        (SELECT COALESCE(json_agg(json_build_object('type', mb.type, 'value', mb.value)), '[]'::json) FROM matched_bans mb) AS bans
+      FROM (SELECT 1) _one
+      LEFT JOIN u ON TRUE
+    `);
+    const r = rows?.[0];
+    if (r && r._fp === 1) {
+      if (!r.u_id || r.is_superuser) return;
+      const bans = r.bans ?? [];
+      if (bans.length === 0) return;
+      const principal: Principal = {
+        email: requireIdentityEmail(r.u_email).trim().toLowerCase(),
+        userId: params.userId,
+        ip: params.ip ?? null,
+      };
+      if (bans.some((ban) => matchesRule(ban, principal))) {
+        throw new AppError('FORBIDDEN', 403, 'ACCESS_DENIED');
+      }
+      return;
+    }
+  }
 
   const user = await prisma.user.findUnique({
     where: { lifecycleStatus: 'ACTIVE', id: params.userId },

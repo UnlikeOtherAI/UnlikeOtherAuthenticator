@@ -216,10 +216,11 @@ describe('/org/me and confidential exchange with production pool limits', () => 
     });
   }
 
-  function readTeam(credential: string) {
-    return app.inject({ method: 'GET', url: `/org/organisations/${orgId}/teams/${teamId}`
+  function updateTeam(credential: string) {
+    return app.inject({ method: 'PUT', url: `/org/organisations/${orgId}/teams/${teamId}`
       + `?domain=${DOMAIN}&config_url=${encodeURIComponent(CONFIG_URL)}`,
       headers: { authorization: `Bearer ${domainHash}`, 'x-uoa-subject-assertion': credential },
+      payload: { name: 'General' },
     });
   }
 
@@ -410,24 +411,24 @@ describe('/org/me and confidential exchange with production pool limits', () => 
       await Promise.allSettled([read, ...writers]);
     }
   });
-  it('completes a tenant read holding the exclusive user epoch while two same-user exchanges contend', async () => {
-    const releaseRead = deferred();
-    let readEntered = false;
+  it('completes a tenant write holding the exclusive user epoch while two same-user exchanges contend', async () => {
+    const releaseWrite = deferred();
+    let writeEntered = false;
     let exchangeCount = 0;
     gates.afterTenantUserLock = async () => {
-      readEntered = true;
-      await releaseRead.promise;
+      writeEntered = true;
+      await releaseWrite.promise;
     };
     gates.beforeExchangeEpoch = () => {
       exchangeCount += 1;
     };
     failures.length = 0;
-    const readProof = await assertion(ORG_SUBJECT_ASSERTION_AUDIENCE);
+    const writeProof = await assertion(ORG_SUBJECT_ASSERTION_AUDIENCE);
     const tokenProofs = await Promise.all([assertion(`${ISSUER}/auth/token`), assertion(`${ISSUER}/auth/token`)]);
-    const read = readTeam(readProof);
+    const write = updateTeam(writeProof);
     const writers: ReturnType<typeof exchange>[] = [];
     try {
-      await vi.waitFor(() => expect(readEntered).toBe(true), { timeout: 2_000, interval: 10 });
+      await vi.waitFor(() => expect(writeEntered).toBe(true), { timeout: 2_000, interval: 10 });
       // The app transaction now holds the exclusive user epoch. An admin connection it leased
       // beforehand is the only admin slot it may occupy; the writers get whatever remains.
       const leased = await adminTransactions();
@@ -441,17 +442,17 @@ describe('/org/me and confidential exchange with production pool limits', () => 
         expect(observed.waitingWriters).toBe(availableAdminSlots);
         contended = observed;
       }, { timeout: 1_500, interval: 10 });
-      releaseRead.resolve();
-      const [readResult, ...writerResults] = await Promise.all([read, ...writers]);
+      releaseWrite.resolve();
+      const [writeResult, ...writerResults] = await Promise.all([write, ...writers]);
       const diagnostic = JSON.stringify({ leased, contended, failures });
-      expect(readResult.statusCode, diagnostic).toBe(200);
+      expect(writeResult.statusCode, diagnostic).toBe(200);
       expect(writerResults.map((response) => response.statusCode), diagnostic).toEqual([200, 200]);
-      expect(readResult.json().id).toBe(teamId);
+      expect(writeResult.json().id).toBe(teamId);
     } finally {
-      releaseRead.resolve();
+      releaseWrite.resolve();
       gates.afterTenantUserLock = undefined;
       gates.beforeExchangeEpoch = undefined;
-      await Promise.allSettled([read, ...writers]);
+      await Promise.allSettled([write, ...writers]);
     }
   });
 });

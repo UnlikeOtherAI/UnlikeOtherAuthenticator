@@ -103,31 +103,38 @@ declare module 'fastify' {
 }
 
 function parseTokenExchangeBody(body: unknown): TokenExchangeBody {
-  const confidentialGrant = ConfidentialTokenExchangeGrantSchema.safeParse(body);
-  if (confidentialGrant.success) {
-    return confidentialGrant.data;
+  const grantType =
+    body && typeof body === 'object' ? (body as { grant_type?: unknown }).grant_type : undefined;
+
+  let parsed:
+    | ReturnType<typeof ConfidentialTokenExchangeGrantSchema.safeParse>
+    | ReturnType<typeof RefreshTokenGrantSchema.safeParse>
+    | ReturnType<typeof TeamSwitchGrantSchema.safeParse>
+    | ReturnType<typeof TeamSessionGrantSchema.safeParse>
+    | ReturnType<typeof AuthorizationCodeGrantSchema.safeParse>;
+
+  switch (grantType) {
+    case TOKEN_EXCHANGE_GRANT_TYPE:
+      parsed = ConfidentialTokenExchangeGrantSchema.safeParse(body);
+      break;
+    case 'refresh_token':
+      parsed = RefreshTokenGrantSchema.safeParse(body);
+      break;
+    case TEAM_SWITCH_GRANT_TYPE:
+      parsed = TeamSwitchGrantSchema.safeParse(body);
+      break;
+    case TEAM_SESSION_GRANT_TYPE:
+      parsed = TeamSessionGrantSchema.safeParse(body);
+      break;
+    case undefined:
+    case 'authorization_code':
+      parsed = AuthorizationCodeGrantSchema.safeParse(body);
+      break;
+    default:
+      throw new AppError('BAD_REQUEST', 400, 'INVALID_TOKEN_REQUEST');
   }
 
-  const refreshGrant = RefreshTokenGrantSchema.safeParse(body);
-  if (refreshGrant.success) {
-    return refreshGrant.data;
-  }
-
-  const teamSwitchGrant = TeamSwitchGrantSchema.safeParse(body);
-  if (teamSwitchGrant.success) {
-    return teamSwitchGrant.data;
-  }
-
-  const teamSessionGrant = TeamSessionGrantSchema.safeParse(body);
-  if (teamSessionGrant.success) {
-    return teamSessionGrant.data;
-  }
-
-  const authorizationCodeGrant = AuthorizationCodeGrantSchema.safeParse(body);
-  if (authorizationCodeGrant.success) {
-    return authorizationCodeGrant.data;
-  }
-
+  if (parsed.success) return parsed.data;
   throw new AppError('BAD_REQUEST', 400, 'INVALID_TOKEN_REQUEST');
 }
 

@@ -15,13 +15,13 @@ import {
   lockOrganisationMemberships,
 } from './organisation-membership-lock.service.js';
 import { lockRefreshSessionUserDomain } from './refresh-session-lock.service.js';
+import { adminTeamAvatarImageUrl, avatarImageBaseUrl } from '../utils/avatar-url.js';
 import {
-  DEFAULT_LIST_LIMIT,
   adminOrganisationArgs,
   displayDate,
+  fetchLatestLoginsByUser,
   formatAdminOrganisation,
   isDatabaseEnabled,
-  latestLogsByUser,
   listLimit,
   normalizeDomain,
   type AdminDomainSummary,
@@ -89,17 +89,10 @@ export async function getAdminOrganisations(limit?: number, options?: { q?: stri
     ...adminOrganisationArgs,
   });
   const memberIds = [...new Set(orgs.flatMap((org) => org.members.map((member) => member.userId)))];
-  const [logs, domainMap] = await Promise.all([
-    memberIds.length
-      ? prisma.loginLog.findMany({
-          where: { userId: { in: memberIds } },
-          orderBy: { createdAt: 'desc' },
-          take: Math.max(memberIds.length * 5, DEFAULT_LIST_LIMIT),
-        })
-      : Promise.resolve([]),
+  const [latest, domainMap] = await Promise.all([
+    fetchLatestLoginsByUser(prisma, memberIds),
     loadDomainSummaries(orgs.map((org) => org.domain)),
   ]);
-  const latest = latestLogsByUser(logs);
   return orgs.map((org) => formatAdminOrganisation(org, latest, domainMap.get(normalizeDomain(org.domain))));
 }
 
@@ -114,25 +107,50 @@ export async function getAdminOrganisation(orgId: string) {
   if (!org) return null;
 
   const memberIds = org.members.map((member) => member.userId);
-  const [logs, domainMap] = await Promise.all([
-    memberIds.length
-      ? prisma.loginLog.findMany({
-          where: { userId: { in: memberIds } },
-          orderBy: { createdAt: 'desc' },
-          take: Math.max(memberIds.length * 5, DEFAULT_LIST_LIMIT),
-        })
-      : Promise.resolve([]),
+  const [latest, domainMap] = await Promise.all([
+    fetchLatestLoginsByUser(prisma, memberIds),
     loadDomainSummaries([org.domain]),
   ]);
 
-  return formatAdminOrganisation(org, latestLogsByUser(logs), domainMap.get(normalizeDomain(org.domain)));
+  return formatAdminOrganisation(org, latest, domainMap.get(normalizeDomain(org.domain)));
 }
 
 export async function getAdminTeams(limit?: number) {
-  const orgs = await getAdminOrganisations(limit);
-  return orgs
-    .flatMap((org) => org.teams.map((team) => ({ ...team, orgName: org.name })))
-    .slice(0, listLimit(limit));
+  if (!isDatabaseEnabled()) return [];
+
+  const prisma = getAdminPrisma();
+  const teams = await prisma.team.findMany({
+    orderBy: [{ org: { createdAt: 'desc' } }, { createdAt: 'asc' }],
+    take: listLimit(limit),
+    select: {
+      id: true,
+      orgId: true,
+      name: true,
+      description: true,
+      isDefault: true,
+      nessieInferenceGrant: true,
+      lifecycleStatus: true,
+      allowedEmailDomains: true,
+      allowedEmails: true,
+      org: { select: { name: true } },
+      _count: { select: { members: true } },
+    },
+  });
+  const baseUrl = avatarImageBaseUrl();
+  return teams.map((team) => ({
+    id: team.id,
+    orgId: team.orgId,
+    name: team.name,
+    description: team.description ?? '',
+    isDefault: team.isDefault,
+    nessieInferenceAllowed: Boolean(team.nessieInferenceGrant),
+    status: team.lifecycleStatus.toLowerCase(),
+    members: team._count.members,
+    orgName: team.org.name,
+    allowedEmailDomains: team.allowedEmailDomains,
+    allowedEmails: team.allowedEmails,
+    avatarImageUrl: adminTeamAvatarImageUrl({ baseUrl, teamId: team.id }),
+  }));
 }
 
 export async function getAdminTeam(orgId: string, teamId: string) {

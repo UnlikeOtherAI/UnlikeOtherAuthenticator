@@ -38,6 +38,9 @@ export type LoginLogRecord = {
   createdAt: Date;
 };
 
+const LOGIN_LOG_PRUNE_INTERVAL_MS = 15 * 60 * 1000;
+let lastOpportunisticPruneAt = 0;
+
 function computeRetentionCutoff(now: Date, retentionDays: number): Date {
   const ms = retentionDays * 24 * 60 * 60 * 1000;
   return new Date(now.getTime() - ms);
@@ -86,52 +89,66 @@ export async function recordLoginLog(
     email = requireIdentityEmail(user.email).trim().toLowerCase();
   }
 
-  await prisma.loginLog.create({
-    data: {
-      userId: params.userId,
-      email,
-      domain: params.domain,
-      authMethod: params.authMethod,
-      ip: params.ip ?? null,
-      userAgent: params.userAgent ?? null,
-      createdAt: now,
-    },
-    select: { id: true },
-  });
+  const outsideTransaction =
+    !deps?.prisma || typeof (deps.prisma as { $transaction?: unknown }).$transaction === 'function';
 
-  // Completed sign-ins write one login log whatever the method, so this is the funnel's
-  // "returned to the product" point (Docs/Auth/signup-funnel-metrics.md). Never inside a caller's
-  // transaction (a client without $transaction): a failed write there would abort that transaction.
-  if (!deps?.prisma || typeof (deps.prisma as { $transaction?: unknown }).$transaction === 'function') {
-    await recordAuthFunnelStep(
+  const createLoginLog = () =>
+    prisma.loginLog.create({
+      data: {
+        userId: params.userId,
+        email,
+        domain: params.domain,
+        authMethod: params.authMethod,
+        ip: params.ip ?? null,
+        userAgent: params.userAgent ?? null,
+        createdAt: now,
+      },
+      select: { id: true },
+    });
+
+  const writeFunnel = () =>
+    recordAuthFunnelStep(
       { domain: params.domain, step: 'sign_in_completed', outcome: params.authMethod },
       { env, now: () => now, ...(deps?.prisma ? { prisma: deps.prisma } : {}) },
     );
+
+  const writeIdentity = async () => {
+    try {
+      await recordAuthIdentity(
+        {
+          userId: params.userId,
+          provider: mapAuthMethodToProvider(params.authMethod),
+          providerSubject: params.providerSubject ?? email,
+          email,
+        },
+        { env, now: () => now, ...(deps?.prisma ? { prisma: deps.prisma } : {}) },
+      );
+    } catch {
+      // Identity recording is non-critical; the login has already succeeded and been logged.
+    }
+  };
+
+  if (outsideTransaction) {
+    await Promise.all([createLoginLog(), writeFunnel(), writeIdentity()]);
+  } else {
+    await createLoginLog();
+    await writeIdentity();
   }
 
-  // Record the auth identity for this login (design §4.2). Best-effort, on the BYPASSRLS admin
-  // client (the table is locked down for uoa_app). Email methods use the email as their subject;
-  // social callbacks pass the provider's stable subject.
-  //
-  // Write it through the caller's client, never a fresh admin connection: most logins record this
-  // inside their admin transaction, and a second admin-pool checkout while that transaction holds
-  // a connection starves the capped production pool until the login transaction times out.
-  try {
-    await recordAuthIdentity(
-      {
-        userId: params.userId,
-        provider: mapAuthMethodToProvider(params.authMethod),
-        providerSubject: params.providerSubject ?? email,
-        email,
-      },
-      { env, now: () => now, ...(deps?.prisma ? { prisma: deps.prisma } : {}) },
-    );
-  } catch {
-    // Identity recording is non-critical; the login has already succeeded and been logged.
+  // Brief 22.8: log retention must be finite. Tests injecting a deterministic clock or running
+  // under NODE_ENV=test prune immediately; production throttles opportunistic pruning to at most
+  // once every 15 minutes (in addition to the 6-hour scheduled job) so logins never block on
+  // full-table retention deletes.
+  const forceSyncPrune = Boolean(deps?.now) || env.NODE_ENV === 'test';
+  if (forceSyncPrune) {
+    await pruneLoginLogs({ env, prisma, now: () => now });
+  } else {
+    const nowMs = now.getTime();
+    if (nowMs - lastOpportunisticPruneAt >= LOGIN_LOG_PRUNE_INTERVAL_MS) {
+      lastOpportunisticPruneAt = nowMs;
+      void pruneLoginLogs({ env, prisma, now: () => now }).catch(() => {});
+    }
   }
-
-  // Brief 22.8: log retention must be finite. Enforce it opportunistically on writes.
-  await pruneLoginLogs({ env, prisma, now: () => now });
 }
 
 export async function listLoginLogsForDomain(

@@ -133,21 +133,58 @@ export async function upsertPendingIntegrationRequest(
   return { kind: 'created', row };
 }
 
+const INTEGRATION_REQUEST_LIST_SELECT = {
+  id: true,
+  domain: true,
+  status: true,
+  contactEmail: true,
+  jwkFingerprint: true,
+  kid: true,
+  jwksUrl: true,
+  configUrl: true,
+  declineReason: true,
+  reviewedAt: true,
+  reviewedByEmail: true,
+  clientDomainId: true,
+  submittedAt: true,
+  lastSeenAt: true,
+} as const;
+
+export type IntegrationRequestListRow = Omit<
+  IntegrationRequestRow,
+  'publicJwk' | 'configSummary' | 'preValidationResult'
+> & {
+  publicJwk?: Prisma.JsonValue;
+  configSummary?: Prisma.JsonValue | null;
+  preValidationResult?: Prisma.JsonValue | null;
+};
+
 /**
  * List integration requests ordered newest-first, optionally filtered by status.
- * Enumeration is internal-admin only so we return the persisted rows verbatim.
+ * Excludes large JSONB detail columns (`publicJwk`, `configSummary`, `preValidationResult`)
+ * that are only rendered on the detail endpoint.
  */
 export async function listIntegrationRequests(
   params: { status?: IntegrationRequestStatus; limit?: number } = {},
   deps?: { prisma?: IntegrationRequestPrisma },
-): Promise<IntegrationRequestRow[]> {
+): Promise<IntegrationRequestListRow[]> {
   const take = Math.max(1, Math.min(200, params.limit ?? 100));
   const rows = await prismaClient(deps).clientDomainIntegrationRequest.findMany({
     where: params.status ? { status: params.status } : undefined,
     orderBy: { submittedAt: 'desc' },
     take,
+    select: INTEGRATION_REQUEST_LIST_SELECT,
   });
-  return rows as IntegrationRequestRow[];
+  return rows as IntegrationRequestListRow[];
+}
+
+export async function countIntegrationRequests(
+  params: { status?: IntegrationRequestStatus } = {},
+  deps?: { prisma?: IntegrationRequestPrisma },
+): Promise<number> {
+  return prismaClient(deps).clientDomainIntegrationRequest.count({
+    where: params.status ? { status: params.status } : undefined,
+  });
 }
 
 export async function getIntegrationRequestById(

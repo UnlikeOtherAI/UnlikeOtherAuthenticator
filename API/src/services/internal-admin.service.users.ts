@@ -7,10 +7,10 @@ import { buildUserIdentity } from './user-scope.service.js';
 import { isP2002Error } from './organisation.service.base.js';
 import { adminAvatarImageUrl, avatarImageBaseUrl } from '../utils/avatar-url.js';
 import {
-  DEFAULT_LIST_LIMIT,
   adminAvatarSource,
   displayDate,
   displayTimestamp,
+  fetchLatestLoginsByUser,
   isDatabaseEnabled,
   listLimit,
   method,
@@ -95,28 +95,32 @@ export async function getAdminUsers(
     where: filters.length ? { AND: filters } : undefined,
     orderBy: deletionRequested ? [{ accountDeletionRequestedAt: 'asc' }, { id: 'asc' }] : { createdAt: 'desc' },
     take: listLimit(limit),
+    select: {
+      id: true,
+      name: true,
+      email: true,
+      domain: true,
+      twoFaEnabled: true,
+      avatarUrl: true,
+      lifecycleStatus: true,
+      accountExpiresAt: true,
+      accountDeletionRequestedAt: true,
+      createdAt: true,
+    },
   });
+  if (users.length === 0) return [];
   const userIds = users.map((user) => user.id);
-  const [roles, logs, uploadedAvatars] = await Promise.all([
+  const [roles, latestLogByUser, uploadedAvatars] = await Promise.all([
     prisma.domainRole.findMany({ where: { userId: { in: userIds } }, select: { userId: true, domain: true } }),
-    prisma.loginLog.findMany({
-      where: { userId: { in: userIds } },
-      orderBy: { createdAt: 'desc' },
-      take: Math.max(userIds.length * 5, DEFAULT_LIST_LIMIT),
-    }),
+    fetchLatestLoginsByUser(prisma, userIds),
     prisma.userAvatar.findMany({ where: { userId: { in: userIds } }, select: { userId: true } }),
   ]);
   const uploadedAvatarUserIds = new Set(uploadedAvatars.map((row) => row.userId));
   const domainsByUser = new Map<string, Set<string>>();
-  const latestLogByUser = new Map<string, (typeof logs)[number]>();
   roles.forEach((role) => {
     const list = domainsByUser.get(role.userId) ?? new Set<string>();
     list.add(role.domain);
     domainsByUser.set(role.userId, list);
-  });
-  logs.forEach((log) => {
-    const key = log.userId ?? '';
-    if (key && !latestLogByUser.has(key)) latestLogByUser.set(key, log);
   });
 
   // Docs/Auth/avatars.md §9: every admin identity payload carries an image URL fetchable with
@@ -149,12 +153,27 @@ export async function getAdminUser(userId: string) {
   if (!isDatabaseEnabled()) return null;
 
   const prisma = getAdminPrisma();
-  const user = await prisma.user.findUnique({ where: { id: userId } });
+  const user = await prisma.user.findUnique({
+    where: { id: userId },
+    select: {
+      id: true,
+      name: true,
+      email: true,
+      domain: true,
+      twoFaEnabled: true,
+      deeptestNessieInferenceAllowed: true,
+      avatarUrl: true,
+      lifecycleStatus: true,
+      accountExpiresAt: true,
+      accountDeletionRequestedAt: true,
+      createdAt: true,
+    },
+  });
   if (!user) return null;
 
   const [roles, latestLog, uploadedAvatar, renewal] = await Promise.all([
     prisma.domainRole.findMany({ where: { userId }, select: { domain: true } }),
-    prisma.loginLog.findFirst({ where: { userId }, orderBy: { createdAt: 'desc' } }),
+    prisma.loginLog.findFirst({ where: { userId }, orderBy: { createdAt: 'desc' }, select: { authMethod: true, createdAt: true } }),
     prisma.userAvatar.findUnique({ where: { userId }, select: { userId: true } }),
     prisma.accountRenewalRequest.findUnique({ where: { userId }, select: {
       id: true, status: true, requestedAt: true, reviewedAt: true, approvedUntil: true,

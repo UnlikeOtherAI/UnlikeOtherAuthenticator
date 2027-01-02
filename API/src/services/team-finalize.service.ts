@@ -207,6 +207,8 @@ export async function finalizeWithTwoFaPolicy(
     },
     deps?.prisma
       ? {
+          authenticationEpochLocked: true,
+          epochAlreadyVerified: true,
           prisma: deps.prisma,
           ...(deps.policyPrisma ? { policyPrisma: deps.policyPrisma } : {}),
           // Keep code/signature-continuation issuance in the caller's team

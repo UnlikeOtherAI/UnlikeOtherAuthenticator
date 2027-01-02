@@ -18,13 +18,25 @@ async function getKmsClient(): Promise<KeyManagementServiceClient> {
   }
   return kms;
 }
-function localKeyring() {
+let cachedLocalKeyringRaw: string | undefined;
+let cachedLocalKeyring: { current: string; keys: Record<string, Buffer> } | undefined;
+
+function localKeyring(): { current: string; keys: Record<string, Buffer> } {
   const raw = getEnv().ENTERPRISE_SSO_KEYRING;
   if (!raw) throw new AppError('SERVICE_UNAVAILABLE', 503, 'SSO_CUSTODY_KEY_REQUIRED');
+  if (raw === cachedLocalKeyringRaw && cachedLocalKeyring) return cachedLocalKeyring;
   try {
     const parsed = LocalKeyringSchema.parse(JSON.parse(raw));
-    if (!parsed.keys[parsed.current] || Object.values(parsed.keys).some((key) => Buffer.from(key, 'base64').length !== 32)) throw new Error();
-    return parsed;
+    const decoded: Record<string, Buffer> = {};
+    for (const [id, b64] of Object.entries(parsed.keys)) {
+      const buf = Buffer.from(b64, 'base64');
+      if (buf.length !== 32) throw new Error();
+      decoded[id] = buf;
+    }
+    if (!decoded[parsed.current]) throw new Error();
+    cachedLocalKeyringRaw = raw;
+    cachedLocalKeyring = { current: parsed.current, keys: decoded };
+    return cachedLocalKeyring;
   } catch { throw new AppError('SERVICE_UNAVAILABLE', 503, 'SSO_CUSTODY_KEY_REQUIRED'); }
 }
 const AES_GCM_NONCE_BYTES = 12;
@@ -62,7 +74,7 @@ export async function sealEnterpriseSecret(value: string, context: string): Prom
     let keyId: string; let wrapped: string;
     if (selected === 'local') {
       const ring = localKeyring(); keyId = ring.current;
-      wrapped = Buffer.from(JSON.stringify(encrypt(Buffer.from(ring.keys[keyId], 'base64'), dataKey,
+      wrapped = Buffer.from(JSON.stringify(encrypt(ring.keys[keyId], dataKey,
         `wrap:${context}`))).toString('base64url');
     } else if (selected === 'scaleway_kms') {
       try {
@@ -95,7 +107,7 @@ export async function openEnterpriseSecret(value: string, context: string): Prom
       if (!key) throw new Error('retired wrapping key');
       const wrapped = WrappedKeySchema.parse(
         JSON.parse(Buffer.from(envelope.wrapped_key, 'base64url').toString('utf8')));
-      dataKey = decrypt(Buffer.from(key, 'base64'), wrapped, `wrap:${context}`);
+      dataKey = decrypt(key, wrapped, `wrap:${context}`);
     } else if (envelope.provider === 'scaleway_kms') {
       const manager = scalewayEnterpriseKeyManager();
       if (envelope.key_id !== manager.keyId) throw new Error('foreign wrapping key');

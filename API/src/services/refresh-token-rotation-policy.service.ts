@@ -69,31 +69,27 @@ export function createRefreshTokenRotationPolicyGuard(params: {
     }
     const account = await params.prisma.user.findUnique({
       where: { id: userId },
-      select: { lifecycleStatus: true, accountExpiresAt: true },
+      select: { lifecycleStatus: true, accountExpiresAt: true, twoFaEnabled: true },
     });
     if (!isActiveUser(account)) throw new AppError('UNAUTHORIZED', 401, 'INVALID_REFRESH_TOKEN');
     await params.afterTeamLock?.();
 
+    const effectiveOrgId = params.targetTeam?.orgId ?? orgId;
+    const effectiveTeamId = params.targetTeam?.teamId ?? teamId;
+
     if (params.twoFa) {
-      const [policy, user] = await Promise.all([
-        resolveTwoFaPolicy(
-          {
-            config: params.twoFa.config,
-            userId,
-            orgId: params.targetTeam?.orgId ?? orgId,
-          },
-          { prisma: params.prisma },
-        ),
-        params.prisma.user.findUnique({
-          where: { lifecycleStatus: 'ACTIVE', id: userId },
-          select: { twoFaEnabled: true },
-        }),
-      ]);
-      if (!user) throw new AppError('UNAUTHORIZED', 401, 'INVALID_REFRESH_TOKEN');
+      const policy = await resolveTwoFaPolicy(
+        {
+          config: params.twoFa.config,
+          userId,
+          orgId: effectiveOrgId,
+        },
+        { prisma: params.prisma },
+      );
       if (
         !isTwoFaAuthenticationSufficient({
           policy,
-          twoFaEnabled: user.twoFaEnabled,
+          twoFaEnabled: account!.twoFaEnabled,
           twoFaCompleted,
         })
       ) {
@@ -104,17 +100,17 @@ export function createRefreshTokenRotationPolicyGuard(params: {
       }
     }
 
-    const effectiveOrgId = params.targetTeam?.orgId ?? orgId;
-    const effectiveTeamId = params.targetTeam?.teamId ?? teamId;
     try {
-      await assertEmailDomainAllowedForLogin(
-        { userId, domain, orgId: effectiveOrgId, teamId: effectiveTeamId },
-        { prisma: params.prisma },
-      );
-      await assertNotBannedAtLogin(
-        { userId, domain, orgId: effectiveOrgId, teamId: effectiveTeamId, ip: null },
-        { prisma: params.prisma },
-      );
+      await Promise.all([
+        assertEmailDomainAllowedForLogin(
+          { userId, domain, orgId: effectiveOrgId, teamId: effectiveTeamId },
+          { prisma: params.prisma },
+        ),
+        assertNotBannedAtLogin(
+          { userId, domain, orgId: effectiveOrgId, teamId: effectiveTeamId, ip: null },
+          { prisma: params.prisma },
+        ),
+      ]);
     } catch (error) {
       if (error instanceof AppError && error.statusCode === 403) {
         throw new AppError('UNAUTHORIZED', 401, 'INVALID_REFRESH_TOKEN');

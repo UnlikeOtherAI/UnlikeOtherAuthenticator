@@ -229,7 +229,13 @@ export async function getAppStartup(
       deps,
       { unauthorizedSubject: 'defaults' },
     ),
-    deps.prisma.killSwitchEntry.findMany({ where: { appId: app.id } }),
+    deps.prisma.killSwitchEntry.findMany({
+      where: {
+        appId: app.id,
+        ...(params.userId ? {} : { active: true }),
+        OR: [{ deactivateAt: null }, { deactivateAt: { gt: now } }],
+      },
+    }),
   ]);
 
   const { selected, activatesIn } = selectKillSwitch(killSwitchEntries, params, now);

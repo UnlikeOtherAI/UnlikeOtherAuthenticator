@@ -156,6 +156,8 @@ export function registerOrgMeRoute(app: FastifyInstance): void {
               assuranceId: claims.assuranceId,
               agentGrant: claims.agentGrant,
               ...(proof ? { prevalidatedAssurance: proof } : {}),
+              ...(prefetchedPolicy ? { policy: prefetchedPolicy } : {}),
+              ...(claims.org?.org_id === selectedOrgId ? { skipSameDomain: true } : {}),
               groupsEnabled: config.org_features?.groups_enabled,
             },
             { prisma, policyPrisma: prisma, crossProductPrisma: prisma },

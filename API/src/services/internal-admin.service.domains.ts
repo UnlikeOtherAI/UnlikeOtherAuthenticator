@@ -4,15 +4,14 @@ import { getAdminAuthDomain } from '../config/env.js';
 import { getAdminPrisma } from '../db/prisma.js';
 import { adminAvatarImageUrl, avatarImageBaseUrl } from '../utils/avatar-url.js';
 import {
-  DEFAULT_LIST_LIMIT,
   SECRET_OLD_MS,
   adminAvatarSource,
   adminOrganisationArgs,
   displayDate,
   displayTimestamp,
+  fetchLatestLoginsByUser,
   formatAdminOrganisation,
   isDatabaseEnabled,
-  latestLogsByUser,
   listLimit,
   method,
   normalizeDomain,
@@ -24,7 +23,7 @@ export async function getAdminDomains(limit?: number) {
   if (!isDatabaseEnabled()) return [];
 
   const prisma = getAdminPrisma();
-  const [userCounts, orgs, logs, registries] = await Promise.all([
+  const [userCounts, orgs, registries] = await Promise.all([
     prisma.$queryRaw<Array<{ domain: string; user_count: bigint; min_created_at: Date | null }>>(Prisma.sql`
       SELECT domain, COUNT(DISTINCT user_id)::bigint AS user_count, MIN(created_at) AS min_created_at
       FROM (
@@ -32,7 +31,7 @@ export async function getAdminDomains(limit?: number) {
         FROM "domain_roles" dr
         JOIN "users" u ON u."id" = dr."user_id"
         WHERE u."lifecycle_status" <> 'DELETED'
-        UNION
+        UNION ALL
         SELECT LOWER(u."domain") AS domain, u."id" AS user_id, u."created_at" AS created_at
         FROM "users" u
         WHERE u."domain" IS NOT NULL AND u."lifecycle_status" <> 'DELETED'
@@ -43,9 +42,8 @@ export async function getAdminDomains(limit?: number) {
       by: ['domain'],
       _count: { id: true },
     }),
-    prisma.loginLog.findMany({ distinct: ['domain'], select: { domain: true } }),
     prisma.clientDomain.findMany({
-      include: { secrets: { where: { active: true }, orderBy: { createdAt: 'desc' }, take: 1 } },
+      include: { secrets: { where: { active: true }, orderBy: { createdAt: 'desc' }, take: 1, select: { createdAt: true, hashPrefix: true } } },
     }),
   ]);
   const domains = new Map<string, { createdAt: Date | null; orgs: number; users: number }>();
@@ -70,7 +68,6 @@ export async function getAdminDomains(limit?: number) {
   orgs.forEach((org) => {
     ensure(org.domain).orgs = org._count.id;
   });
-  logs.forEach((log) => ensure(log.domain));
   registries.forEach((registry) => {
     const entry = ensure(registry.domain);
     if (!entry.createdAt || registry.createdAt < entry.createdAt) entry.createdAt = registry.createdAt;
@@ -116,20 +113,15 @@ export async function getAdminDomain(domain: string) {
   const prisma = getAdminPrisma();
   const adminAuthDomain = normalizeDomain(getAdminAuthDomain());
   const isInternalPlatform = normalized === adminAuthDomain;
-  const [registry, roles, orgs, userIdsRaw, scopedUsersRaw] = await Promise.all([
+  const [registry, roles, orgs, scopedUsersRaw] = await Promise.all([
     prisma.clientDomain.findUnique({
       where: { domain: normalized },
-      include: { secrets: { where: { active: true }, orderBy: { createdAt: 'desc' }, take: 1 } },
+      include: { secrets: { where: { active: true }, orderBy: { createdAt: 'desc' }, take: 1, select: { createdAt: true, hashPrefix: true } } },
     }),
-    prisma.domainRole.findMany({ where: { domain: normalized } }),
+    prisma.domainRole.findMany({ where: { domain: normalized }, select: { userId: true, role: true } }),
     prisma.organisation.findMany({
       where: { domain: normalized },
       ...adminOrganisationArgs,
-    }),
-    prisma.domainRole.findMany({
-      where: { domain: normalized, user: { lifecycleStatus: { not: 'DELETED' } } },
-      select: { userId: true },
-      distinct: ['userId'],
     }),
     prisma.user.findMany({
       where: { domain: normalized, lifecycleStatus: { not: 'DELETED' } },
@@ -140,18 +132,23 @@ export async function getAdminDomain(domain: string) {
     orgs.length > 0 || roles.length > 0 || scopedUsersRaw.length > 0 || Boolean(registry) || isInternalPlatform;
   if (!orgRoleDomainPresent) return null;
 
-  const userIds = Array.from(new Set([...userIdsRaw.map((row) => row.userId), ...scopedUsersRaw.map((row) => row.id)]));
-  const [users, logs, uploadedAvatars] = await Promise.all([
+  const userIds = Array.from(new Set([...roles.map((row) => row.userId), ...scopedUsersRaw.map((row) => row.id)]));
+  const [users, latestByUser, uploadedAvatars] = await Promise.all([
     userIds.length
-      ? prisma.user.findMany({ where: { id: { in: userIds }, lifecycleStatus: { not: 'DELETED' } } })
-      : Promise.resolve([]),
-    userIds.length
-      ? prisma.loginLog.findMany({
-          where: { userId: { in: userIds } },
-          orderBy: { createdAt: 'desc' },
-          take: Math.max(userIds.length * 5, DEFAULT_LIST_LIMIT),
+      ? prisma.user.findMany({
+          where: { id: { in: userIds }, lifecycleStatus: { not: 'DELETED' } },
+          select: {
+            id: true,
+            name: true,
+            email: true,
+            domain: true,
+            twoFaEnabled: true,
+            avatarUrl: true,
+            createdAt: true,
+          },
         })
       : Promise.resolve([]),
+    fetchLatestLoginsByUser(prisma, userIds),
     // One batched lookup for the whole page (never per user) — same derivation as the
     // users list in internal-admin.service.users.ts.
     userIds.length
@@ -160,7 +157,6 @@ export async function getAdminDomain(domain: string) {
   ]);
   const uploadedAvatarUserIds = new Set(uploadedAvatars.map((row) => row.userId));
   const avatarBaseUrl = avatarImageBaseUrl();
-  const latestByUser = latestLogsByUser(logs);
   const rolesByUser = new Map<string, string[]>();
   roles.forEach((role) => {
     const list = rolesByUser.get(role.userId) ?? [];

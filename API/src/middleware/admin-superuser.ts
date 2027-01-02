@@ -19,6 +19,7 @@ function parseBearerToken(value: unknown): string | null {
 declare module 'fastify' {
   interface FastifyRequest {
     adminAccessTokenClaims?: AccessTokenClaims;
+    adminPendingIntegrationCount?: number;
   }
 }
 
@@ -38,6 +39,10 @@ export async function requireAdminSuperuser(
     throw new AppError('INTERNAL', 500, 'ADMIN_ACCESS_TOKEN_SECRET_REQUIRED');
   }
 
+  const adminDomain = normalizeDomain(getAdminAuthDomain(env));
+  const includePendingIntegrationCount = request.routeOptions?.url === '/internal/admin/session';
+  let fastAdminLookup: { adminDomainRole: string | null; pendingIntegrationRequestsCount?: number } | undefined;
+
   // Token-version revocation lookup runs against the RLS-bypassing admin client:
   // admin tokens are user-wide and this middleware already has no tenant context.
   // When DATABASE_URL is unset the service runs DB-less (dev/boot), so — exactly
@@ -47,23 +52,36 @@ export async function requireAdminSuperuser(
     sharedSecret: env.ADMIN_ACCESS_TOKEN_SECRET,
     allowRs256: false,
     prisma: env.DATABASE_URL ? getAdminPrisma() : undefined,
+    requireAdminDomain: env.DATABASE_URL ? adminDomain : undefined,
+    includePendingIntegrationCount: env.DATABASE_URL ? includePendingIntegrationCount : undefined,
+    onFastAdminLookup: (result) => {
+      fastAdminLookup = result;
+    },
   });
   if (claims.role !== 'superuser') {
     throw new AppError('FORBIDDEN', 403, 'NOT_SUPERUSER');
   }
 
-  const adminDomain = normalizeDomain(getAdminAuthDomain(env));
   if (normalizeDomain(claims.domain) !== adminDomain) {
     throw new AppError('FORBIDDEN', 403, 'ADMIN_DOMAIN_MISMATCH');
   }
 
   if (env.DATABASE_URL) {
-    const adminRole = await getAdminPrisma().domainRole.findUnique({
-      where: { domain_userId: { domain: adminDomain, userId: claims.userId } },
-      select: { role: true },
-    });
-    if (adminRole?.role !== 'SUPERUSER') {
-      throw new AppError('FORBIDDEN', 403, 'ADMIN_ROLE_NOT_GRANTED');
+    if (fastAdminLookup) {
+      if (fastAdminLookup.adminDomainRole !== 'SUPERUSER') {
+        throw new AppError('FORBIDDEN', 403, 'ADMIN_ROLE_NOT_GRANTED');
+      }
+      if (fastAdminLookup.pendingIntegrationRequestsCount !== undefined) {
+        request.adminPendingIntegrationCount = fastAdminLookup.pendingIntegrationRequestsCount;
+      }
+    } else {
+      const adminRole = await getAdminPrisma().domainRole.findUnique({
+        where: { domain_userId: { domain: adminDomain, userId: claims.userId } },
+        select: { role: true },
+      });
+      if (adminRole?.role !== 'SUPERUSER') {
+        throw new AppError('FORBIDDEN', 403, 'ADMIN_ROLE_NOT_GRANTED');
+      }
     }
   }
 

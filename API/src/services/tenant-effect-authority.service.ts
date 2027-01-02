@@ -14,6 +14,7 @@ import {
   lockRefreshSessionUser,
   lockRefreshSessionUserShared,
 } from './refresh-session-lock.service.js';
+import { tryFastAssertTenantEffectReads } from './tenant-effect-authority-fast.service.js';
 
 type EffectRequest = Pick<FastifyRequest, 'accessTokenClaims' | 'adminAccessTokenClaims' |
   'orgBackendCaller' | 'domainAuthClientDomainId' | 'domainAuthClientId' | 'params' | 'body' | 'config'>;
@@ -77,6 +78,41 @@ export async function assertTenantEffectAuthority(
   const alreadyVerifiedOrg = !context.orgId || context.orgId === verifiedOrgId;
   const alreadyVerifiedTeam = !paramTeamId
     || (paramTeamId === verifiedTeamId && Boolean(context.orgId) && context.orgId === verifiedOrgId);
+
+  const hasAgentGrant = Boolean(claims && !isAdminClaims && claims.agentGrant?.id && selectedOrg && selectedTeamId);
+  const [fastRes, fastAgentRes] = await Promise.all([
+    settle(
+      tryFastAssertTenantEffectReads(adminDb as Partial<PrismaClient>, {
+        userId: claims?.userId,
+        tokenVersion: claims?.tokenVersion,
+        isAdminClaims,
+        adminDomain,
+        contextDomain: context.domain,
+        normalizedContextDomain,
+        contextOrgId: context.orgId,
+        domainAuthClientId,
+        domainAuthClientDomainId: request.domainAuthClientDomainId,
+        selectedOrg,
+        selectedTeamId,
+        paramTeamId,
+        alreadyVerifiedOrg,
+        alreadyVerifiedTeam,
+        checkDomainOrgOwnership: options?.authority === 'domain',
+      }),
+    ),
+    hasAgentGrant && claims && selectedOrg && selectedTeamId
+      ? settle(admitAgentGrantAssertion({
+          handle: claims.agentGrant!.id, sourceDomain: normalizedContextDomain,
+          subjectId: claims.userId, orgId: selectedOrg, teamId: selectedTeamId,
+          tokenVersion: claims.tokenVersion, twoFaEnabled: request.config?.['2fa_enabled'] === true,
+        }, adminDb))
+      : Promise.resolve(null),
+  ]);
+  if (!fastRes.ok) throw fastRes.error;
+  if (fastRes.value) {
+    if (fastAgentRes && !fastAgentRes.ok) throw fastAgentRes.error;
+    return;
+  }
 
   const [
     userRes, adminRoleRes, selectedAccessRes, orgMemberRes,

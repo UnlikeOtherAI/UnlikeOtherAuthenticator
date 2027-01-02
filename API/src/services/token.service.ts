@@ -122,6 +122,7 @@ export async function issueTokenPairForUser(
     twoFaCompleted?: boolean;
     /** Pre-resolved exact org context from the same transaction (skips duplicate lookup on refresh). */
     preResolvedOrgContext?: { orgId: string; context: OrgContext | null };
+    preloadedAssuranceFamily?: { assuranceId: string; encryptedAssuranceReference: string | null; orgId: string | null; teamId: string | null };
   },
   deps?: TokenIssuerDeps,
 ): Promise<IssuedTokenPair> {
@@ -140,7 +141,8 @@ export async function issueTokenPairForUser(
   const { assuranceId, assuranceConnectionId, assuranceRef, assuranceExpiresAt, assuranceOrgId, assuranceTeamId, globalAccountControl } =
     await resolveTokenFamilyAssurance({ prisma, userId: params.userId, domain: params.config.domain,
       refreshToken: params.refreshToken, sharedSecret, credentialEpoch: user.tokenVersion,
-      authenticationEvidenceId: params.authenticationEvidenceId });
+      authenticationEvidenceId: params.authenticationEvidenceId,
+      ...(params.preloadedAssuranceFamily ? { preloadedAssuranceFamily: params.preloadedAssuranceFamily } : {}) });
   if (assuranceId && ((assuranceOrgId ?? null) !== (params.active?.orgId ?? assuranceOrgId ?? null) ||
     (assuranceTeamId ?? null) !== (params.active?.teamId ?? null))) {
     throw new AppError('UNAUTHORIZED', 401, 'INVALID_SESSION_ASSURANCE');
@@ -159,9 +161,12 @@ export async function issueTokenPairForUser(
   const teamInterface = params.config.login_flow?.team_interface;
   const settle = <T>(p: Promise<T>) =>
     p.then((value) => ({ ok: true as const, value }), (error: unknown) => ({ ok: false as const, error }));
-  const [domainRoleRes, activeOrgRes, entryTeamRes] = await Promise.all([
+  const [domainRoleRes, platformSuperRes, activeOrgRes, entryTeamRes] = await Promise.all([
     settle(ensureDomainRoleForUser({ prisma, domain: params.config.domain,
       userId: params.userId, allowBootstrap: globalAccountControl })),
+    globalAccountControl
+      ? settle(isPlatformSuperuser({ userId: params.userId, prisma: deps?.adminPrisma ?? prisma, env }))
+      : Promise.resolve({ ok: true as const, value: false }),
     boundOrgId
       ? (params.preResolvedOrgContext?.orgId === boundOrgId
           ? Promise.resolve({ ok: true as const, value: params.preResolvedOrgContext.context })
@@ -175,10 +180,9 @@ export async function issueTokenPairForUser(
   ]);
   if (!domainRoleRes.ok) throw domainRoleRes.error;
   const domainRole = domainRoleRes.value;
-  const role = globalAccountControl && (
-    domainRole.role === 'SUPERUSER' ||
-    (await isPlatformSuperuser({ userId: params.userId, prisma: deps?.adminPrisma ?? prisma, env }))
-  ) ? 'superuser' : 'user';
+  if (globalAccountControl && domainRole.role !== 'SUPERUSER' && !platformSuperRes.ok) throw platformSuperRes.error;
+  const role = globalAccountControl && (domainRole.role === 'SUPERUSER' || (platformSuperRes.ok && platformSuperRes.value))
+    ? 'superuser' : 'user';
   if (!activeOrgRes.ok) throw activeOrgRes.error;
   const activeOrgContext = activeOrgRes.value;
   if (
@@ -473,23 +477,17 @@ export async function exchangeRefreshTokenForTokens(
     const accessTtl = resolveAccessTokenTtl(params.config, getEnv().ACCESS_TOKEN_TTL);
     return issueTokenPairForUser(
       {
-        userId: rotatedRefreshToken.userId,
-        config: params.config,
-        configUrl: params.configUrl,
-        clientId,
-        clientDomainId: params.authenticatedClientDomainId,
-        refreshToken: rotatedRefreshToken.refreshToken,
-        refreshTokenExpiresInSeconds: rotatedRefreshToken.expiresInSeconds,
-        active,
-        twoFaCompleted: rotatedRefreshToken.twoFaCompleted,
-        preResolvedOrgContext,
+        userId: rotatedRefreshToken.userId, config: params.config, configUrl: params.configUrl,
+        clientId, clientDomainId: params.authenticatedClientDomainId,
+        refreshToken: rotatedRefreshToken.refreshToken, refreshTokenExpiresInSeconds: rotatedRefreshToken.expiresInSeconds,
+        active, twoFaCompleted: rotatedRefreshToken.twoFaCompleted, preResolvedOrgContext,
+        ...(rotatedRefreshToken.assuranceId ? { preloadedAssuranceFamily: {
+          assuranceId: rotatedRefreshToken.assuranceId,
+          encryptedAssuranceReference: rotatedRefreshToken.encryptedAssuranceReference ?? null,
+          orgId: rotatedRefreshToken.orgId, teamId: rotatedRefreshToken.teamId,
+        } } : {}),
       },
-      {
-        ...deps,
-        prisma: tx,
-        adminPrisma: tx,
-        accessTokenTtl: accessTtl,
-      },
+      { ...deps, prisma: tx, adminPrisma: tx, accessTokenTtl: accessTtl },
     );
   };
 
