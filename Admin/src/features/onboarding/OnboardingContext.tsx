@@ -19,13 +19,13 @@ export type OnboardingState = {
 };
 
 const emptyForm: Form = {
-  orgMode: 'existing',
+  newOrg: false,
   orgName: '',
-  orgDomain: '',
-  teamMode: 'existing',
+  newTeam: false,
   teamName: '',
-  teamDescription: '',
+  description: '',
   people: [],
+  addresses: '',
 };
 
 const initial: OnboardingState = { form: emptyForm, step: 1 };

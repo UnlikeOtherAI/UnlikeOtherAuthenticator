@@ -11,6 +11,7 @@ import {
   onboarding,
   targetError,
   type Form,
+  type Result,
 } from './model';
 import { OnboardingProvider, useOnboarding, type OnboardingState } from './OnboardingContext';
 import { PeopleStep } from './PeopleStep';
