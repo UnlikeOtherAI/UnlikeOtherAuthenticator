@@ -440,10 +440,13 @@ export async function verifyConfigJwtSignatureWithKeyDomain(
     }
 
     const localKey = await findLocalEnvConfigJwkForUrl(jwksUrl, kid);
-    const { payload } = await jwtVerify(configJwt, localKey ?? getConfigJwks(jwksUrl), {
+    const verifyOptions = {
       algorithms: [...CONFIG_JWT_ALLOWED_ALGS],
       clockTolerance: 30,
-    });
+    };
+    const { payload } = localKey
+      ? await jwtVerify(configJwt, localKey, verifyOptions)
+      : await jwtVerify(configJwt, getConfigJwks(jwksUrl), verifyOptions);
     return { payload, keyDomain: null };
   } catch (err) {
     if (err instanceof AppError) throw err;

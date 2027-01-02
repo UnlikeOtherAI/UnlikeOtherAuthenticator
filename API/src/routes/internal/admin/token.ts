@@ -131,7 +131,12 @@ export function registerInternalAdminTokenRoute(app: FastifyInstance): void {
       const { claims, pendingIntegrationRequestsCount } = await assertAdminAccessTokenIsSuperuser(
         tokenPair.accessToken,
       );
-      const sessionInfo = getAdminSession(claims, pendingIntegrationRequestsCount);
+      const sessionInfo = await getAdminSession(
+        claims,
+        pendingIntegrationRequestsCount !== undefined
+          ? { pendingIntegrationRequestsCount }
+          : undefined,
+      );
 
       storeAdminSessionHandle(tokenPair, reply);
       reply.header('Cache-Control', 'no-store');

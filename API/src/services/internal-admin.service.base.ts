@@ -45,6 +45,7 @@ export const adminOrganisationArgs = {
         acceptedAt: true,
         declinedAt: true,
         revokedAt: true,
+        revokedReason: true,
         expiresAt: true,
         createdAt: true,
       },

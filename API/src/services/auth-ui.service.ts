@@ -9,7 +9,7 @@ import { escapeHtml } from './email.templates.js';
 import { resolveProductName } from './product-name.service.js';
 import { getCachedAuthUiTranslationsSync } from './translation.service.js';
 import { getEnv } from '../config/env.js';
-import { readStaticFileUnderRoot } from '../utils/static-file.js';
+import { readStaticFileUnderRoot, type StaticAsset } from '../utils/static-file.js';
 
 function repoRootFrom(metaUrl: string): string {
   // Works in both src/ and dist/ because the relative depth from this file to repo root is stable:
@@ -375,7 +375,7 @@ export async function sendDeepLinkHandoff(
 export async function readAuthUiAsset(params: {
   // e.g. "assets/index-abc.js" (no leading slash)
   relativePath: string;
-}): Promise<{ body: Buffer; contentType: string }> {
+}): Promise<StaticAsset> {
   const distDir = authDistDirFrom(import.meta.url);
   return readStaticFileUnderRoot({ rootDir: distDir, relativePath: params.relativePath });
 }

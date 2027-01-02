@@ -93,7 +93,12 @@ export function registerInternalAdminReadRoutes(app: FastifyInstance): void {
     if (!request.adminAccessTokenClaims) {
       throw new AppError('INTERNAL', 500, 'MISSING_ADMIN_CLAIMS');
     }
-    return getAdminSession(request.adminAccessTokenClaims, request.adminPendingIntegrationCount);
+    return getAdminSession(
+      request.adminAccessTokenClaims,
+      request.adminPendingIntegrationCount !== undefined
+        ? { pendingIntegrationRequestsCount: request.adminPendingIntegrationCount }
+        : undefined,
+    );
   });
 
   app.get('/internal/admin/dashboard', adminRoute(dashboardSchema), async () => getAdminDashboard());

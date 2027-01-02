@@ -79,7 +79,8 @@ export async function assertTenantEffectAuthority(
   const alreadyVerifiedTeam = !paramTeamId
     || (paramTeamId === verifiedTeamId && Boolean(context.orgId) && context.orgId === verifiedOrgId);
 
-  const hasAgentGrant = Boolean(claims && !isAdminClaims && claims.agentGrant?.id && selectedOrg && selectedTeamId);
+  const agentGrantId = claims && !isAdminClaims ? claims.agentGrant?.id : undefined;
+  const hasAgentGrant = Boolean(agentGrantId && selectedOrg && selectedTeamId);
   const [fastRes, fastAgentRes] = await Promise.all([
     settle(
       tryFastAssertTenantEffectReads(adminDb as Partial<PrismaClient>, {
@@ -89,7 +90,7 @@ export async function assertTenantEffectAuthority(
         adminDomain,
         contextDomain: context.domain,
         normalizedContextDomain,
-        contextOrgId: context.orgId,
+        contextOrgId: context.orgId ?? null,
         domainAuthClientId,
         domainAuthClientDomainId: request.domainAuthClientDomainId,
         selectedOrg,
@@ -100,9 +101,9 @@ export async function assertTenantEffectAuthority(
         checkDomainOrgOwnership: options?.authority === 'domain',
       }),
     ),
-    hasAgentGrant && claims?.agentGrant && selectedOrg && selectedTeamId
+    hasAgentGrant && claims && agentGrantId && selectedOrg && selectedTeamId
       ? settle(admitAgentGrantAssertion({
-          handle: claims.agentGrant.id, sourceDomain: normalizedContextDomain,
+          handle: agentGrantId, sourceDomain: normalizedContextDomain,
           subjectId: claims.userId, orgId: selectedOrg, teamId: selectedTeamId,
           tokenVersion: claims.tokenVersion, twoFaEnabled: request.config?.['2fa_enabled'] === true,
         }, adminDb))
