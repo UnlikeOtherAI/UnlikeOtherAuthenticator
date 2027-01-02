@@ -5,6 +5,7 @@ import { AdminSessionGuard } from '../features/auth/admin-session';
 import { OnboardingProvider } from '../features/onboarding/OnboardingContext';
 import { AdminUiProvider } from '../features/shell/admin-ui';
 import { LoginPage } from '../pages/LoginPage';
+import { AdminLayoutPreloadable, DashboardPagePreloadable } from './preloadable';
 
 function lazyNamed<T extends Record<string, unknown>, K extends keyof T>(
   loader: () => Promise<T>,
@@ -13,9 +14,9 @@ function lazyNamed<T extends Record<string, unknown>, K extends keyof T>(
   return lazy(() => loader().then((m) => ({ default: m[exportName] as ComponentType })));
 }
 
-const AdminLayout = lazyNamed(() => import('../layouts/AdminLayout'), 'AdminLayout');
+const AdminLayout = AdminLayoutPreloadable.Component;
 const AdminAuthCallbackPage = lazyNamed(() => import('../pages/AdminAuthCallbackPage'), 'AdminAuthCallbackPage');
-const DashboardPage = lazyNamed(() => import('../pages/DashboardPage'), 'DashboardPage');
+const DashboardPage = DashboardPagePreloadable.Component;
 const NativeAppsPage = lazyNamed(() => import('../pages/NativeAppsPage'), 'NativeAppsPage');
 const NativeAppDetailPage = lazyNamed(() => import('../pages/NativeAppDetailPage'), 'NativeAppDetailPage');
 const IntegrationRequestsPage = lazyNamed(() => import('../pages/IntegrationRequestsPage'), 'IntegrationRequestsPage');

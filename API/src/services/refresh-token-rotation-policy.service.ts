@@ -4,8 +4,7 @@ import { AppError } from '../utils/errors.js';
 import { assertNotBannedAtLogin } from './ban-policy.service.js';
 import { assertEmailDomainAllowedForLogin } from './login-domain-policy.service.js';
 import { lockRefreshSessionUserDomain } from './refresh-session-lock.service.js';
-import { lockSignaturePolicyForDecision } from './signature-policy-lock.service.js';
-import { evaluateSignaturePolicy } from './signature-policy.service.js';
+import { lockAndEvaluateSignaturePolicy } from './signature-policy.service.js';
 import { isTwoFaAuthenticationSufficient, resolveTwoFaPolicy } from './twofactor-policy.service.js';
 import { lockAndAssertRefreshTeamScope } from './team-scope.service.js';
 import { isActiveUser } from './entity-lifecycle.service.js';
@@ -121,8 +120,7 @@ export function createRefreshTokenRotationPolicyGuard(params: {
       throw error;
     }
 
-    await lockSignaturePolicyForDecision(params.prisma, domain);
-    const policy = await evaluateSignaturePolicy(
+    const policy = await lockAndEvaluateSignaturePolicy(
       { domain, userId, now: params.now?.() },
       { prisma: params.prisma },
     );

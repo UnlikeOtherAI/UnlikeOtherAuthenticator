@@ -17,10 +17,33 @@ function adminDistDirFrom(metaUrl: string): string {
 let cachedIndexHtml: string | null = null;
 let cachedIndexAssets: { iconHref: string; stylesheetHref: string; entryScriptHref: string; linkHeader: string } | null = null;
 
+async function inlineAdminStylesheets(distDir: string, html: string): Promise<string> {
+  const linkRe = /<link\s+[^>]*rel=["']stylesheet["'][^>]*href=["'](\/admin\/assets\/[^"']+\.css)["'][^>]*>/gi;
+  const matches = [...html.matchAll(linkRe)];
+  if (matches.length === 0) return html;
+
+  let result = html;
+  for (const match of matches) {
+    const fullTag = match[0];
+    const href = match[1];
+    if (!href) continue;
+    try {
+      const rel = href.replace(/^\/admin\/+/, '');
+      const css = await readFile(path.join(distDir, rel), 'utf8');
+      const safeCss = css.replace(/<\/style/gi, '<\\/style');
+      result = result.replace(fullTag, () => `<style>${safeCss}</style>`);
+    } catch {
+      // Keep the external stylesheet link if the CSS file is unavailable on disk.
+    }
+  }
+  return result;
+}
+
 export async function readAdminIndexHtml(): Promise<string> {
   if (cachedIndexHtml) return cachedIndexHtml;
   const distDir = adminDistDirFrom(import.meta.url);
-  cachedIndexHtml = await readFile(path.join(distDir, 'index.html'), 'utf8');
+  const diskHtml = await readFile(path.join(distDir, 'index.html'), 'utf8');
+  cachedIndexHtml = await inlineAdminStylesheets(distDir, diskHtml);
   return cachedIndexHtml;
 }
 
@@ -47,8 +70,8 @@ export async function readAdminIndexAssetUrls(): Promise<{
   const entryScriptHref =
     html.match(/<script[^>]+type="module"[^>]+src="([^"]+)"/i)?.[1] ?? '';
   const preloads: string[] = [];
-  if (stylesheetHref) preloads.push(`<${stylesheetHref}>; rel=preload; as=style`);
-  if (entryScriptHref) preloads.push(`<${entryScriptHref}>; rel=modulepreload`);
+  if (stylesheetHref) preloads.push(`<${stylesheetHref}>; rel=preload; as=style; crossorigin`);
+  if (entryScriptHref) preloads.push(`<${entryScriptHref}>; rel=modulepreload; crossorigin`);
   cachedIndexAssets = {
     iconHref,
     stylesheetHref,

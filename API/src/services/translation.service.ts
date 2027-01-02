@@ -173,12 +173,7 @@ export async function getAuthUiTranslations(params: {
   // Always serve English from source; never call AI for English.
   if (params.language === 'en') return EN_SOURCE;
 
-  const env = getEnv();
-  const prisma = env.DATABASE_URL ? (getPrisma() as unknown as TranslationPrisma) : null;
-  return await getAuthUiTranslationsWithDeps(
-    { language: params.language },
-    { env, prisma },
-  );
+  return await getAuthUiTranslationsWithDeps({ language: params.language });
 }
 
 export async function getAuthUiTranslationsWithDeps(

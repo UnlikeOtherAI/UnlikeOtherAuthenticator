@@ -162,26 +162,41 @@ async function readAuthHtmlTemplate(): Promise<CompiledAuthHtmlTemplate> {
   if (cachedTemplate) return cachedTemplate;
   const distDir = authDistDirFrom(import.meta.url);
   const diskHtml = await readFile(path.join(distDir, 'index.html'), 'utf8');
-  const rawHtml = await inlineBuiltStylesheets(distDir, diskHtml);
+  // Inline compiled stylesheet so first paint requires zero external CSS round-trips,
+  // and move the async hydration module script to the end of <body> (keeping a modulepreload
+  // hint in <head>) so Chrome parses & paints the SSR login form and fires DOMContentLoaded
+  // immediately without waiting for hydration script download or evaluation.
+  const inlinedHtml = await inlineBuiltStylesheets(distDir, diskHtml);
+  let extractedModuleTag = '';
+  let rawHtml = inlinedHtml.replace(
+    /<script\s+type="module"(\s+crossorigin)?\s+src="(\/assets\/[^"]+\.js)"><\/script>/i,
+    (_m, cross = '', src: string) => {
+      extractedModuleTag = `<script type="module" async${cross} src="${src}"></script>`;
+      return `<link rel="modulepreload"${cross} href="${src}">`;
+    },
+  );
+  if (extractedModuleTag && /<\/body>/i.test(rawHtml)) {
+    rawHtml = rawHtml.replace(/<\/body>/i, () => `${extractedModuleTag}</body>`);
+  }
 
   const titleMatch = /<title>[^<]*<\/title>/i.exec(rawHtml);
-  const moduleIdx = rawHtml.toLowerCase().indexOf('<script type="module"');
+  const headCloseIdx = rawHtml.toLowerCase().indexOf('</head>');
   const rootMatch = /<div\s+id=(["'])root\1[^>]*>\s*<\/div>/i.exec(rawHtml);
 
   if (
     titleMatch &&
-    moduleIdx !== -1 &&
+    headCloseIdx !== -1 &&
     rootMatch &&
-    titleMatch.index + titleMatch[0].length <= moduleIdx &&
-    moduleIdx < rootMatch.index
+    titleMatch.index + titleMatch[0].length <= headCloseIdx &&
+    headCloseIdx < rootMatch.index
   ) {
     const rootOpenEnd = rootMatch[0].indexOf('>') + 1;
     cachedTemplate = {
       rawHtml,
       parts: {
         beforeTitle: rawHtml.slice(0, titleMatch.index),
-        afterTitleBeforeBootstrap: rawHtml.slice(titleMatch.index + titleMatch[0].length, moduleIdx),
-        afterBootstrapBeforeRoot: rawHtml.slice(moduleIdx, rootMatch.index + rootOpenEnd),
+        afterTitleBeforeBootstrap: rawHtml.slice(titleMatch.index + titleMatch[0].length, headCloseIdx),
+        afterBootstrapBeforeRoot: rawHtml.slice(headCloseIdx, rootMatch.index + rootOpenEnd),
         afterRoot: rawHtml.slice(rootMatch.index + rootOpenEnd),
       },
     };

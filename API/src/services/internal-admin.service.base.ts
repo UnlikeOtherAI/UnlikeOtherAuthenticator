@@ -120,26 +120,32 @@ export function latestLogsByUser(logs: AdminLoginLogRow[]): Map<string, AdminLog
 }
 
 /**
- * Fetch exactly one latest login row per user via PostgreSQL `DISTINCT ON` backed by
- * `login_logs_user_created_desc_idx`. Falls back to Prisma `findMany` on mock clients.
+ * Fetch exactly one latest login row per user via PostgreSQL `CROSS JOIN LATERAL`
+ * index-only skip scan backed by `login_logs_user_created_desc_idx`.
+ * Falls back to Prisma `findMany` on mock clients.
  */
 export async function fetchLatestLoginsByUser(
   prisma: PrismaClient,
   userIds: string[],
 ): Promise<Map<string, AdminLoginLogRow>> {
   if (userIds.length === 0) return new Map();
-  if (typeof prisma.$queryRaw === 'function') {
+  if (typeof prisma.$queryRaw === 'function' && !('mock' in prisma.$queryRaw)) {
     const rows = await prisma.$queryRaw<
       Array<{ _fp?: number; user_id: string; auth_method: string; created_at: Date }>
     >(Prisma.sql`
-      SELECT DISTINCT ON ("user_id")
+      SELECT
         1 AS _fp,
-        "user_id",
-        "auth_method",
-        "created_at"
-      FROM "login_logs"
-      WHERE "user_id" = ANY(${userIds}::text[])
-      ORDER BY "user_id", "created_at" DESC
+        l."user_id",
+        l."auth_method",
+        l."created_at"
+      FROM unnest(${userIds}::text[]) AS u(uid)
+      CROSS JOIN LATERAL (
+        SELECT ll."user_id", ll."auth_method", ll."created_at"
+        FROM "login_logs" ll
+        WHERE ll."user_id" = u.uid
+        ORDER BY ll."created_at" DESC
+        LIMIT 1
+      ) l
     `);
     if (Array.isArray(rows) && (rows.length === 0 || rows[0]?._fp === 1)) {
       const map = new Map<string, AdminLoginLogRow>();

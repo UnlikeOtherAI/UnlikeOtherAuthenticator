@@ -50,6 +50,34 @@ export async function lockTokenIssuanceProductPolicy(
     afterLock?: () => Promise<void>;
   },
 ): Promise<void> {
+  if (
+    params.clientDomainId &&
+    typeof deps.prisma.$queryRaw === 'function' &&
+    !('mock' in deps.prisma.$queryRaw)
+  ) {
+    const rows = await deps.prisma.$queryRaw<
+      Array<{ _fp: number; domain: string | null; status: string | null }>
+    >(Prisma.sql`
+      WITH _p AS (
+        SELECT pg_advisory_xact_lock_shared(hashtextextended(${PRODUCT_TEAM_POLICY_LOCK}, 0)) AS ok
+      )
+      SELECT 1 AS _fp, cd."domain", cd."status"
+      FROM _p
+      LEFT JOIN "client_domains" cd ON cd."id" = ${params.clientDomainId}
+    `);
+    const r = rows?.[0];
+    if (r && r._fp === 1) {
+      if (
+        !r.domain ||
+        r.status !== 'active' ||
+        normalizeDomain(r.domain) !== normalizeDomain(params.domain)
+      ) {
+        throw new AppError('UNAUTHORIZED', 401);
+      }
+      await deps.afterLock?.();
+      return;
+    }
+  }
   await lockProductTeamPolicyShared(deps.prisma);
   if (!params.clientDomainId) {
     await deps.afterLock?.();

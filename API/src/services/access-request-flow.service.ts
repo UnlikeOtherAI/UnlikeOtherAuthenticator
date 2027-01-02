@@ -1,6 +1,6 @@
 import { finishManagementIntent } from './org-sso-management-intent.service.js';
 import { finalizeAuthenticationEvidence } from './authentication-evidence.service.js';
-import type { PrismaClient } from '@prisma/client';
+import type { AuthenticationEvidence, PrismaClient } from '@prisma/client';
 
 import type { ClientConfig } from './config.service.js';
 
@@ -21,6 +21,8 @@ type FinalizeDeps = {
   authenticationEpochLocked?: boolean;
   /** Caller already verified the locked user epoch inside the same transaction. */
   epochAlreadyVerified?: boolean;
+  /** Newly minted independent evidence verified inside the same transaction. */
+  prevalidatedEvidence?: AuthenticationEvidence;
   prisma?: PrismaClient;
   // Optional BYPASSRLS transaction used by team selection so freshly
   // accepted membership is visible to allow-list and ban policy reads before
@@ -116,7 +118,8 @@ export async function finalizeAuthenticatedUser(
 
   await finalizeAuthenticationEvidence({ id: params.authenticationEvidenceId, userId: params.userId,
     credentialEpoch: params.credentialEpoch, config: params.config, configUrl: params.configUrl,
-    redirectUrl: params.redirectUrl, codeChallenge: params.codeChallenge, twoFaCompleted: params.twoFaCompleted },
+    redirectUrl: params.redirectUrl, codeChallenge: params.codeChallenge, twoFaCompleted: params.twoFaCompleted,
+    ...(deps.prevalidatedEvidence ? { prevalidatedEvidence: deps.prevalidatedEvidence } : {}) },
     deps.prisma ?? getAdminPrisma());
 
   // Allowed-login-email-domain restrictions and admin ban list (client domain / org / team).
@@ -179,6 +182,8 @@ export async function finalizeAuthenticatedUser(
           prisma: deps?.prisma ?? deps?.signatureDeps?.prisma,
           teamPrisma:
             deps?.prisma ?? deps?.teamPrisma ?? deps?.signatureDeps?.teamPrisma,
+          ...(deps?.epochAlreadyVerified ? { locksAlreadyHeld: true } : {}),
+          ...(deps?.prevalidatedEvidence ? { prevalidatedEvidence: deps.prevalidatedEvidence } : {}),
         }
       : undefined;
 

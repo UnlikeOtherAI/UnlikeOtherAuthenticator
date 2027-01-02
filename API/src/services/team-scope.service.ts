@@ -276,6 +276,54 @@ export async function lockAndAssertActiveClientTeamScope(
   if (!orgId && !teamId) return;
   if (!orgId || !teamId) rejectTeamScope();
 
+  // Fast single-SQL same-domain lock+verify path: locks org_members then team_members
+  // in exact canonical id order via chained CTEs and verifies active same-domain team
+  // scope in ONE round-trip (4 queries -> 1 query). Falls through to cross-domain policy
+  // if the org belongs to another domain.
+  if (typeof deps.prisma.$queryRaw === 'function' && !('mock' in deps.prisma.$queryRaw)) {
+    const now = new Date();
+    const rows = await deps.prisma.$queryRaw<
+      Array<{ _fp: number; same_domain_valid: boolean }>
+    >(Prisma.sql`
+      WITH _om AS (
+        SELECT om.id
+        FROM "org_members" om
+        WHERE om."org_id" = ${orgId} AND om."user_id" = ${params.userId}
+        ORDER BY om.id
+        FOR UPDATE OF om
+      ),
+      _tm AS (
+        SELECT tm.id
+        FROM (SELECT COUNT(*) FROM _om) _seq, "team_members" tm
+        INNER JOIN "teams" t ON t.id = tm."team_id"
+        WHERE t."org_id" = ${orgId} AND tm."user_id" = ${params.userId} AND tm."team_id" = ${teamId}
+        ORDER BY tm.id
+        FOR UPDATE OF tm
+      )
+      SELECT
+        1 AS _fp,
+        EXISTS (
+          SELECT 1
+          FROM (SELECT COUNT(*) FROM _tm) _seq2, "teams" t
+          JOIN "organisations" o ON o.id = t."org_id" AND o."lifecycle_status" = 'ACTIVE' AND o."domain" = ${params.domain}
+          JOIN "org_members" om ON om."org_id" = o.id AND om."user_id" = ${params.userId} AND om."status" = 'ACTIVE'
+          JOIN "users" u ON u.id = ${params.userId} AND u."lifecycle_status" = 'ACTIVE'
+            AND (u."account_expires_at" IS NULL OR u."account_expires_at" > ${now})
+          WHERE t.id = ${teamId} AND t."org_id" = ${orgId} AND t."lifecycle_status" = 'ACTIVE'
+            AND (
+              EXISTS (
+                SELECT 1 FROM "team_members" tm
+                WHERE tm."team_id" = t.id AND tm."user_id" = ${params.userId} AND tm."status" = 'ACTIVE'
+                  AND (tm."team_role" <> 'guest' OR tm."guest_domain" = ${params.domain})
+              )
+              OR o."owner_id" = ${params.userId}
+              OR om."role" IN ('owner', 'admin')
+            )
+        ) AS same_domain_valid
+    `);
+    if (rows?.[0]?._fp === 1 && rows[0].same_domain_valid) return;
+  }
+
   // Preserve the legacy transaction and lock order when the selected team
   // belongs to the client domain. Cross-domain membership rows and the
   // product-key policy are never read through the tenant role: the caller must

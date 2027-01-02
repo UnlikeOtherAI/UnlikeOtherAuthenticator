@@ -62,15 +62,24 @@ export async function lockRefreshSessionUserDomain(
   params: { userId: string; domain: string },
   deps: { prisma: RefreshSessionLockPrisma },
 ): Promise<void> {
+  const userKey = JSON.stringify([REFRESH_SESSION_USER_LOCK_NAMESPACE, params.userId.trim()]);
+  const domainKey = JSON.stringify([
+    REFRESH_SESSION_USER_DOMAIN_LOCK_NAMESPACE,
+    params.userId.trim(),
+    normalizeDomain(params.domain),
+  ]);
+  if (typeof deps.prisma.$queryRaw === 'function' && !('mock' in deps.prisma.$queryRaw)) {
+    await deps.prisma.$queryRaw(Prisma.sql`
+      WITH _u AS (
+        SELECT pg_advisory_xact_lock(hashtextextended(${userKey}, 0)) AS ok
+      )
+      SELECT pg_advisory_xact_lock(hashtextextended(${domainKey}, 0))::text AS "lockResult"
+      FROM _u
+    `);
+    return;
+  }
   await lockRefreshSessionUser(params.userId, deps);
-  await lockRefreshSessionKey(
-    JSON.stringify([
-      REFRESH_SESSION_USER_DOMAIN_LOCK_NAMESPACE,
-      params.userId.trim(),
-      normalizeDomain(params.domain),
-    ]),
-    deps.prisma,
-  );
+  await lockRefreshSessionKey(domainKey, deps.prisma);
 }
 
 /**

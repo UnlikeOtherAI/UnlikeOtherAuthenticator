@@ -18,11 +18,14 @@ import {
   secretAge,
 } from './internal-admin.service.base.js';
 import { toPublicTwoFaPolicy } from './twofactor-policy.service.js';
+import { tryGetAdminDomainsFast } from './internal-admin-list-fast.service.js';
 
 export async function getAdminDomains(limit?: number) {
   if (!isDatabaseEnabled()) return [];
 
   const prisma = getAdminPrisma();
+  const fast = await tryGetAdminDomainsFast(prisma, limit);
+  if (fast) return fast;
   const [userCounts, orgs, registries] = await Promise.all([
     prisma.$queryRaw<Array<{ domain: string; user_count: bigint; min_created_at: Date | null }>>(Prisma.sql`
       SELECT domain, COUNT(DISTINCT user_id)::bigint AS user_count, MIN(created_at) AS min_created_at

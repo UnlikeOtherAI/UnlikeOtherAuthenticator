@@ -42,6 +42,8 @@ import {
 } from './team.service.base.js';
 import { lockProductTeamPolicyExclusive } from './product-team-policy-lock.service.js';
 import type { TwoFaPolicyValue } from './twofactor-policy.service.js';
+import { tryGetAdminTeamsFast } from './internal-admin-list-fast.service.js';
+import { tryGetAdminOrganisationsFast } from './internal-admin-orgs-fast.service.js';
 
 async function loadDomainSummaries(domains: string[]): Promise<Map<string, AdminDomainSummary>> {
   const unique = [...new Set(domains.map(normalizeDomain).filter(Boolean))];
@@ -57,6 +59,8 @@ export async function getAdminOrganisations(limit?: number, options?: { q?: stri
   if (!isDatabaseEnabled()) return [];
 
   const prisma = getAdminPrisma();
+  const fast = await tryGetAdminOrganisationsFast(prisma, limit, options);
+  if (fast) return fast;
   const q = options?.q?.trim();
   const domain = options?.domain?.trim() ? normalizeDomain(options.domain) : undefined;
   const match = q ? { contains: q, mode: 'insensitive' as const } : undefined;
@@ -119,6 +123,8 @@ export async function getAdminTeams(limit?: number) {
   if (!isDatabaseEnabled()) return [];
 
   const prisma = getAdminPrisma();
+  const fast = await tryGetAdminTeamsFast(prisma, limit);
+  if (fast) return fast;
   const teams = await prisma.team.findMany({
     orderBy: [{ org: { createdAt: 'desc' } }, { createdAt: 'asc' }],
     take: listLimit(limit),

@@ -3,9 +3,9 @@
 SET lock_timeout = '5s';
 SET statement_timeout = '120s';
 
--- Latest login per user (DISTINCT ON (user_id) ORDER BY user_id, created_at DESC) & user log lists
+-- Latest login per user (LATERAL index-only skip scan) & user log lists
 CREATE INDEX IF NOT EXISTS "login_logs_user_created_desc_idx"
-  ON "login_logs" ("user_id", "created_at" DESC);
+  ON "login_logs" ("user_id", "created_at" DESC) INCLUDE ("auth_method");
 
 -- Sidebar team last-login index-only scan & targeted refresh revocation
 CREATE INDEX IF NOT EXISTS "refresh_tokens_user_domain_team_created_idx"

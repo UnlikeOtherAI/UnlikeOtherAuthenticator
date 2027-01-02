@@ -5,6 +5,7 @@ import { AdminSessionProvider } from '../features/auth/admin-session';
 import type { AdminData } from '../features/admin/types';
 import { adminEnv } from '../config/env';
 import { ApiRequestError } from '../services/api-client';
+import { AdminLayoutPreloadable, DashboardPagePreloadable } from './preloadable';
 
 function isDashboardLocation(): boolean {
   const base = import.meta.env.BASE_URL.replace(/\/+$/, '');
@@ -37,9 +38,9 @@ export function AppProviders({ children }: PropsWithChildren) {
 
   const handleBootstrapSessionStart = useCallback(
     (accessToken: string) => {
-      void import('../layouts/AdminLayout');
+      const preloadTasks: Array<Promise<unknown>> = [AdminLayoutPreloadable.preload()];
       if (isDashboardLocation()) {
-        void import('../pages/DashboardPage');
+        preloadTasks.push(DashboardPagePreloadable.preload());
         const baseUrl = adminEnv.apiBaseUrl || window.location.origin;
         const url = new URL('/internal/admin/dashboard', baseUrl);
         if (url.origin === window.location.origin) {
@@ -58,6 +59,7 @@ export function AppProviders({ children }: PropsWithChildren) {
           });
         }
       }
+      return Promise.all(preloadTasks);
     },
     [queryClient],
   );

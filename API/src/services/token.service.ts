@@ -161,10 +161,12 @@ export async function issueTokenPairForUser(
   const teamInterface = params.config.login_flow?.team_interface;
   const settle = <T>(p: Promise<T>) =>
     p.then((value) => ({ ok: true as const, value }), (error: unknown) => ({ ok: false as const, error }));
+  const isSameAsAdminDomain =
+    normalizeDomain(params.config.domain) === normalizeDomain(getAdminAuthDomain(env));
   const [domainRoleRes, platformSuperRes, activeOrgRes, entryTeamRes] = await Promise.all([
     settle(ensureDomainRoleForUser({ prisma, domain: params.config.domain,
       userId: params.userId, allowBootstrap: globalAccountControl })),
-    globalAccountControl
+    globalAccountControl && !isSameAsAdminDomain
       ? settle(isPlatformSuperuser({ userId: params.userId, prisma: deps?.adminPrisma ?? prisma, env }))
       : Promise.resolve({ ok: true as const, value: false }),
     boundOrgId

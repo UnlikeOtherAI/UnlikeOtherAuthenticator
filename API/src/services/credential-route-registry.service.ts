@@ -1,7 +1,7 @@
 import { assertProductParticipation } from './product-participation.service.js';
 import { assertCredentialArtifactProof, type CredentialArtifactSource } from './credential-artifact.service.js';
 import { assertIndependentSourceStillAdmitted } from './credential-admission.service.js';
-import type { Prisma, PrismaClient } from '@prisma/client';
+import type { AuthenticationEvidence, Prisma, PrismaClient } from '@prisma/client';
 import { getEnv } from '../config/env.js';
 import { getAdminPrisma } from '../db/prisma.js';
 import { AppError } from '../utils/errors.js';
@@ -39,6 +39,7 @@ export type CredentialAuthorityInput = {
   userId: string; clientDomain: string; credentialEpoch: number; orgId?: string | null; teamId?: string | null;
   nativeApp?: string; assuranceId?: string; assuranceReference?: string; authenticationEvidenceId?: string; method?: string;
   allowConsumedEvidence?: boolean; artifact?: CredentialArtifactSource;
+  prevalidatedEvidence?: AuthenticationEvidence;
 };
 function denied(): never { throw new AppError('FORBIDDEN', 403, 'INDEPENDENT_REAUTH_REQUIRED'); }
 
@@ -55,10 +56,22 @@ export async function authorizeCredentialSurface(surface: CredentialSurface, inp
     connectionId: string | null; amr: string[]; mfaSource?: string | null } | null = null;
   let validatedSessionAssurance: Awaited<ReturnType<typeof requireProductAssurance>> = null;
   if (input.authenticationEvidenceId) {
+    const pre = input.prevalidatedEvidence;
+    const reusePre =
+      Boolean(pre) &&
+      pre?.id === input.authenticationEvidenceId &&
+      pre?.userId === input.userId &&
+      pre?.clientDomain === input.clientDomain &&
+      pre?.credentialEpoch === input.credentialEpoch &&
+      pre?.provenance === 'independent' &&
+      !pre?.revokedAt &&
+      (input.allowConsumedEvidence || !pre?.consumedAt);
     const [, proof] = await Promise.all([
       assertProductParticipation(db, input.userId, input.clientDomain, input.nativeApp),
-      requireAuthenticationEvidence({ id: input.authenticationEvidenceId, userId: input.userId,
-        clientDomain: input.clientDomain, credentialEpoch: input.credentialEpoch, allowConsumed: input.allowConsumedEvidence }, db),
+      reusePre && pre
+        ? Promise.resolve(pre)
+        : requireAuthenticationEvidence({ id: input.authenticationEvidenceId, userId: input.userId,
+            clientDomain: input.clientDomain, credentialEpoch: input.credentialEpoch, allowConsumed: input.allowConsumedEvidence }, db),
     ]);
     if (proof.purpose !== 'authorize' || (input.method && input.method !== proof.method)) denied();
     source = proof;

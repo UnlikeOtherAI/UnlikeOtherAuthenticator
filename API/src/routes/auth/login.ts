@@ -11,7 +11,7 @@ import { loginWithEmailPassword } from '../../services/auth-login.service.js';
 import { verifyPassword } from '../../services/password.service.js';
 import { isActiveUser } from '../../services/entity-lifecycle.service.js';
 import { recordAuthFunnelStep } from '../../services/auth-funnel.service.js';
-import { lockAndAssertAuthenticationEpoch } from '../../services/authentication-epoch.service.js';
+import { lockProductAndAuthenticationEpochShared } from '../../services/authentication-epoch.service.js';
 import { parseRequestAccessFlag } from '../../services/access-request-flow.service.js';
 import {
   buildSessionChoices,
@@ -21,7 +21,6 @@ import {
 } from '../../services/first-login.service.js';
 import { signLoginSession } from '../../services/login-session.service.js';
 import { recordLoginLog } from '../../services/login-log.service.js';
-import { lockProductTeamPolicyShared } from '../../services/product-team-policy-lock.service.js';
 import { resolveProductTeamBeforeTwoFa } from '../../services/required-team-placement.service.js';
 import { finalizeWithTwoFaPolicy } from '../../services/team-finalize.service.js';
 import { selectRedirectUrl } from '../../services/authorization-code.service.js';
@@ -113,31 +112,27 @@ export function registerAuthLoginRoute(app: FastifyInstance): void {
       }
 
       // The shared policy fence and its BYPASSRLS policy re-read must use the
-      // same transaction as challenge/setup/code issuance.
+      // same transaction as challenge/setup/code issuance. Using shared locks
+      // allows concurrent logins while still serializing with exclusive revokers.
       const outcome = await runWithRequestAdminTransaction(request, async (prisma) => {
-        await lockProductTeamPolicyShared(prisma);
         const { userId, twoFaEnabled, credentialEpoch, verifiedPasswordHash } = preVerified;
-        const authenticationState = await lockAndAssertAuthenticationEpoch(
+        const authenticationState = await lockProductAndAuthenticationEpochShared(
           { userId, domain: config.domain, credentialEpoch },
           { prisma, fallbackTwoFaEnabled: twoFaEnabled },
         );
         // Re-check passwordHash under the canonical epoch lock to close any race
         // with a concurrent password reset during Argon2 verification.
         if (verifiedPasswordHash !== undefined) {
-          const lockedUser = await prisma.user.findUnique({
-            where: { id: userId },
-            select: { passwordHash: true, lifecycleStatus: true, accountExpiresAt: true },
-          });
-          if (!lockedUser || lockedUser.lifecycleStatus !== 'ACTIVE') {
+          if (authenticationState.lifecycleStatus !== 'ACTIVE') {
             throw new AppError('UNAUTHORIZED', 401, 'AUTHENTICATION_FAILED');
           }
           if (
-            lockedUser.passwordHash !== verifiedPasswordHash &&
-            !(await verifyPassword(password, lockedUser.passwordHash))
+            authenticationState.passwordHash !== verifiedPasswordHash &&
+            !(await verifyPassword(password, authenticationState.passwordHash))
           ) {
             throw new AppError('UNAUTHORIZED', 401, 'AUTHENTICATION_FAILED');
           }
-          if (!isActiveUser(lockedUser)) {
+          if (!isActiveUser(authenticationState)) {
             throw new AppError('FORBIDDEN', 403, 'ACCOUNT_EXPIRED');
           }
         }

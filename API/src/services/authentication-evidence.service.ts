@@ -1,7 +1,7 @@
 import { assertMailboxCredentialAdmission, assertIndependentSourceStillAdmitted } from './credential-admission.service.js';
 import { assertEnterpriseProvisioningActive } from './enterprise-identity-status.service.js';
 import { randomBytes, createHash } from 'node:crypto';
-import type { PrismaClient, Prisma } from '@prisma/client';
+import type { AuthenticationEvidence, PrismaClient, Prisma } from '@prisma/client';
 import { getAdminPrisma } from '../db/prisma.js';
 import { AppError } from '../utils/errors.js';
 import { isActiveUser } from './entity-lifecycle.service.js';
@@ -22,10 +22,10 @@ export async function assertIndependentChooserMutation(input: { authenticationEv
 const digest = (value: string) => createHash('sha256').update(value).digest('hex');
 function deny(): never { throw new AppError('UNAUTHORIZED', 401, 'AUTHENTICATION_EVIDENCE_REQUIRED'); }
 
-/** Only actual independently verified primary authentication callers may invoke this mint. */
-export async function recordIndependentAuthentication(input: { userId: string; credentialEpoch: number;
+/** Mint independent authentication evidence and return the full persisted row. */
+export async function recordIndependentAuthenticationRow(input: { userId: string; credentialEpoch: number;
   method: string; verifiedEvent: VerifiedAuthenticationEvent; config: ClientConfig; configUrl: string; redirectUrl: string; codeChallenge?: string;
-}, db: EvidenceDb = getAdminPrisma()): Promise<string> {
+}, db: EvidenceDb = getAdminPrisma()): Promise<AuthenticationEvidence> {
   if (['sso', 'sso_recovery', 'recovery'].includes(input.method)) deny();
   // Corporate mailbox access cannot become independent proof for a managed identity.
   if (['email_code', 'email_registration', 'email_link', 'login_link', 'verify_email', 'verify_email_set_password']
@@ -34,12 +34,19 @@ export async function recordIndependentAuthentication(input: { userId: string; c
   const authenticatedAt = input.verifiedEvent.kind === 'local_credential' ? now : input.verifiedEvent.authenticatedAt;
   if (authenticatedAt && (!Number.isFinite(authenticatedAt.getTime()) || authenticatedAt.getTime() > now.getTime() + 120000)) deny();
   const reference = randomBytes(32).toString('base64url');
-  const row = await db.authenticationEvidence.create({ data: { referenceHash: digest(reference),
+  return db.authenticationEvidence.create({ data: { referenceHash: digest(reference),
     userId: input.userId, credentialEpoch: input.credentialEpoch, clientDomain: input.config.domain,
     method: input.method, provenance: 'independent', amr: [input.method], authenticatedAt, observedAt: now,
     purpose: 'authorize', actionBinding: digest(JSON.stringify({ config: fingerprintClientConfig(input.config),
       configUrl: input.configUrl, redirectUrl: input.redirectUrl, codeChallenge: input.codeChallenge ?? null })),
     expiresAt: new Date(now.getTime() + 15 * 60000) } });
+}
+
+/** Only actual independently verified primary authentication callers may invoke this mint. */
+export async function recordIndependentAuthentication(input: { userId: string; credentialEpoch: number;
+  method: string; verifiedEvent: VerifiedAuthenticationEvent; config: ClientConfig; configUrl: string; redirectUrl: string; codeChallenge?: string;
+}, db: EvidenceDb = getAdminPrisma()): Promise<string> {
+  const row = await recordIndependentAuthenticationRow(input, db);
   // This ID travels only inside signed server artifacts, never as a standalone bearer capability.
   return row.id;
 }
@@ -97,11 +104,29 @@ async function validateAuthenticationEvidence(input: { id?: string; userId: stri
 /** Final-factor result comes from the shared verifier, never a browser boolean. */
 export async function finalizeAuthenticationEvidence(input: { id?: string; userId: string; credentialEpoch: number;
   config: ClientConfig; configUrl: string; redirectUrl: string; codeChallenge?: string; twoFaCompleted: boolean;
+  /** Evidence row minted & epoch-verified inside the same transaction (skips redundant re-SELECT). */
+  prevalidatedEvidence?: AuthenticationEvidence;
 }, db: EvidenceDb) {
-  const minimum = await db.enterpriseProductReadiness.findUnique({ where: { clientDomain: input.config.domain } });
-  if (!input.id && !minimum?.minimumAssuranceVersion) return;
-  const row = await requireAuthenticationEvidence({ id: input.id, userId: input.userId,
-    credentialEpoch: input.credentialEpoch, clientDomain: input.config.domain }, db);
+  const pre = input.prevalidatedEvidence;
+  const matchesPre =
+    Boolean(pre) &&
+    pre?.id === input.id &&
+    pre?.userId === input.userId &&
+    pre?.credentialEpoch === input.credentialEpoch &&
+    pre?.clientDomain === input.config.domain &&
+    pre?.provenance === 'independent' &&
+    pre?.purpose === 'authorize' &&
+    !pre?.revokedAt &&
+    !pre?.consumedAt;
+  let row: AuthenticationEvidence;
+  if (matchesPre && pre) {
+    row = pre;
+  } else {
+    const minimum = await db.enterpriseProductReadiness.findUnique({ where: { clientDomain: input.config.domain } });
+    if (!input.id && !minimum?.minimumAssuranceVersion) return;
+    row = await requireAuthenticationEvidence({ id: input.id, userId: input.userId,
+      credentialEpoch: input.credentialEpoch, clientDomain: input.config.domain }, db);
+  }
   const expected = digest(JSON.stringify({ config: fingerprintClientConfig(input.config), configUrl: input.configUrl,
     redirectUrl: input.redirectUrl, codeChallenge: input.codeChallenge ?? null }));
   if (row.purpose !== 'authorize' || row.actionBinding !== expected) deny();

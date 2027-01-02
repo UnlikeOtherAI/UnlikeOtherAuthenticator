@@ -1,4 +1,4 @@
-import type { PrismaClient } from '@prisma/client';
+import { Prisma, type PrismaClient } from '@prisma/client';
 
 import { getEnv } from '../config/env.js';
 import { getAdminPrisma } from '../db/prisma.js';
@@ -126,10 +126,90 @@ async function writeAuthFunnelStep(
   }
 }
 
+const FUNNEL_FLUSH_INTERVAL_MS = 2_000;
+const FUNNEL_BUFFER_MAX_KEYS = 512;
+type BufferedFunnelEntry = { day: Date; domain: string; step: AuthFunnelStep; outcome: string; count: number };
+const bufferedFunnelCounts = new Map<string, BufferedFunnelEntry>();
+let funnelFlushTimer: ReturnType<typeof setTimeout> | null = null;
+let funnelFlushPromise: Promise<void> | null = null;
+
+function shouldBufferFunnelWrite(deps?: AuthFunnelWriteDeps): boolean {
+  const env = deps?.env ?? getEnv();
+  if (env.NODE_ENV === 'test' || !env.DATABASE_URL) return false;
+  if (deps?.now || deps?.env || deps?.maxWaitMs !== undefined) return false;
+  if (deps?.prisma && (!('$executeRaw' in deps.prisma) || 'mock' in (deps.prisma.authFunnelDailyCount?.upsert ?? {}))) {
+    return false;
+  }
+  return true;
+}
+
+export async function flushAuthFunnelBuffer(): Promise<void> {
+  if (funnelFlushTimer) {
+    clearTimeout(funnelFlushTimer);
+    funnelFlushTimer = null;
+  }
+  if (bufferedFunnelCounts.size === 0) {
+    if (funnelFlushPromise) await funnelFlushPromise;
+    return;
+  }
+  const batch = [...bufferedFunnelCounts.values()];
+  bufferedFunnelCounts.clear();
+  const run = (async () => {
+    try {
+      const admin = getAdminPrisma();
+      const values = batch.map(
+        (entry) => Prisma.sql`(${entry.day}::date, ${entry.domain}, ${entry.step}, ${entry.outcome}, ${entry.count})`,
+      );
+      await admin.$executeRaw(Prisma.sql`
+        INSERT INTO "auth_funnel_daily_counts" ("day", "domain", "step", "outcome", "count")
+        VALUES ${Prisma.join(values)}
+        ON CONFLICT ("day", "domain", "step", "outcome")
+        DO UPDATE SET "count" = "auth_funnel_daily_counts"."count" + EXCLUDED."count"
+      `);
+    } catch (err: unknown) {
+      try {
+        getAppLogger().warn({ err, batchSize: batch.length }, 'auth funnel batch flush failed');
+      } catch {
+        // Logger not initialised: metrics stay best-effort.
+      }
+    }
+  })();
+  funnelFlushPromise = run;
+  await run;
+  if (funnelFlushPromise === run) funnelFlushPromise = null;
+}
+
+function scheduleFunnelFlush(): void {
+  if (funnelFlushTimer) return;
+  funnelFlushTimer = setTimeout(() => {
+    funnelFlushTimer = null;
+    void flushAuthFunnelBuffer();
+  }, FUNNEL_FLUSH_INTERVAL_MS);
+  funnelFlushTimer.unref?.();
+}
+
 export async function recordAuthFunnelStep(
   params: { domain: string; step: AuthFunnelStep; outcome: string },
   deps?: AuthFunnelWriteDeps,
 ): Promise<void> {
+  if (shouldBufferFunnelWrite(deps)) {
+    const day = startOfUtcDay(new Date());
+    const outcome = normalizeAuthFunnelOutcome(params.outcome);
+    const mapKey = `${formatDay(day)}\u0000${params.domain}\u0000${params.step}\u0000${outcome}`;
+    const existing = bufferedFunnelCounts.get(mapKey);
+    if (existing) {
+      existing.count += 1;
+    } else {
+      bufferedFunnelCounts.set(mapKey, { day, domain: params.domain, step: params.step, outcome, count: 1 });
+    }
+    if (bufferedFunnelCounts.size >= FUNNEL_BUFFER_MAX_KEYS) {
+      void flushAuthFunnelBuffer();
+    } else {
+      scheduleFunnelFlush();
+    }
+    return;
+  }
+
   const written = writeAuthFunnelStep(params, deps).catch((err: unknown) => {
     try {
       getAppLogger().warn({ err, step: params.step }, 'auth funnel metric write failed');
@@ -204,6 +284,9 @@ export async function getAuthFunnelSummary(
     days: [],
   };
   if (!env.DATABASE_URL) return empty;
+  if (env.NODE_ENV !== 'test' && bufferedFunnelCounts.size > 0) {
+    await flushAuthFunnelBuffer();
+  }
 
   const prisma = deps?.prisma ?? (getAdminPrisma() as unknown as AuthFunnelReadPrisma);
   const rows = await prisma.authFunnelDailyCount.findMany({

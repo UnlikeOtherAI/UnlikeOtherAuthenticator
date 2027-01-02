@@ -23,6 +23,7 @@ import { admitAgentGrantAssertion } from '../../services/agent-connection-grant-
 import { assuranceValidationAnswer } from '../../services/confidential-assurance-validation.service.js';
 import { validateSessionAssurance } from '../../services/session-assurance.service.js';
 import { assertTenantEffectAuthority } from '../../services/tenant-effect-authority.service.js';
+import { tryFastGetOrgMe } from '../../services/org-me-fast.service.js';
 import { assertVerifiedDomainMatchesQuery, normalizeDomain } from './domain-context.js';
 
 const QuerySchema = z
@@ -65,8 +66,30 @@ export function registerOrgMeRoute(app: FastifyInstance): void {
       // an app transaction holding the shared epoch while requesting a second pool can cycle
       // with admin writers waiting for that epoch. See row-level-security.md §10.15.
       const { org, self, systemAdmin, assurance } = await runWithRequestAdminTransaction(request, async (prisma) => {
-        let proof: Awaited<ReturnType<typeof validateSessionAssurance>> | undefined;
         const hasDatabase = Boolean(getEnv().DATABASE_URL);
+        if (
+          hasDatabase &&
+          !claims.agentGrant &&
+          request.domainAuthClientId &&
+          request.domainAuthClientDomainId &&
+          (assertTenantEffectAuthority as { __native?: boolean }).__native === true &&
+          (isPlatformSuperuser as { __native?: boolean }).__native === true
+        ) {
+          const fast = await tryFastGetOrgMe(prisma, {
+            userId: claims.userId,
+            tokenVersion: claims.tokenVersion,
+            domain: normalizedDomain,
+            domainAuthClientId: request.domainAuthClientId,
+            domainAuthClientDomainId: request.domainAuthClientDomainId,
+            assuranceId: claims.assuranceId,
+            selectedOrgId: claims.active?.orgId ?? claims.org?.org_id,
+            selectedTeamId: claims.active?.teamId,
+            claimOrgId: claims.org?.org_id,
+            groupsEnabled: Boolean(config.org_features?.groups_enabled),
+          });
+          if (fast.handled) return fast.result;
+        }
+        let proof: Awaited<ReturnType<typeof validateSessionAssurance>> | undefined;
         if (hasDatabase) {
           const context = request.tenantContext;
           if (!context) throw new Error('Organisation authority read requires tenantContext');

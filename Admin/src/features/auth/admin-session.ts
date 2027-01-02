@@ -51,7 +51,7 @@ export function AdminSessionProvider({
   onBootstrapSessionStart,
   onSessionCleared,
 }: PropsWithChildren<{
-  onBootstrapSessionStart?: (accessToken: string) => void;
+  onBootstrapSessionStart?: (accessToken: string) => void | Promise<unknown>;
   onSessionCleared?: () => void;
 }>) {
   const [adminUser, setAdminUser] = useState<AdminUser | null>(() =>
@@ -117,12 +117,16 @@ export function AdminSessionProvider({
     }
 
     // Overlap chunk & initial dashboard prefetch with session validation so authenticated
-    // navigation avoids a sequential waterfall while still enforcing session validation before render.
-    onBootstrapRef.current?.(storedSession.accessToken);
+    // navigation avoids a sequential waterfall AND avoids React 19 Suspense fallback throttling
+    // once session validation finishes.
+    const preloadPromise = Promise.resolve(onBootstrapRef.current?.(storedSession.accessToken)).catch(
+      () => undefined,
+    );
 
     let cancelled = false;
     void fetchAdminSession(storedSession.accessToken)
-      .then((result) => {
+      .then(async (result) => {
+        await preloadPromise;
         if (cancelled) return;
         setAdminUser(result.adminUser);
         setPendingIntegrationRequestsCount(result.pendingIntegrationRequestsCount);

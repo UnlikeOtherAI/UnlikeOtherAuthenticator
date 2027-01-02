@@ -17,6 +17,7 @@ import {
 } from './internal-admin.service.base.js';
 import { writeAuditLog, type AuditLogPrisma } from './audit-log.service.js';
 import { resetTwoFactorForUser } from './twofactor-disable.service.js';
+import { tryGetAdminUsersFast } from './internal-admin-list-fast.service.js';
 
 export async function getAdminLogs(limit = 100, userId?: string) {
   if (!isDatabaseEnabled()) return [];
@@ -60,6 +61,8 @@ export async function getAdminUsers(
   if (options?.status === 'banned') return [];
 
   const prisma = getAdminPrisma();
+  const fast = await tryGetAdminUsersFast(prisma, limit, deletionRequested, options);
+  if (fast) return fast;
   const q = options?.q?.trim();
   const domain = options?.domain?.trim()?.toLowerCase();
   const status = options?.status;

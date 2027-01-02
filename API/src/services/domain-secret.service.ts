@@ -10,6 +10,7 @@ import {
 } from '../utils/client-hash.js';
 import {
   findActiveDomainAuthTokenFast,
+  invalidateDomainSecretCache,
   verifyDomainAuthTokenFast,
 } from './domain-secret-verify.service.js';
 import { normalizeDomain } from '../utils/domain.js';
@@ -259,6 +260,7 @@ export async function updateAdminDomain(
   }).then((row) => {
     invalidateClientJwkCache(domain);
     invalidateDomainRedirectAllowlistCache(domain);
+    invalidateDomainSecretCache(domain);
     return row;
   });
 }
@@ -414,5 +416,8 @@ export async function directRotateDomainSecret(
     );
 
     return { domain, hashPrefix, rawClientSecret, clientHash };
+  }).then((res) => {
+    invalidateDomainSecretCache(domain);
+    return res;
   });
 }

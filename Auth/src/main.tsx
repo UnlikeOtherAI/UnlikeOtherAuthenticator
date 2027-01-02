@@ -22,12 +22,36 @@ function hasControlChar(value: string): boolean {
   return false;
 }
 
-const container = document.getElementById('root');
-if (!container) throw new Error('Missing #root element');
-const rootEl = container;
+function start(): void {
+  const container = document.getElementById('root');
+  if (!container) throw new Error('Missing #root element');
+  const rootEl = container;
 
-const w = window as unknown as { __UOA_INITIAL_SEARCH__?: string };
-const initialSearch = readInitialSearch(w.__UOA_INITIAL_SEARCH__);
+  const w = window as unknown as { __UOA_INITIAL_SEARCH__?: string };
+  const initialSearch = readInitialSearch(w.__UOA_INITIAL_SEARCH__);
+
+  function mount(): void {
+    const tree = (
+      <React.StrictMode>
+        <App initialSearch={initialSearch} />
+      </React.StrictMode>
+    );
+    // In production, the API injects SSR markup into #root for /auth.
+    // In dev (vite), #root is empty and we use a normal client render.
+    if (rootEl.childNodes.length > 0) {
+      hydrateRoot(rootEl, tree);
+    } else {
+      createRoot(rootEl).render(tree);
+    }
+  }
+
+  const initialLanguage = readLanguageConfig(readClientBootstrap().config).language;
+  if (isBuiltInLanguage(initialLanguage) && !getBuiltInTranslations(initialLanguage)) {
+    void loadBuiltInTranslations(initialLanguage).finally(mount);
+  } else {
+    mount();
+  }
+}
 
 function readInitialSearch(value: unknown): string | undefined {
   if (typeof value !== 'string') return undefined;
@@ -46,24 +70,8 @@ function readInitialSearch(value: unknown): string | undefined {
   }
 }
 
-function mount(): void {
-  const tree = (
-    <React.StrictMode>
-      <App initialSearch={initialSearch} />
-    </React.StrictMode>
-  );
-  // In production, the API injects SSR markup into #root for /auth.
-  // In dev (vite), #root is empty and we use a normal client render.
-  if (rootEl.childNodes.length > 0) {
-    hydrateRoot(rootEl, tree);
-  } else {
-    createRoot(rootEl).render(tree);
-  }
-}
-
-const initialLanguage = readLanguageConfig(readClientBootstrap().config).language;
-if (isBuiltInLanguage(initialLanguage) && !getBuiltInTranslations(initialLanguage)) {
-  void loadBuiltInTranslations(initialLanguage).finally(mount);
+if (document.readyState === 'loading') {
+  document.addEventListener('DOMContentLoaded', start, { once: true });
 } else {
-  mount();
+  start();
 }

@@ -3,7 +3,7 @@ import { requireAuthenticationEvidence } from './authentication-evidence.service
 import { assertOrgAccessPolicy } from './org-sso-policy.service.js';
 import { createHmac, randomBytes } from 'node:crypto';
 
-import type { PrismaClient } from '@prisma/client';
+import type { AuthenticationEvidence, PrismaClient } from '@prisma/client';
 
 import { AUTHORIZATION_CODE_TTL_MS } from '../config/constants.js';
 import { getEnv, requireEnv } from '../config/env.js';
@@ -30,6 +30,10 @@ type AuthorizationCodeDeps = {
   now?: () => Date;
   sharedSecret?: string;
   afterAuthenticationEpochLock?: () => Promise<void>;
+  /** Caller already holds the product-policy and user-domain epoch locks in this tx. */
+  locksAlreadyHeld?: boolean;
+  /** Newly minted independent evidence verified in this same transaction. */
+  prevalidatedEvidence?: AuthenticationEvidence;
 };
 
 function generateAuthorizationCode(): string {
@@ -128,40 +132,59 @@ export async function issueAuthorizationCode(
   return runInTransaction(prisma, async (tx) => {
     // Preserve the estate-wide order used by token exchange and credential writers. A caller
     // already inside this hierarchy simply re-enters the transaction-scoped advisory locks.
-    await lockProductTeamPolicyShared(tx);
-    await lockAndAssertAuthenticationEpoch(
-      {
-        userId: params.userId,
-        domain: params.domain,
-        credentialEpoch: params.credentialEpoch,
-      },
-      { prisma: tx, afterLock: deps?.afterAuthenticationEpochLock },
-    );
+    if (!deps?.locksAlreadyHeld || deps?.afterAuthenticationEpochLock) {
+      await lockProductTeamPolicyShared(tx);
+      await lockAndAssertAuthenticationEpoch(
+        {
+          userId: params.userId,
+          domain: params.domain,
+          credentialEpoch: params.credentialEpoch,
+        },
+        { prisma: tx, afterLock: deps?.afterAuthenticationEpochLock },
+      );
+    }
 
     // Revalidate immediately before the issuance write. This is the final boundary reached after
     // chooser, 2FA, forced enrollment, or signatures, and it follows the user lock hierarchy.
-    await lockAndAssertActiveClientTeamScope(
-      {
-        userId: params.userId,
-        domain: params.domain,
-        orgId: params.orgId,
-        teamId: params.teamId,
-      },
-      {
-        crossProductPrisma: deps?.crossProductPrisma ?? tx,
-        policyPrisma: deps?.policyPrisma ?? tx,
-        prisma: tx,
-      },
-    );
+    if (!deps?.locksAlreadyHeld || params.orgId || params.teamId) {
+      await lockAndAssertActiveClientTeamScope(
+        {
+          userId: params.userId,
+          domain: params.domain,
+          orgId: params.orgId,
+          teamId: params.teamId,
+        },
+        {
+          crossProductPrisma: deps?.crossProductPrisma ?? tx,
+          policyPrisma: deps?.policyPrisma ?? tx,
+          prisma: tx,
+        },
+      );
+    }
+
+    const pre = deps?.prevalidatedEvidence;
+    const matchesPre =
+      Boolean(pre) &&
+      pre?.id === params.authenticationEvidenceId &&
+      pre?.userId === params.userId &&
+      pre?.credentialEpoch === params.credentialEpoch &&
+      pre?.clientDomain === params.domain &&
+      pre?.provenance === 'independent' &&
+      !pre?.revokedAt &&
+      !pre?.consumedAt;
 
     await authorizeCredentialSurface('configured_authorization', { userId: params.userId, clientDomain: params.domain,
       credentialEpoch: params.credentialEpoch, authenticationEvidenceId: params.authenticationEvidenceId,
-      orgId: params.orgId, teamId: params.teamId }, tx);
+      orgId: params.orgId, teamId: params.teamId,
+      ...(matchesPre && pre ? { prevalidatedEvidence: pre } : {}) }, tx);
     if (params.orgId) await assertOrgAccessPolicy({ userId: params.userId, domain: params.domain,
       orgId: params.orgId, authenticationEvidenceId: params.authenticationEvidenceId }, tx);
     if (params.authenticationEvidenceId) {
-      const evidence = await requireAuthenticationEvidence({ id: params.authenticationEvidenceId, userId: params.userId,
-        credentialEpoch: params.credentialEpoch, clientDomain: params.domain }, tx);
+      const evidence =
+        matchesPre && pre
+          ? pre
+          : await requireAuthenticationEvidence({ id: params.authenticationEvidenceId, userId: params.userId,
+              credentialEpoch: params.credentialEpoch, clientDomain: params.domain }, tx);
       if (evidence.provenance !== 'independent' && (!params.orgId || evidence.orgId !== params.orgId ||
         (evidence.teamId && evidence.teamId !== params.teamId))) {
         throw new AppError('FORBIDDEN', 403, 'SSO_TEAM_REAUTH_REQUIRED');

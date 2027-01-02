@@ -8,6 +8,7 @@ import { listAdminBans } from './internal-admin-bans.service.js';
 import { getAdminApps } from './internal-admin.service.apps.js';
 import { getAdminOrganisations } from './internal-admin.service.organisations.js';
 import { getAdminLogs, getAdminUsers } from './internal-admin.service.users.js';
+import { trySearchAdminFast } from './internal-admin-orgs-fast.service.js';
 
 export {
   createAdminApp,
@@ -210,6 +211,9 @@ export async function getAdminSettings() {
 export async function searchAdmin(query: string) {
   const normalized = query.trim().toLowerCase();
   if (!normalized || !isDatabaseEnabled()) return [];
+
+  const fast = await trySearchAdminFast(getAdminPrisma(), query);
+  if (fast) return fast;
 
   const match = { contains: query.trim(), mode: 'insensitive' as const };
   const [organisations, users, directTeams] = await Promise.all([

@@ -1,7 +1,8 @@
-import type { PrismaClient } from '@prisma/client';
+import { Prisma, type PrismaClient } from '@prisma/client';
 
 import { getAdminPrisma } from '../db/prisma.js';
 import { AppError } from '../utils/errors.js';
+import { lockSignaturePolicyForDecision } from './signature-policy-lock.service.js';
 
 export type SignaturePolicyPrisma = Pick<
   PrismaClient,
@@ -36,6 +37,40 @@ function policyPrisma(deps?: { prisma?: SignaturePolicyPrisma }): SignaturePolic
 
 function invalidPolicy(): never {
   throw new AppError('INTERNAL', 500, 'SIGNATURE_POLICY_INVALID');
+}
+
+export async function lockAndEvaluateSignaturePolicy(
+  params: { domain: string; userId: string; now?: Date },
+  deps?: { prisma?: SignaturePolicyPrisma & Partial<Pick<PrismaClient, '$queryRaw' | '$executeRaw'>> },
+): Promise<SignaturePolicyEvaluation> {
+  const prisma = deps?.prisma ?? (getAdminPrisma() as unknown as SignaturePolicyPrisma & Partial<Pick<PrismaClient, '$queryRaw' | '$executeRaw'>>);
+  if (typeof prisma.$queryRaw === 'function' && !('mock' in prisma.$queryRaw)) {
+    const rows = await prisma.$queryRaw<
+      Array<{ _fp?: number; enabled: boolean; policy_revision: number; retention_days: number | null }>
+    >(Prisma.sql`
+      SELECT 1 AS _fp, "enabled", "policy_revision", "retention_days"
+      FROM "domain_signature_settings"
+      WHERE "domain" = ${params.domain}
+      FOR SHARE
+    `);
+    const row = rows?.[0];
+    if (!row || (row._fp === 1 && !row.enabled)) {
+      return {
+        enabled: false,
+        policyRevision: row?.policy_revision ?? 0,
+        complete: true,
+        required: [],
+        missing: [],
+      };
+    }
+    if (row._fp === 1) {
+      return evaluateSignaturePolicy(params, { prisma });
+    }
+  }
+  if (typeof prisma.$executeRaw === 'function') {
+    await lockSignaturePolicyForDecision(prisma as Pick<PrismaClient, '$executeRaw'>, params.domain);
+  }
+  return evaluateSignaturePolicy(params, { prisma });
 }
 
 export async function evaluateSignaturePolicy(

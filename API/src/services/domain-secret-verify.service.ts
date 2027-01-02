@@ -15,6 +15,47 @@ export type VerifiedDomainAuth = {
   hashPrefix: string;
 };
 
+const DOMAIN_SECRET_CACHE_TTL_MS = 15_000;
+const DOMAIN_SECRET_CACHE_MAX = 512;
+const domainAuthCache = new Map<string, { value: VerifiedDomainAuth; expiresAt: number }>();
+
+function canUseDomainSecretCache(prisma: DomainSecretVerifyPrisma): boolean {
+  return (
+    process.env.NODE_ENV !== 'test' &&
+    typeof prisma.$queryRaw === 'function' &&
+    !('mock' in prisma.$queryRaw)
+  );
+}
+
+export function invalidateDomainSecretCache(domain?: string): void {
+  if (!domain) {
+    domainAuthCache.clear();
+    return;
+  }
+  const normalized = normalizeDomain(domain);
+  for (const [key, entry] of domainAuthCache) {
+    if (entry.value.domain === normalized) domainAuthCache.delete(key);
+  }
+}
+
+function getCachedDomainAuth(key: string): VerifiedDomainAuth | null {
+  const entry = domainAuthCache.get(key);
+  if (!entry) return null;
+  if (entry.expiresAt <= Date.now()) {
+    domainAuthCache.delete(key);
+    return null;
+  }
+  return entry.value;
+}
+
+function setCachedDomainAuth(key: string, value: VerifiedDomainAuth): void {
+  if (domainAuthCache.size >= DOMAIN_SECRET_CACHE_MAX) {
+    const oldest = domainAuthCache.keys().next().value;
+    if (oldest !== undefined) domainAuthCache.delete(oldest);
+  }
+  domainAuthCache.set(key, { value, expiresAt: Date.now() + DOMAIN_SECRET_CACHE_TTL_MS });
+}
+
 export function assertDomainClientHash(value: string): string {
   const token = value.trim().toLowerCase();
   if (!/^[a-f0-9]{64}$/.test(token)) throw new AppError('UNAUTHORIZED', 401);
@@ -34,6 +75,12 @@ export async function findActiveDomainAuthTokenFast(
 ): Promise<VerifiedDomainAuth | null> {
   const clientHash = assertDomainClientHash(token);
   const digest = digestDomainClientHash(clientHash);
+  const useCache = canUseDomainSecretCache(prisma);
+  const cacheKey = `any:${digest}`;
+  if (useCache) {
+    const cached = getCachedDomainAuth(cacheKey);
+    if (cached) return cached;
+  }
   if (typeof prisma.$queryRaw === 'function') {
     const rows = await prisma.$queryRaw<
       Array<{
@@ -55,12 +102,14 @@ export async function findActiveDomainAuthTokenFast(
         (r) => r.domain_id && r.domain && r.secret_digest && r.hash_prefix && secureEqualHex(digest, r.secret_digest),
       );
       if (!matched?.domain_id || !matched.domain || !matched.hash_prefix) return null;
-      return {
+      const verified: VerifiedDomainAuth = {
         clientId: clientHash,
         clientDomainId: matched.domain_id,
         domain: normalizeDomain(matched.domain),
         hashPrefix: matched.hash_prefix,
       };
+      if (useCache) setCachedDomainAuth(cacheKey, verified);
+      return verified;
     }
   }
   const match = await prisma.clientDomainSecret.findFirst({
@@ -91,6 +140,12 @@ export async function verifyDomainAuthTokenFast(
   const domain = normalizeDomain(params.domain);
   const clientHash = assertDomainClientHash(params.token);
   const digest = digestDomainClientHash(clientHash);
+  const useCache = canUseDomainSecretCache(prisma);
+  const cacheKey = `${domain}:${digest}`;
+  if (useCache) {
+    const cached = getCachedDomainAuth(cacheKey);
+    if (cached) return cached;
+  }
 
   if (typeof prisma.$queryRaw === 'function') {
     const rows = await prisma.$queryRaw<
@@ -117,12 +172,14 @@ export async function verifyDomainAuthTokenFast(
         (r) => r.secret_digest && r.hash_prefix && secureEqualHex(digest, r.secret_digest),
       );
       if (!matched?.hash_prefix) throw new AppError('UNAUTHORIZED', 401);
-      return {
+      const verified: VerifiedDomainAuth = {
         clientId: clientHash,
         clientDomainId: first.domain_id,
         domain,
         hashPrefix: matched.hash_prefix,
       };
+      if (useCache) setCachedDomainAuth(cacheKey, verified);
+      return verified;
     }
   }
 

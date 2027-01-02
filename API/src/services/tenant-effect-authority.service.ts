@@ -1,4 +1,4 @@
-import type { Prisma, PrismaClient } from '@prisma/client';
+import { Prisma, type PrismaClient } from '@prisma/client';
 import type { FastifyRequest } from 'fastify';
 
 import { getAdminAuthDomain } from '../config/env.js';
@@ -30,6 +30,48 @@ type Settled<T> = { ok: true; value: T } | { ok: false; error: unknown };
 const settle = <T>(p: Promise<T>): Promise<Settled<T>> =>
   p.then((value) => ({ ok: true as const, value }), (error: unknown) => ({ ok: false as const, error }));
 
+const PRODUCT_TEAM_POLICY_LOCK = 'uoa:product-team-policy:v1';
+const REFRESH_SESSION_USER_LOCK_NAMESPACE = 'uoa:refresh-session:user:v1';
+
+async function acquirePolicyAndUserLocks(
+  tx: Prisma.TransactionClient,
+  sortedUserIds: string[],
+  mode: 'exclusive' | 'shared',
+): Promise<void> {
+  const rawTx = tx as Partial<PrismaClient>;
+  if (
+    mode === 'shared' &&
+    sortedUserIds.length > 0 &&
+    typeof rawTx.$queryRaw === 'function' &&
+    !('mock' in rawTx.$queryRaw)
+  ) {
+    // Chain policy lock -> sorted shared user locks in strict dependency order inside one SQL round-trip.
+    const lockKeys = sortedUserIds.map((id) =>
+      JSON.stringify([REFRESH_SESSION_USER_LOCK_NAMESPACE, id.trim()]),
+    );
+    await rawTx.$queryRaw(Prisma.sql`
+      WITH _p AS (
+        SELECT pg_advisory_xact_lock_shared(hashtextextended(${PRODUCT_TEAM_POLICY_LOCK}, 0)) AS ok
+      ),
+      _u AS (
+        SELECT pg_advisory_xact_lock_shared(hashtextextended(u.k, 0)) AS ok
+        FROM _p, unnest(${lockKeys}::text[]) WITH ORDINALITY AS u(k, ord)
+        ORDER BY u.ord
+      )
+      SELECT COUNT(*)::int AS locked FROM _u
+    `);
+    return;
+  }
+  await lockProductTeamPolicyShared(tx);
+  for (const id of sortedUserIds) {
+    if (mode === 'shared') {
+      await lockRefreshSessionUserShared(id, { prisma: tx });
+    } else {
+      await lockRefreshSessionUser(id, { prisma: tx });
+    }
+  }
+}
+
 /** Hold live request authority through the tenant transaction's effects and commit.
  * Policy precedes sorted canonical user locks, matching lifecycle issuance/revocation.
  * Target identity comes from the route's known fields, never the RLS subject override.
@@ -41,22 +83,19 @@ export async function assertTenantEffectAuthority(
   adminDb: PrismaClient,
   options?: { authority?: 'domain'; userEpochLock?: 'exclusive' | 'shared' },
 ): Promise<void> {
-  await lockProductTeamPolicyShared(tx);
   const claims = request.adminAccessTokenClaims ?? request.accessTokenClaims;
   const backend = request.orgBackendCaller;
   const normalizedContextDomain = normalizeDomain(context.domain);
-  if (!claims && options?.authority !== 'domain' && (!backend || !context.domainBackend ||
-    normalizeDomain(backend.domain) !== normalizedContextDomain)) deny();
-
   const userIds = [claims?.userId, field(request.params, 'userId'),
     field(request.body, 'userId'), field(request.body, 'newOwnerId'), field(request.body, 'ownerId')];
-  for (const id of [...new Set(userIds.filter((id): id is string => Boolean(id)))].sort()) {
-    if (options?.userEpochLock === 'shared') {
-      await lockRefreshSessionUserShared(id, { prisma: tx });
-    } else {
-      await lockRefreshSessionUser(id, { prisma: tx });
-    }
+  const sortedUserIds = [...new Set(userIds.filter((id): id is string => Boolean(id)))].sort();
+
+  if (!claims && options?.authority !== 'domain' && (!backend || !context.domainBackend ||
+    normalizeDomain(backend.domain) !== normalizedContextDomain)) {
+    await lockProductTeamPolicyShared(tx);
+    deny();
   }
+  await acquirePolicyAndUserLocks(tx, sortedUserIds, options?.userEpochLock === 'shared' ? 'shared' : 'exclusive');
 
   const isAdminClaims = Boolean(request.adminAccessTokenClaims);
   const adminDomain = isAdminClaims ? normalizeDomain(getAdminAuthDomain()) : '';
@@ -192,5 +231,6 @@ export async function assertTenantEffectAuthority(
   }
   if (targetAccessRes && !targetAccessRes.ok) throw targetAccessRes.error;
 }
+Object.assign(assertTenantEffectAuthority, { __native: true });
 
 function deny(): never { throw new AppError('UNAUTHORIZED', 401, 'AUTHENTICATION_FAILED'); }

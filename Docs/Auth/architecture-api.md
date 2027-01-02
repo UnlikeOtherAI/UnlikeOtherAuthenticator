@@ -373,6 +373,8 @@ The tree below reflects the current `API/src` layout. It is a snapshot — when 
       integration-request-notify.service.ts — Integration request notifications
       integration-request.service.ts        — Integration request orchestration
       integration-status-page.service.ts    — Integration status HTML page
+      internal-admin-list-fast.service.ts   — Single-SQL fast paths for admin users, domains, and teams
+      internal-admin-orgs-fast.service.ts   — Single-SQL fast paths for admin organisations and global search
       internal-admin.service.ts             — Shared logic for /internal/admin/* (orchestration entry point)
       internal-admin.service.apps.ts        — Admin app registration and app summary formatting
       internal-admin.service.base.ts        — Internal-admin service building blocks
@@ -385,6 +387,8 @@ The tree below reflects the current `API/src` layout. It is a snapshot — when 
       login-code.service.ts                 — Epoch-bound one-time email login-code issue and consumption
       org-context-fast.service.ts           — Single-SQL fast path for user org/team context resolution
       org-context.service.ts                — Resolve user org context for JWT enrichment and /org/me
+      org-me-fast.query.ts                  — Single-SQL CTE query for GET /org/me authority and sidebar projection
+      org-me-fast.service.ts                — Single-SQL fast path for GET /org/me authority and sidebar read
       org-placement.service.ts              — Org placement decisions during onboarding
       organisation.service.base.ts          — Organisation service building blocks
       organisation.service.lifecycle.ts     — Org deactivation/reactivation with ordered membership locking
@@ -420,6 +424,7 @@ The tree below reflects the current `API/src` layout. It is a snapshot — when 
       signature-access.service.ts           — Signer/domain status, subject receipts, and public integrity verification
       signature-storage.service.ts          — Private immutable signature-object storage adapters (filesystem/GCS)
       team-directory-fast.service.ts        — Single-SQL fast paths for sidebar teams and pending invites
+      team-read-fast.service.ts             — Single-SQL RLS-scoped fast path for team detail reads
       team-invite.service.ts                — Team invite orchestration API
       team-invite.service.base.ts           — Team invite service building blocks
       team-invite.service.acceptance.ts     — Team invite acceptance flow

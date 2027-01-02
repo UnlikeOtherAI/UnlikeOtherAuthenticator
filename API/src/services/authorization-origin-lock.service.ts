@@ -26,17 +26,23 @@ export async function lockAuthorizationOriginForDecision(
     afterAuthenticationEpochLock?: () => Promise<void>;
     crossProductPrisma?: AuthorizationOriginPrisma;
     policyPrisma?: ProductTeamPolicyPrisma;
+    /** Caller already holds the product-policy and user-domain epoch locks in this tx. */
+    locksAlreadyHeld?: boolean;
+    /** Caller acquires the signature-policy lock via `lockAndEvaluateSignaturePolicy`. */
+    skipSignatureLock?: boolean;
   },
 ): Promise<void> {
-  await lockProductTeamPolicyShared(deps.prisma);
-  await lockAndAssertAuthenticationEpoch(
-    {
-      userId: params.userId,
-      domain: params.domain,
-      credentialEpoch: params.credentialEpoch,
-    },
-    { prisma: deps.prisma, afterLock: deps.afterAuthenticationEpochLock },
-  );
+  if (!deps.locksAlreadyHeld || deps.afterAuthenticationEpochLock) {
+    await lockProductTeamPolicyShared(deps.prisma);
+    await lockAndAssertAuthenticationEpoch(
+      {
+        userId: params.userId,
+        domain: params.domain,
+        credentialEpoch: params.credentialEpoch,
+      },
+      { prisma: deps.prisma, afterLock: deps.afterAuthenticationEpochLock },
+    );
+  }
 
   if (params.profile === 'CONFIG_JWT') {
     await lockAndAssertActiveClientTeamScope(
@@ -54,5 +60,7 @@ export async function lockAuthorizationOriginForDecision(
     );
   }
 
-  await lockSignaturePolicyForDecision(deps.prisma, params.domain);
+  if (!deps.skipSignatureLock) {
+    await lockSignaturePolicyForDecision(deps.prisma, params.domain);
+  }
 }

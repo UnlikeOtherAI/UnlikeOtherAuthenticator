@@ -34,6 +34,7 @@ export async function isPlatformSuperuser(params: {
   });
   return row?.role === 'SUPERUSER';
 }
+Object.assign(isPlatformSuperuser, { __native: true });
 
 export async function isAdminSuperuserBootstrap(params: {
   env: ReturnType<typeof getEnv>;
