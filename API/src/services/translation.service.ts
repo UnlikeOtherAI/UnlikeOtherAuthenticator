@@ -58,6 +58,16 @@ function sourceHashFor(source: TranslationFile): string {
   return sha256Hex(stableStringify(source));
 }
 
+const EN_SOURCE_HASH = sourceHashFor(EN_SOURCE);
+const MAX_CACHED_TRANSLATIONS = 128;
+const memoryTranslationCache = new Map<string, TranslationFile>();
+
+export function getCachedAuthUiTranslationsSync(language: string): TranslationFile | null {
+  const lang = language.trim().replace(/_/g, '-');
+  if (!lang || lang === 'en') return EN_SOURCE;
+  return memoryTranslationCache.get(`${lang}:${EN_SOURCE_HASH}`) ?? null;
+}
+
 function safeJsonParse(text: string): unknown {
   try {
     return JSON.parse(text);
@@ -163,12 +173,7 @@ export async function getAuthUiTranslations(params: {
   // Always serve English from source; never call AI for English.
   if (params.language === 'en') return EN_SOURCE;
 
-  const env = getEnv();
-  const prisma = env.DATABASE_URL ? (getPrisma() as unknown as TranslationPrisma) : null;
-  return await getAuthUiTranslationsWithDeps(
-    { language: params.language },
-    { env, prisma },
-  );
+  return await getAuthUiTranslationsWithDeps({ language: params.language });
 }
 
 export async function getAuthUiTranslationsWithDeps(
@@ -192,13 +197,27 @@ export async function getAuthUiTranslationsWithDeps(
   }
   if (lang === 'en') return source;
 
-  const sourceHash = sourceHashFor(source);
+  const sourceHash = source === EN_SOURCE ? EN_SOURCE_HASH : sourceHashFor(source);
+  const useMemoryCache = !deps.prisma && !deps.source && !deps.translate && env.NODE_ENV !== 'test';
+  const cacheKey = `${lang}:${sourceHash}`;
+  if (useMemoryCache) {
+    const cached = memoryTranslationCache.get(cacheKey);
+    if (cached) return cached;
+  }
 
   const prisma = deps.prisma ?? (env.DATABASE_URL ? (getPrisma() as unknown as TranslationPrisma) : null);
   if (prisma) {
     const row = await prisma.aiTranslation.findUnique({ where: { language: lang } });
     if (row && row.sourceHash === sourceHash && isRecord(row.data)) {
-      return normalizeTranslationResult({ source, candidate: row.data });
+      const normalized = normalizeTranslationResult({ source, candidate: row.data });
+      if (useMemoryCache) {
+        if (memoryTranslationCache.size >= MAX_CACHED_TRANSLATIONS) {
+          const oldest = memoryTranslationCache.keys().next().value;
+          if (oldest !== undefined) memoryTranslationCache.delete(oldest);
+        }
+        memoryTranslationCache.set(cacheKey, normalized);
+      }
+      return normalized;
     }
   }
 
@@ -231,6 +250,9 @@ export async function getAuthUiTranslationsWithDeps(
         create: { language: lang, sourceHash, data: translated },
         update: { sourceHash, data: translated },
       });
+    }
+    if (useMemoryCache) {
+      memoryTranslationCache.set(cacheKey, translated);
     }
     return translated;
   };

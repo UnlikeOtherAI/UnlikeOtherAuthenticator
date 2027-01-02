@@ -1,23 +1,25 @@
 import React from 'react';
-import { NativeSocialPage } from '../../pages/NativeSocialPage.js';
 
 import { PopupProvider, usePopup } from '../../hooks/use-popup.js';
-import { AccessRequestedPage } from '../../pages/AccessRequestedPage.js';
-import { AccountRenewalPage } from '../../pages/AccountRenewalPage.js';
-import { CodeEntryPage } from '../../pages/CodeEntryPage.js';
-import { FacebookProofPage } from '../../pages/FacebookProofPage.js';
-import { LoginPage } from '../../pages/LoginPage.js';
-import { InviteAcceptedPage } from '../../pages/InviteAcceptedPage.js';
-import { InviteRegistrationPage } from '../../pages/InviteRegistrationPage.js';
-import { RegisterPage } from '../../pages/RegisterPage.js';
-import { RegistrationVerificationPage } from '../../pages/RegistrationVerificationPage.js';
-import { ResetPasswordPage } from '../../pages/ResetPasswordPage.js';
-import { SetPasswordPage } from '../../pages/SetPasswordPage.js';
-import { SignedInPage } from '../../pages/SignedInPage.js';
-import { SigningPage } from '../../pages/SigningPage.js';
-import { TwoFactorSetupPage } from '../../pages/TwoFactorSetupPage.js';
-import { TwoFactorVerifyPage } from '../../pages/TwoFactorVerifyPage.js';
-import { TeamChooserPage } from '../../pages/TeamChooserPage.js';
+import {
+  AccessRequestedPage,
+  AccountRenewalPage,
+  CodeEntryPage,
+  FacebookProofPage,
+  InviteAcceptedPage,
+  InviteRegistrationPage,
+  LoginPage,
+  NativeSocialPage,
+  RegisterPage,
+  RegistrationVerificationPage,
+  ResetPasswordPage,
+  SetPasswordPage,
+  SignedInPage,
+  SigningPage,
+  TeamChooserPage,
+  TwoFactorSetupPage,
+  TwoFactorVerifyPage,
+} from '../../routes/auth-pages.js';
 import { AuthLayout } from './AuthLayout.js';
 
 function PopupContent(): React.JSX.Element {

@@ -2,6 +2,7 @@ import { assertIndependentSourceStillAdmitted } from './credential-admission.ser
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import type { Prisma, PrismaClient, SessionAssurance } from '@prisma/client';
+import { tryFastValidateDepth0Assurance } from './session-assurance-fast.service.js';
 
 import { getAdminPrisma } from '../db/prisma.js';
 import { AppError } from '../utils/errors.js';
@@ -57,7 +58,9 @@ async function validateSessionAssuranceInside(
   db: AssuranceDb, now: Date,
 ): Promise<SessionAssurance> {
   if ((!binding.reference && !binding.id) || (binding.reference && binding.id)) reject();
-  let row: SessionAssurance | null = await db.sessionAssurance.findUnique({ where: binding.reference
+  const fast = await tryFastValidateDepth0Assurance(binding, db, now);
+  if (fast.handled) return fast.assurance;
+  let row: SessionAssurance | null = fast.preloadedRow ?? await db.sessionAssurance.findUnique({ where: binding.reference
     ? { referenceHash: hashAssuranceReference(binding.reference) } : { id: binding.id ?? reject() } });
   if (!row || row.userId !== binding.userId || row.clientDomain !== binding.clientDomain ||
     row.credentialEpoch !== binding.credentialEpoch || row.orgId !== (binding.orgId ?? null) ||

@@ -16,17 +16,21 @@ export async function nessieBillingAccess(context: OrganisationBillingContext,
   deps: { prisma?: PrismaClient; now?: Date } = {}) {
   const prisma = deps.prisma ?? getAdminPrisma(), now = deps.now ?? new Date();
   if (context.request.product !== 'nessie') throw new AppError('FORBIDDEN', 403, 'BILLING_PRODUCT_MISMATCH');
-  const viewer = await authorizeOrganisationBilling(context, prisma);
   const scope = { ...context.request, serviceId: context.credential.service.id };
-  const selection = await resolveOrganisationBillingMode(scope.organisationId, prisma);
+  const [viewer, selection] = await Promise.all([
+    authorizeOrganisationBilling(context, prisma),
+    resolveOrganisationBillingMode(scope.organisationId, prisma),
+  ]);
   const account = await organisationFinancialAccount(selection, prisma);
   const state = await runBillingSerializableTransaction(prisma, async tx => {
-    const seats = await readNessieSeatAccess(tx, scope, now, 'projection');
-    const effective = await resolveCurrentBillingTariff(tx, { ...scope, asOf: now, billingMonth: utcBillingMonth(now) }, 'nessie');
+    const [seats, effective, wallet] = await Promise.all([
+      readNessieSeatAccess(tx, scope, now, 'projection'),
+      resolveCurrentBillingTariff(tx, { ...scope, asOf: now, billingMonth: utcBillingMonth(now) }, 'nessie'),
+      tx.billingCreditAccount.findUnique({ where: { accountId_scopeKey_currency: {
+        accountId: account.id, scopeKey: scope.organisationId, currency: 'USD',
+      } } }),
+    ]);
     const subsidised = effective.source !== 'SERVICE_DEFAULT' && effective.tariff.mode === 'FREE';
-    const wallet = await tx.billingCreditAccount.findUnique({ where: { accountId_scopeKey_currency: {
-      accountId: account.id, scopeKey: scope.organisationId, currency: 'USD',
-    } } });
     if (wallet && (wallet.orgId !== scope.organisationId || wallet.teamId !== null || wallet.scope !== 'ORGANISATION')) {
       throw new AppError('SERVICE_UNAVAILABLE', 503, 'BILLING_CREDIT_ACCOUNT_SCOPE_CONFLICT');
     }

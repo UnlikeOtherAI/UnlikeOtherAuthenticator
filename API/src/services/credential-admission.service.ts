@@ -9,10 +9,14 @@ type MailboxAdmissionDb = {
   user: Pick<PrismaClient['user'], 'findUnique'>;
   organisationEmailDomain: Pick<PrismaClient['organisationEmailDomain'], 'findFirst'>;
 };
-const MAILBOX_SOURCES = new Set([
+export const MAILBOX_SOURCES = new Set([
   'email_code', 'email_registration', 'email_link', 'login_link', 'verify_email',
   'verify_email_set_password', 'google', 'apple', 'facebook', 'github', 'linkedin', 'x',
 ]);
+
+export function hasMailboxSource(methods: readonly string[]): boolean {
+  return methods.some((method) => MAILBOX_SOURCES.has(method));
+}
 
 export async function assertMailboxCredentialAdmission(
   userId: string,

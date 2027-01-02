@@ -31,6 +31,7 @@ import {
 } from './team.service.base.js';
 import { auditOrg } from './organisation.service.base.js';
 import { getTeamInvitedEntries, type TeamInvitedEntry } from './team-invite.service.invited.js';
+import { tryFastGetTeam } from './team-read-fast.service.js';
 
 const TEAM_SELECT = {
   id: true,
@@ -249,6 +250,28 @@ export async function getTeam(
   const actorUserId = resolveOrgActor(params);
 
   const prisma = deps?.prisma ?? (getPrisma() as unknown as OrgServicePrisma);
+  const fastTeam = await tryFastGetTeam(prisma, {
+    orgId: params.orgId,
+    teamId: params.teamId,
+    actorUserId,
+  });
+  if (fastTeam) {
+    const result: TeamWithMembersRecord & { invited?: TeamInvitedEntry[] } = { ...fastTeam.team };
+    if (params.includeInvited) {
+      result.invited = await getTeamInvitedEntries(
+        {
+          orgId: fastTeam.orgId,
+          teamId: fastTeam.team.id,
+          domain: fastTeam.orgDomain,
+          actorUserId,
+          config: params.config,
+        },
+        { prisma },
+      );
+    }
+    return result;
+  }
+
   const org = await resolveAndAuthorizeTeamOrg(prisma, {
     orgId: params.orgId,
     actorUserId,

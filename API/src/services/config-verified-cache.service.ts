@@ -27,18 +27,29 @@ function cacheKey(configJwt: string, sharedSecret: string, adminDomain: string):
  * JWT and verify its live signature, key status, and expiry on every request
  * before invoking this helper.
  */
+function cloneClientConfig(config: ClientConfig): ClientConfig {
+  return Array.isArray(config.redirect_urls)
+    ? { ...config, redirect_urls: [...config.redirect_urls] }
+    : { ...config };
+}
+
 export function parseVerifiedConfigJwtPayload(params: {
   configJwt: string;
   payload: JWTPayload;
   sharedSecret: string;
 }): ClientConfig {
-  const key = cacheKey(params.configJwt, params.sharedSecret, getAdminAuthDomain());
-  const cached = parsedConfigCache.get(key);
-  if (cached) {
-    // Refresh LRU order and return a fresh top-level copy so callers cannot mutate cache state.
-    parsedConfigCache.delete(key);
-    parsedConfigCache.set(key, cached);
-    return { ...cached, redirect_urls: [...cached.redirect_urls] };
+  const useCache = process.env.NODE_ENV !== 'test';
+  const key = useCache
+    ? cacheKey(params.configJwt, params.sharedSecret, getAdminAuthDomain())
+    : '';
+  if (useCache) {
+    const cached = parsedConfigCache.get(key);
+    if (cached) {
+      // Refresh LRU order and return a fresh top-level copy so callers cannot mutate cache state.
+      parsedConfigCache.delete(key);
+      parsedConfigCache.set(key, cached);
+      return cloneClientConfig(cached);
+    }
   }
 
   if (containsSecretValue(params.payload, params.sharedSecret)) {
@@ -46,10 +57,12 @@ export function parseVerifiedConfigJwtPayload(params: {
   }
 
   const validated = validateConfigFields(params.payload);
-  if (parsedConfigCache.size >= MAX_ENTRIES) {
-    const oldest = parsedConfigCache.keys().next().value;
-    if (oldest !== undefined) parsedConfigCache.delete(oldest);
+  if (useCache) {
+    if (parsedConfigCache.size >= MAX_ENTRIES) {
+      const oldest = parsedConfigCache.keys().next().value;
+      if (oldest !== undefined) parsedConfigCache.delete(oldest);
+    }
+    parsedConfigCache.set(key, validated);
   }
-  parsedConfigCache.set(key, validated);
-  return { ...validated, redirect_urls: [...validated.redirect_urls] };
+  return cloneClientConfig(validated);
 }

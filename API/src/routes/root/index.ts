@@ -1,6 +1,7 @@
 // Website client_binding is documented alongside client_id in the token claims table.
 // Org-manager-only finances and own-team read-only authority profiles are published by schema.billing-organisation, schema.billing-modes and /llm.
 // Directory webhook consumption and exact-team avatar reads are documented in /llm and schema.ts.
+import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -27,11 +28,15 @@ try {
   // Fallback if package.json is not co-located (e.g. Docker image without it).
 }
 
-let cachedApiPayloadBuffer: Promise<Buffer> | undefined;
+let cachedApiPayload: Promise<{ body: Buffer; etag: string }> | undefined;
 
-function getApiPayloadBuffer(): Promise<Buffer> {
-  cachedApiPayloadBuffer ??= buildApiPayloadJson().then((json) => Buffer.from(json, 'utf-8'));
-  return cachedApiPayloadBuffer;
+function getApiPayload(): Promise<{ body: Buffer; etag: string }> {
+  cachedApiPayload ??= buildApiPayloadJson().then((json) => {
+    const body = Buffer.from(json, 'utf-8');
+    const etag = `"${createHash('sha256').update(body).digest('base64url').slice(0, 22)}"`;
+    return { body, etag };
+  });
+  return cachedApiPayload;
 }
 
 async function buildApiPayloadJson(): Promise<string> {
@@ -186,8 +191,14 @@ export function registerRootRoute(app: FastifyInstance): void {
     reply.type('text/html; charset=utf-8').send(renderRootHoldingPage(assets));
   });
 
-  app.get('/api', async (_request, reply) => {
-    const payload = await getApiPayloadBuffer();
-    reply.type('application/json; charset=utf-8').send(payload);
+  app.get('/api', async (request, reply) => {
+    const { body, etag } = await getApiPayload();
+    reply.header('ETag', etag);
+    const ifNoneMatch = request.headers['if-none-match'];
+    if (typeof ifNoneMatch === 'string' && ifNoneMatch.includes(etag)) {
+      reply.status(304).send();
+      return;
+    }
+    reply.type('application/json; charset=utf-8').send(body);
   });
 }

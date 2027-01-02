@@ -6,10 +6,9 @@ import { runWithRequestAdminTransaction } from '../../plugins/tenant-context.plu
 import { AppError } from '../../utils/errors.js';
 import {
   assertConfigDomainMatchesConfigUrl,
-  validateConfigFields,
   verifyConfigJwtSignatureWithKeyDomain,
 } from '../../services/config.service.js';
-import { containsSecretValue } from '../../services/config-secret-scan.service.js';
+import { parseVerifiedConfigJwtPayload } from '../../services/config-verified-cache.service.js';
 import { normalizeDomain } from '../../utils/domain.js';
 import { readConfigJwtFromTrustedSource } from '../../services/config-jwt-source.service.js';
 import { applyDomainRedirectAllowlist } from '../../services/domain-redirect-allowlist.service.js';
@@ -157,9 +156,8 @@ export function registerAuthCallbackRoute(app: FastifyInstance): void {
 
       // Brief 22.1 + 22.4: fetch and verify config on each auth initiation.
       const configJwt = await readConfigJwtFromTrustedSource(configUrl);
-      const { payload, keyDomain } = await verifyConfigJwtSignatureWithKeyDomain(configJwt, CONFIG_JWKS_URL);
-      if (containsSecretValue(payload, SHARED_SECRET)) throw new AppError('BAD_REQUEST', 400, 'CONFIG_PAYLOAD_SECRET_REJECTED');
-      const baseConfig = validateConfigFields(payload);
+      const { payload, keyDomain, keyDomainAllowedRedirectUrls } = await verifyConfigJwtSignatureWithKeyDomain(configJwt, CONFIG_JWKS_URL);
+      const baseConfig = parseVerifiedConfigJwtPayload({ configJwt, payload, sharedSecret: SHARED_SECRET });
       assertConfigDomainMatchesConfigUrl(baseConfig.domain, configUrl);
       if (keyDomain && normalizeDomain(keyDomain) !== normalizeDomain(baseConfig.domain)) throw new AppError('BAD_REQUEST', 400, 'CONFIG_KEY_DOMAIN_MISMATCH');
       assertSocialProviderAllowed({ config: baseConfig, provider });
@@ -167,7 +165,7 @@ export function registerAuthCallbackRoute(app: FastifyInstance): void {
       // Mirror configVerifier (which doesn't run here — the provider redirect is unauthenticated
       // and config_url travels inside `state`): union any admin-managed redirect allowlist so the
       // redirect check below enforces the same merged set as the other auth routes.
-      const config = await applyDomainRedirectAllowlist(baseConfig);
+      const config = await applyDomainRedirectAllowlist(baseConfig, keyDomainAllowedRedirectUrls);
 
       request.config = config;
       request.configUrl = configUrl;

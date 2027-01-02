@@ -1,5 +1,3 @@
-import { timingSafeEqual } from 'node:crypto';
-
 import type { Prisma, PrismaClient } from '@prisma/client';
 
 import { getEnv } from '../config/env.js';
@@ -10,6 +8,11 @@ import {
   digestDomainClientHash,
   generateClientSecret,
 } from '../utils/client-hash.js';
+import {
+  findActiveDomainAuthTokenFast,
+  invalidateDomainSecretCache,
+  verifyDomainAuthTokenFast,
+} from './domain-secret-verify.service.js';
 import { normalizeDomain } from '../utils/domain.js';
 import {
   normalizeAllowedEmailDomains,
@@ -25,6 +28,8 @@ import {
 } from './integration-claim.service.js';
 import type { TwoFaPolicyValue } from './twofactor-policy.service.js';
 import { lockProductTeamPolicyExclusive } from './product-team-policy-lock.service.js';
+import { invalidateClientJwkCache } from './client-jwk.service.js';
+import { invalidateDomainRedirectAllowlistCache } from './domain-redirect-allowlist.service.js';
 
 type DomainSecretPrisma = Pick<
   PrismaClient,
@@ -78,10 +83,12 @@ function labelForDomain(domain: string, label?: string): string {
   return trimmed || domain;
 }
 
-function assertClientHash(value: string): string {
-  const token = value.trim().toLowerCase();
-  if (!/^[a-f0-9]{64}$/.test(token)) throw new AppError('UNAUTHORIZED', 401);
-  return token;
+/** Fast pre-config gate: resolves an active domain secret in one SQL join before outbound config fetch. */
+export async function findActiveDomainAuthToken(
+  token: string,
+  deps?: { prisma?: DomainSecretPrisma },
+): Promise<DomainAuthResult | null> {
+  return findActiveDomainAuthTokenFast(token, prismaClient(deps));
 }
 
 /** Fast pre-config gate: confirms the bearer matches some active domain secret before outbound config fetch. */
@@ -89,24 +96,7 @@ export async function hasActiveDomainAuthToken(
   token: string,
   deps?: { prisma?: DomainSecretPrisma },
 ): Promise<boolean> {
-  const normalized = assertClientHash(token);
-  const digest = digestDomainClientHash(normalized);
-  const match = await prismaClient(deps).clientDomainSecret.findFirst({
-    where: {
-      secretDigest: digest,
-      active: true,
-      domain: { status: 'active' },
-    },
-    select: { id: true },
-  });
-  return Boolean(match);
-}
-
-function secureEqualHex(a: string, b: string): boolean {
-  if (a.length !== b.length) return false;
-  const aBytes = Buffer.from(a, 'hex');
-  const bBytes = Buffer.from(b, 'hex');
-  return aBytes.length === bBytes.length && timingSafeEqual(aBytes, bBytes);
+  return Boolean(await findActiveDomainAuthToken(token, deps));
 }
 
 async function createSecretData(domain: string, clientSecret?: string) {
@@ -125,31 +115,7 @@ export async function verifyDomainAuthToken(
   params: { domain: string; token: string },
   deps?: { prisma?: DomainSecretPrisma },
 ): Promise<DomainAuthResult> {
-  const domain = normalizeDomain(params.domain);
-  const clientHash = assertClientHash(params.token);
-  const row = await prismaClient(deps).clientDomain.findUnique({
-    where: { domain },
-    select: {
-      id: true,
-      status: true,
-      secrets: { where: { active: true }, select: { secretDigest: true, hashPrefix: true } },
-    },
-  });
-
-  if (!row || normalizeStatus(row.status) !== 'active' || row.secrets.length === 0) {
-    throw new AppError('UNAUTHORIZED', 401);
-  }
-
-  const digest = digestDomainClientHash(clientHash);
-  const matched = row.secrets.find((secret) => secureEqualHex(digest, secret.secretDigest));
-  if (!matched) throw new AppError('UNAUTHORIZED', 401);
-
-  return {
-    clientId: clientHash,
-    clientDomainId: row.id,
-    domain,
-    hashPrefix: matched.hashPrefix,
-  };
+  return verifyDomainAuthTokenFast(params, prismaClient(deps));
 }
 
 export async function createAdminDomain(
@@ -290,6 +256,11 @@ export async function updateAdminDomain(
       );
     }
 
+    return row;
+  }).then((row) => {
+    invalidateClientJwkCache(domain);
+    invalidateDomainRedirectAllowlistCache(domain);
+    invalidateDomainSecretCache(domain);
     return row;
   });
 }
@@ -445,5 +416,8 @@ export async function directRotateDomainSecret(
     );
 
     return { domain, hashPrefix, rawClientSecret, clientHash };
+  }).then((res) => {
+    invalidateDomainSecretCache(domain);
+    return res;
   });
 }

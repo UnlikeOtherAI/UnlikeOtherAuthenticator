@@ -2,13 +2,18 @@
 // Includes negotiated authority v2 and the separate own-team read-only overview.
 // Native app integration includes direct connectivity and same-account local pairing proofs.
 // Cross-device confirmation advances the original flow without code entry.
+import { createHash } from 'node:crypto';
 import type { FastifyInstance } from 'fastify';
 
-let cachedLlmMarkdownBuffer: Promise<Buffer> | undefined;
+let cachedLlmMarkdown: Promise<{ body: Buffer; etag: string }> | undefined;
 
-function getLlmMarkdownBuffer(): Promise<Buffer> {
-  cachedLlmMarkdownBuffer ??= buildLlmMarkdown().then((md) => Buffer.from(md, 'utf-8'));
-  return cachedLlmMarkdownBuffer;
+function getLlmMarkdown(): Promise<{ body: Buffer; etag: string }> {
+  cachedLlmMarkdown ??= buildLlmMarkdown().then((md) => {
+    const body = Buffer.from(md, 'utf-8');
+    const etag = `"${createHash('sha256').update(body).digest('base64url').slice(0, 22)}"`;
+    return { body, etag };
+  });
+  return cachedLlmMarkdown;
 }
 
 async function buildLlmMarkdown(): Promise<string> {
@@ -85,7 +90,7 @@ For password sign-in, two-factor verification and email recovery, HTTP 429 carri
 ## Admin password identity
 With the signed first-party Admin config and email_password enabled, POST /auth/login, /auth/reset-password/request and /2fa/reset/request select the account with the unique Admin-domain SUPERUSER grant for that email. Zero or multiple matches retain the configured user scope. TOTP and current role checks remain mandatory. Customer sign-in always uses the signed product scope.
 ## Admin session lifetime
-Admin authorization-code exchange and debug-login redemption establish the short refresh-family deadline at JWT second precision before issuing original or inherited authentication proof. Cookie storage does not shorten an already-issued proof's family. Debug descendants retain their source proof and cannot outlive it. The browser receives only the short-lived bearer; its source handle stays in the bearer-bound HttpOnly cookie, with no admin refresh endpoint.
+Admin authorization-code exchange and debug-login redemption establish the short refresh-family deadline at JWT second precision before issuing original or inherited authentication proof. Cookie storage does not shorten an already-issued proof's family. Debug descendants retain their source proof and cannot outlive it. The browser receives only the short-lived bearer (plus optional admin_user and pending_integration_requests_count summary on /internal/admin/token, and optional pendingIntegrationRequestsCount on /internal/admin/session and /internal/admin/dashboard); its source handle stays in the bearer-bound HttpOnly cookie, with no admin refresh endpoint.
 ## Browser team reauthorization
 GET /auth with a valid team_hint and S256 may redirect directly through /auth/social/:provider when this host remembers a previously completed social provider that the current verified config still enables. The signed host-only HttpOnly Secure SameSite=Lax uoa_social_preference cookie contains only the provider name, never identity or session evidence. It is consumed before automatic launch and saved again only after final social authorization, including chooser, factor and signature completion. Cancellation or failure leaves normal choices on retry. Requests with prompts (including select_account), native client IDs, enterprise intent, management, linking, invitations or continuation parameters do not auto-launch. team_hint survives strict social query validation, signed provider state and the verified-user chooser; only an exact team ID or unique matching slug in that user's active choices can be selected. Normal provider verification, nonce, PKCE, current membership, MFA, signature, original-proof and refresh rules remain mandatory. A relying product must still validate its expected subject and target; after a subject mismatch, retry with prompt=select_account rather than automatically repeating the request.
 ## X social sign-in
@@ -132,8 +137,15 @@ ${llmBillingMarkdown}\n${llmBillingRegionMarkdown}\n${llmBillingSmsMarkdown}\n${
 }
 
 export function registerLlmRoute(app: FastifyInstance): void {
-  app.get('/llm', async (_request, reply) => {
+  app.get('/llm', async (request, reply) => {
+    const { body, etag } = await getLlmMarkdown();
     reply.header('Cache-Control', 'no-store');
-    reply.type('text/markdown; charset=utf-8').send(await getLlmMarkdownBuffer());
+    reply.header('ETag', etag);
+    const ifNoneMatch = request.headers['if-none-match'];
+    if (typeof ifNoneMatch === 'string' && ifNoneMatch.includes(etag)) {
+      reply.status(304).send();
+      return;
+    }
+    reply.type('text/markdown; charset=utf-8').send(body);
   });
 }

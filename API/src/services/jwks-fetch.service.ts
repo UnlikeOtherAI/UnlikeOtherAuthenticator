@@ -1,10 +1,13 @@
-import { fetch as undiciFetch } from 'undici';
+import { fetch as undiciFetch, type Agent } from 'undici';
 
+import { getEnv } from '../config/env.js';
 import { clientServiceContainsUrl } from '../utils/client-service.js';
 import { AppError } from '../utils/errors.js';
 import {
   closeSsrfAgent,
   createPinnedAgent,
+  dropKeptPinnedAgent,
+  keptPinnedAgent,
   parseHttpsUrl,
   PublicDestinationUnavailableError,
   resolvePublicDestinations,
@@ -46,7 +49,7 @@ async function readBodyWithLimit(res: Response): Promise<Buffer> {
         await reader.cancel();
         throw new AppError('BAD_REQUEST', 400, 'INTEGRATION_JWKS_RESPONSE_TOO_LARGE');
       }
-      chunks.push(Buffer.from(value));
+      chunks.push(Buffer.from(value.buffer, value.byteOffset, value.byteLength));
     }
   } finally {
     reader.releaseLock();
@@ -94,15 +97,29 @@ export async function fetchPartnerJwks(
       let lastNetworkError: unknown;
 
       for (const destination of destinations) {
-        const agent = createPinnedAgent(url, destination);
-        try {
-          const res = await undiciFetch(url.toString(), {
+        const keepAliveMs = getEnv().CONFIG_FETCH_KEEP_ALIVE_SECONDS * 1000;
+        let connection: { agent: Agent; kept: boolean } =
+          keepAliveMs > 0
+            ? { agent: keptPinnedAgent(url, destination, keepAliveMs), kept: true }
+            : { agent: createPinnedAgent(url, destination), kept: false };
+        const doFetch = (agent: Agent) =>
+          undiciFetch(url.toString(), {
             method: 'GET',
             headers: { accept: 'application/json, application/jwk-set+json' },
             redirect: 'manual',
             signal: controller.signal,
             dispatcher: agent,
           });
+        try {
+          let res;
+          try {
+            res = await doFetch(connection.agent);
+          } catch (error) {
+            if (!connection.kept || controller.signal.aborted) throw error;
+            await dropKeptPinnedAgent(url, destination);
+            connection = { agent: keptPinnedAgent(url, destination, keepAliveMs), kept: true };
+            res = await doFetch(connection.agent);
+          }
 
           if ([301, 302, 303, 307, 308].includes(res.status)) {
             const location = res.headers.get('location');
@@ -154,7 +171,7 @@ export async function fetchPartnerJwks(
           if (err instanceof AppError) throw err;
           lastNetworkError = err;
         } finally {
-          await closeSsrfAgent(agent);
+          if (!connection.kept) await closeSsrfAgent(connection.agent);
         }
       }
 

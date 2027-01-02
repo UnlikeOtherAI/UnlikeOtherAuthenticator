@@ -18,6 +18,18 @@ import type { ClientConfig } from './config.service.js';
  *   URLs to the signed config's allowlist, a failed lookup can only make enforcement stricter,
  *   never wider, so swallowing the error here cannot weaken redirect security.
  */
+const ALLOWLIST_CACHE_TTL_MS = 15_000;
+const ALLOWLIST_CACHE_MAX = 256;
+const allowlistCache = new Map<string, { expiresAt: number; urls: string[] }>();
+
+export function invalidateDomainRedirectAllowlistCache(domain?: string): void {
+  if (!domain) {
+    allowlistCache.clear();
+    return;
+  }
+  allowlistCache.delete(normalizeDomain(domain));
+}
+
 export async function applyDomainRedirectAllowlist(
   config: ClientConfig,
   preloadedAllowedRedirectUrls?: readonly string[],
@@ -28,18 +40,34 @@ export async function applyDomainRedirectAllowlist(
   if (preloadedAllowedRedirectUrls !== undefined) {
     extra = preloadedAllowedRedirectUrls.map((url) => url.trim()).filter(Boolean);
   } else {
-    try {
-      const registry = await getAdminPrisma().clientDomain.findUnique({
-        where: { domain: normalizeDomain(config.domain) },
-        select: { allowedRedirectUrls: true },
-      });
-      extra = (registry?.allowedRedirectUrls ?? []).map((url) => url.trim()).filter(Boolean);
-    } catch (err) {
-      getAppLogger().warn(
-        { err, domain: config.domain },
-        'failed to load admin redirect allowlist; falling back to config redirect_urls',
-      );
-      return config;
+    const normalized = normalizeDomain(config.domain);
+    const useCache = process.env.NODE_ENV !== 'test';
+    const now = useCache ? Date.now() : 0;
+    const cached = useCache ? allowlistCache.get(normalized) : undefined;
+    if (cached && cached.expiresAt > now) {
+      extra = cached.urls;
+    } else {
+      if (cached) allowlistCache.delete(normalized);
+      try {
+        const registry = await getAdminPrisma().clientDomain.findUnique({
+          where: { domain: normalized },
+          select: { allowedRedirectUrls: true },
+        });
+        extra = (registry?.allowedRedirectUrls ?? []).map((url) => url.trim()).filter(Boolean);
+        if (useCache) {
+          if (allowlistCache.size >= ALLOWLIST_CACHE_MAX) {
+            const oldest = allowlistCache.keys().next().value;
+            if (oldest !== undefined) allowlistCache.delete(oldest);
+          }
+          allowlistCache.set(normalized, { expiresAt: now + ALLOWLIST_CACHE_TTL_MS, urls: extra });
+        }
+      } catch (err) {
+        getAppLogger().warn(
+          { err, domain: config.domain },
+          'failed to load admin redirect allowlist; falling back to config redirect_urls',
+        );
+        return config;
+      }
     }
   }
 

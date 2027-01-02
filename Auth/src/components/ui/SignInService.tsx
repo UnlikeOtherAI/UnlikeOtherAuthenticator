@@ -4,17 +4,21 @@ import { resolveProductName } from '../../utils/continue-url.js';
 
 export function useSignInService() {
   const { config, configUrl } = usePopup();
-  const [origin, setOrigin] = React.useState('');
-  React.useEffect(() => setOrigin(window.location.origin), []);
-  let url: URL;
+  let url: URL | null;
   try {
     url = new URL(configUrl);
   } catch {
-    return null;
+    url = null;
   }
+  const isAdminConfigPath = url?.pathname === '/internal/admin/config';
+  const [origin, setOrigin] = React.useState('');
+  React.useEffect(() => {
+    if (isAdminConfigPath) setOrigin(window.location.origin);
+  }, [isAdminConfigPath]);
+  if (!url) return null;
   if (url.protocol !== 'https:' && url.protocol !== 'http:') return null;
-  const admin = url.href === origin + '/internal/admin/config';
-  if (!origin && url.pathname === '/internal/admin/config') return null;
+  const admin = isAdminConfigPath && url.href === origin + '/internal/admin/config';
+  if (!origin && isAdminConfigPath) return null;
   const product = resolveProductName(config, '');
   const name = admin ? 'UOA Admin' : product && product !== url.hostname ? product + ' SSO' : 'SSO';
   return { name, host: url.host };

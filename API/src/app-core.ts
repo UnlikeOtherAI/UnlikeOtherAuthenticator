@@ -12,6 +12,7 @@ import {
 } from './db/transaction-timeouts.js';
 import { registerErrorHandler } from './middleware/error-handler.js';
 import { type Bulkhead, registerProductApiBulkhead } from './middleware/product-api-bulkhead.js';
+import compressionPlugin from './plugins/compression.plugin.js';
 import tenantContextPlugin from './plugins/tenant-context.plugin.js';
 import { buildPublicErrorBody } from './utils/error-response.js';
 import { AppError } from './utils/errors.js';
@@ -169,6 +170,7 @@ export type SharedAppRuntime = {
   loggerEnabled: boolean;
   loggerInstance?: FastifyBaseLogger;
   extraHooks: Array<{ name: 'onRequest' | 'onError'; fn: (...args: unknown[]) => unknown }>;
+  customRoutesAdded?: boolean;
 };
 
 export function deriveCookieSecrets(): [string, string] {
@@ -193,7 +195,7 @@ export function createBaseFastifyInstance(params: {
     // `bodyLimit` overrides exist where larger bodies are legitimate (e.g. `/email/send`).
     bodyLimit: 64 * 1024,
     requestTimeout: HTTP_REQUEST_TIMEOUT_MS,
-    keepAliveTimeout: 5_000,
+    keepAliveTimeout: 65_000,
     connectionTimeout: HTTP_CONNECTION_TIMEOUT_MS,
     // Never log bearer tokens or other secrets. Additionally, avoid automatic request
     // logging to prevent sensitive query params (like config_url) from being persisted.
@@ -258,9 +260,43 @@ export async function registerSecurityAndCorePlugins(
     );
   }
 
-  // Per-request script nonce for the bootstrap <script> on the auth pages.
-  app.addHook('onRequest', (_request, reply, done) => {
-    reply.cspNonce = { script: nextCspNonce(), style: '' };
+  // Only HTML-serving routes inject inline `<script nonce="...">` bootstrap tags.
+  // Pure JSON/API and static-asset prefixes keep Helmet's full static CSP header
+  // without paying CSPRNG nonce generation or per-request CSP string splicing.
+  const NON_HTML_PREFIXES = [
+    '/internal/admin/',
+    '/internal/org/',
+    '/org/',
+    '/domain/',
+    '/billing/',
+    '/apps/',
+    '/i18n/',
+    '/settings/',
+    '/scim/',
+    '/machine/',
+    '/email/',
+    '/assets/',
+    '/admin/assets/',
+    '/avatar/',
+    '/teams/',
+    '/public/',
+    '/schemas/',
+    '/oauth/jwks.json',
+    '/.well-known/',
+  ];
+  const needsCspNonce = (url: string): boolean => {
+    if (url === '/health' || url === '/llm') return false;
+    for (let i = 0; i < NON_HTML_PREFIXES.length; i += 1) {
+      if (url.startsWith(NON_HTML_PREFIXES[i])) return false;
+    }
+    return true;
+  };
+
+  // Per-request script nonce for the bootstrap <script> on the auth/HTML pages.
+  app.addHook('onRequest', (request, reply, done) => {
+    if (needsCspNonce(request.url)) {
+      reply.cspNonce = { script: nextCspNonce(), style: '' };
+    }
     done();
   });
 
@@ -345,6 +381,7 @@ export async function registerSecurityAndCorePlugins(
     },
     runtime.bulkhead,
   );
+  await app.register(compressionPlugin);
   await app.register(tenantContextPlugin);
 
   app.setNotFoundHandler(async (_request, reply) => {

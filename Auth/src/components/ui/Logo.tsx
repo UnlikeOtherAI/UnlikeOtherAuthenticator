@@ -16,6 +16,7 @@ export function Logo(): React.JSX.Element | null {
         ].join(' ')}
         loading="eager"
         decoding="async"
+        fetchPriority="high"
       />
     );
   }

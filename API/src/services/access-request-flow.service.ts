@@ -1,6 +1,6 @@
 import { finishManagementIntent } from './org-sso-management-intent.service.js';
 import { finalizeAuthenticationEvidence } from './authentication-evidence.service.js';
-import type { PrismaClient } from '@prisma/client';
+import type { AuthenticationEvidence, PrismaClient } from '@prisma/client';
 
 import type { ClientConfig } from './config.service.js';
 
@@ -19,6 +19,10 @@ import { resolveTeamRedirectUrl } from './team-redirect.service.js';
 
 type FinalizeDeps = {
   authenticationEpochLocked?: boolean;
+  /** Caller already verified the locked user epoch inside the same transaction. */
+  epochAlreadyVerified?: boolean;
+  /** Newly minted independent evidence verified inside the same transaction. */
+  prevalidatedEvidence?: AuthenticationEvidence;
   prisma?: PrismaClient;
   // Optional BYPASSRLS transaction used by team selection so freshly
   // accepted membership is visible to allow-list and ban policy reads before
@@ -101,39 +105,31 @@ export async function finalizeAuthenticatedUser(
     });
   }
 
-  await lockAndAssertAuthenticationEpoch(
-    {
-      userId: params.userId,
-      domain: params.config.domain,
-      credentialEpoch: params.credentialEpoch,
-    },
-    { prisma: deps.prisma ?? getAdminPrisma() },
-  );
+  if (!deps?.epochAlreadyVerified) {
+    await lockAndAssertAuthenticationEpoch(
+      {
+        userId: params.userId,
+        domain: params.config.domain,
+        credentialEpoch: params.credentialEpoch,
+      },
+      { prisma: deps.prisma ?? getAdminPrisma() },
+    );
+  }
 
   await finalizeAuthenticationEvidence({ id: params.authenticationEvidenceId, userId: params.userId,
     credentialEpoch: params.credentialEpoch, config: params.config, configUrl: params.configUrl,
-    redirectUrl: params.redirectUrl, codeChallenge: params.codeChallenge, twoFaCompleted: params.twoFaCompleted },
+    redirectUrl: params.redirectUrl, codeChallenge: params.codeChallenge, twoFaCompleted: params.twoFaCompleted,
+    ...(deps.prevalidatedEvidence ? { prevalidatedEvidence: deps.prevalidatedEvidence } : {}) },
     deps.prisma ?? getAdminPrisma());
 
-  // Allowed-login-email-domain restrictions (client domain / org / team). SUPERUSER bypasses.
-  // Runs before managementIntentId short-circuit so banned/disallowed accounts cannot mint
-  // management continuations either. Team selection injects its BYPASSRLS tx for visibility.
+  // Allowed-login-email-domain restrictions and admin ban list (client domain / org / team).
+  // Both read-only checks run in parallel on the same policy client; SUPERUSER bypasses both.
   const emailDomainPolicyInput = {
     userId: params.userId,
     domain: params.config.domain,
     orgId: params.orgId,
     teamId: params.teamId,
   };
-  if (deps?.policyPrisma) {
-    await assertEmailDomainAllowedForLogin(emailDomainPolicyInput, {
-      prisma: deps.policyPrisma,
-    });
-  } else {
-    await assertEmailDomainAllowedForLogin(emailDomainPolicyInput);
-  }
-
-  // Admin ban list (client domain / org / team). A ban overrides any allow-list; SUPERUSER
-  // bypasses. Also on the BYPASSRLS admin client. IP is enforced when the route supplies it.
   const banPolicyInput = {
     userId: params.userId,
     domain: params.config.domain,
@@ -141,13 +137,15 @@ export async function finalizeAuthenticatedUser(
     orgId: params.orgId,
     teamId: params.teamId,
   };
-  if (deps?.policyPrisma) {
-    await assertNotBannedAtLogin(banPolicyInput, {
-      prisma: deps.policyPrisma,
-    });
-  } else {
-    await assertNotBannedAtLogin(banPolicyInput);
-  }
+  const policyDeps = deps?.policyPrisma ? { prisma: deps.policyPrisma } : undefined;
+  await Promise.all([
+    policyDeps
+      ? assertEmailDomainAllowedForLogin(emailDomainPolicyInput, policyDeps)
+      : assertEmailDomainAllowedForLogin(emailDomainPolicyInput),
+    policyDeps
+      ? assertNotBannedAtLogin(banPolicyInput, policyDeps)
+      : assertNotBannedAtLogin(banPolicyInput),
+  ]);
 
   if (params.managementIntentId) return finishManagementIntent({ id: params.managementIntentId,
     userId: params.userId, credentialEpoch: params.credentialEpoch, clientDomain: params.config.domain,
@@ -184,6 +182,8 @@ export async function finalizeAuthenticatedUser(
           prisma: deps?.prisma ?? deps?.signatureDeps?.prisma,
           teamPrisma:
             deps?.prisma ?? deps?.teamPrisma ?? deps?.signatureDeps?.teamPrisma,
+          ...(deps?.epochAlreadyVerified ? { locksAlreadyHeld: true } : {}),
+          ...(deps?.prevalidatedEvidence ? { prevalidatedEvidence: deps.prevalidatedEvidence } : {}),
         }
       : undefined;
 

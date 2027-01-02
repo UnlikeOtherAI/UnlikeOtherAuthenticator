@@ -9,7 +9,7 @@ import { PLATFORM_KIND_OPTIONS } from '../../features/admin/platforms';
 import { RegisterAppFormSchema, type RegisterAppFormValues } from '../../schemas/admin';
 
 export function RegisterAppDialog({ onClose, open }: { onClose: () => void; open: boolean }) {
-  const { data: organisations = [] } = useOrganisationsQuery();
+  const { data: organisations = [] } = useOrganisationsQuery(undefined, open);
   const mutation = useCreateAppMutation();
   const form = useForm<RegisterAppFormValues>({
     resolver: zodResolver(RegisterAppFormSchema),

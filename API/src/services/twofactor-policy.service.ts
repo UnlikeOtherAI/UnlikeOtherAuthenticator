@@ -1,3 +1,4 @@
+import { Prisma, type PrismaClient } from '@prisma/client';
 import { getAdminAuthDomain } from '../config/env.js';
 import { getAdminPrisma } from '../db/prisma.js';
 import { normalizeDomain } from '../utils/domain.js';
@@ -88,7 +89,45 @@ export async function resolveTwoFaPolicy(
     return 'OFF';
   }
 
-  const prisma = prismaClient(deps);
+  const prisma = prismaClient(deps) as PolicyPrisma & Partial<Pick<PrismaClient, '$queryRaw'>>;
+  if (typeof prisma.$queryRaw === 'function' && !('mock' in prisma.$queryRaw)) {
+    const rows = await prisma.$queryRaw<
+      Array<{
+        _fp: number;
+        domain_policy: TwoFaPolicyValue | null;
+        org_policies: Array<TwoFaPolicyValue | null> | null;
+        selected_org_policy: TwoFaPolicyValue | null;
+      }>
+    >(Prisma.sql`
+      SELECT
+        1 AS _fp,
+        (SELECT cd.two_fa_policy::text FROM client_domains cd WHERE cd.domain = ${params.config.domain} LIMIT 1) AS domain_policy,
+        CASE WHEN ${Boolean(params.userId)} THEN (
+          SELECT array_agg(o.two_fa_policy::text)
+          FROM organisations o
+          JOIN org_members om ON om.org_id = o.id
+          WHERE o.domain = ${params.config.domain}
+            AND om.user_id = ${params.userId ?? null}
+            AND om.status = 'ACTIVE'
+            AND o.two_fa_policy IS NOT NULL
+        ) ELSE NULL END AS org_policies,
+        CASE WHEN ${Boolean(params.orgId)} THEN (
+          SELECT o2.two_fa_policy::text FROM organisations o2 WHERE o2.id = ${params.orgId ?? null} LIMIT 1
+        ) ELSE NULL END AS selected_org_policy
+    `);
+    const r = rows?.[0];
+    if (r && r._fp === 1) {
+      let effective: TwoFaPolicyValue = r.domain_policy ?? 'OPTIONAL';
+      for (const p of r.org_policies ?? []) {
+        effective = strongestTwoFaPolicy(effective, p ?? 'OFF');
+      }
+      if (r.selected_org_policy) {
+        effective = strongestTwoFaPolicy(effective, r.selected_org_policy);
+      }
+      return effective;
+    }
+  }
+
   const [domainPolicy, orgPolicies, selectedOrgPolicy] = await Promise.all([
     prisma.clientDomain.findUnique({
       where: { domain: params.config.domain },

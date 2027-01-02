@@ -2,6 +2,7 @@ import { createRemoteJWKSet, decodeProtectedHeader, jwtVerify, type JWTPayload }
 import { AppError } from '../utils/errors.js';
 import { z } from 'zod';
 import { findJwkByKidDb, importClientJwkKey, jwkToPublic } from './client-jwk.service.js';
+import { findLocalEnvConfigJwkForUrl } from './config-jwks.service.js';
 import { normalizeDomain } from '../utils/domain.js';
 import { getAdminAuthDomain, getEnv } from '../config/env.js';
 import { tryParseHttpUrl, tryParseRedirectUrl } from '../utils/http-url.js';
@@ -15,33 +16,13 @@ const CONFIG_JWKS_CACHE_MAX_ENTRIES = 64;
 type ConfigJwksCacheEntry = { expiresAt: number; jwks: ReturnType<typeof createRemoteJWKSet> };
 const configJwksCache = new Map<string, ConfigJwksCacheEntry>();
 export { fetchConfigJwtFromUrl } from './config-fetch.service.js';
-const RedirectUrlSchema = z
-  .string()
-  .trim()
-  .min(1)
-  .refine((value) => Boolean(tryParseRedirectUrl(value)));
-const HexColorSchema = z
-  .string()
-  .trim()
-  .min(1)
-  .refine(
-    (value) =>
-      value === 'transparent' ||
-      /^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$/.test(value),
-  );
-
-const CssLengthSchema = z
-  .string()
-  .trim()
-  .min(1)
-  .refine((value) => value === '0' || /^[0-9]+(?:\.[0-9]+)?(px|rem|em|%)$/.test(value));
-
+const RedirectUrlSchema = z.string().trim().min(1).refine((v) => Boolean(tryParseRedirectUrl(v)));
+const HexColorSchema = z.string().trim().min(1).refine((v) =>
+  v === 'transparent' || /^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$/.test(v),
+);
+const CssLengthSchema = z.string().trim().min(1).refine((v) => v === '0' || /^[0-9]+(?:\.[0-9]+)?(px|rem|em|%)$/.test(v));
 /** Safe CSS value: no semicolons, braces, url(), or expression(). */
-const SafeCssValueSchema = z
-  .string()
-  .trim()
-  .max(200)
-  .refine((value) => !/[{};]|url\s*\(|expression\s*\(/i.test(value));
+const SafeCssValueSchema = z.string().trim().max(200).refine((v) => !/[{};]|url\s*\(|expression\s*\(/i.test(v));
 
 const HttpUrlOrEmptySchema = z
   .string()
@@ -375,14 +356,11 @@ function getConfigJwks(jwksUrl: string): ReturnType<typeof createRemoteJWKSet> {
 
   const cacheKey = parsed.toString();
   const now = Date.now();
-  for (const [key, entry] of configJwksCache.entries()) {
-    if (entry.expiresAt <= now) {
-      configJwksCache.delete(key);
-    }
-  }
-
   const cached = configJwksCache.get(cacheKey);
-  if (cached) return cached.jwks;
+  if (cached) {
+    if (cached.expiresAt > now) return cached.jwks;
+    configJwksCache.delete(cacheKey);
+  }
   const jwks = createRemoteJWKSet(parsed, { cacheMaxAge: CONFIG_JWKS_CACHE_TTL_MS });
   while (configJwksCache.size >= CONFIG_JWKS_CACHE_MAX_ENTRIES) {
     const oldest = configJwksCache.keys().next().value;
@@ -441,10 +419,14 @@ export async function verifyConfigJwtSignatureWithKeyDomain(
       }
     }
 
-    const { payload } = await jwtVerify(configJwt, getConfigJwks(jwksUrl), {
+    const localKey = await findLocalEnvConfigJwkForUrl(jwksUrl, kid);
+    const verifyOptions = {
       algorithms: [...CONFIG_JWT_ALLOWED_ALGS],
       clockTolerance: 30,
-    });
+    };
+    const { payload } = localKey
+      ? await jwtVerify(configJwt, localKey, verifyOptions)
+      : await jwtVerify(configJwt, getConfigJwks(jwksUrl), verifyOptions);
     return { payload, keyDomain: null };
   } catch (err) {
     if (err instanceof AppError) throw err;

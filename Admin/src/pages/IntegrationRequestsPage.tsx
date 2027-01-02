@@ -232,21 +232,33 @@ function IntegrationDecisionControls({
       clientSecret?: string;
       deliveryMode: IntegrationClaimDeliveryMode;
     }) => adminService.acceptIntegrationRequest(detail.id, input),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['admin'] }),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ['admin'] });
+      void queryClient.invalidateQueries({ queryKey: ['admin', 'integration-requests', 'PENDING'], refetchType: 'all' });
+    },
   });
   const declineMutation = useMutation({
     mutationFn: (reason: string) => adminService.declineIntegrationRequest(detail.id, reason),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['admin'] }),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ['admin'] });
+      void queryClient.invalidateQueries({ queryKey: ['admin', 'integration-requests', 'PENDING'], refetchType: 'all' });
+    },
   });
   const resendMutation = useMutation({
     gcTime: 0,
     mutationFn: (deliveryMode: IntegrationClaimDeliveryMode) =>
       adminService.resendIntegrationClaim(detail.id, deliveryMode),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['admin'] }),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ['admin'] });
+      void queryClient.invalidateQueries({ queryKey: ['admin', 'integration-requests', 'PENDING'], refetchType: 'all' });
+    },
   });
   const deleteMutation = useMutation({
     mutationFn: () => adminService.deleteIntegrationRequest(detail.id),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['admin'] }),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ['admin'] });
+      void queryClient.invalidateQueries({ queryKey: ['admin', 'integration-requests', 'PENDING'], refetchType: 'all' });
+    },
   });
 
   function runDelete() {

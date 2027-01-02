@@ -314,6 +314,15 @@ export async function installFixtures(page: Page) {
       return json(data.users.find((user) => path === `/users/${user.id}`));
     if (path === '/logs') return json(data.logs.map((log) => ({ ...log, userId: 'u101' })));
     if (path === '/handshake-errors') return json(data.handshakeErrors);
+    if (path === '/auth-funnel')
+      return json({
+        from: '2026-04-01',
+        to: '2026-04-07',
+        domain: null,
+        domains: ['app.acme.com'],
+        totals: [],
+        days: [],
+      });
     if (path === '/settings')
       return json({
         apps: data.apps.map((app) => ({ ...app, audienceGroups: [] })),
@@ -348,7 +357,7 @@ export async function installFixtures(page: Page) {
       return json({ exceptions: paidUsageExceptions, has_more: false });
     if (path.endsWith('/invoice-profile'))
       return json({ error: 'No synthetic buyer profile' }, 404);
-    if (path === '/bans') return json([...data.bans.emails, ...data.bans.ips]);
+    if (path === '/bans') return json(data.bans);
     if (path === '/search') return json([{ type: 'user', user: data.users[0] }]);
     unexpected.push(`GET ${path}`);
     return json({ error: 'Missing fixture' }, 404);

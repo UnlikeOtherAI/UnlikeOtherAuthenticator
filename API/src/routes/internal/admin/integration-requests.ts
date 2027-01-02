@@ -13,6 +13,7 @@ import {
   deleteIntegrationRequest,
   getIntegrationRequestById,
   listIntegrationRequests,
+  type IntegrationRequestListRow,
   type IntegrationRequestRow,
   type IntegrationRequestStatus,
 } from '../../../services/integration-request.service.js';
@@ -70,7 +71,7 @@ function adminRoute(responseSchema: Record<string, unknown>): RouteShorthandOpti
   };
 }
 
-function toAdminRow(row: IntegrationRequestRow) {
+function toAdminRow(row: IntegrationRequestListRow) {
   return {
     id: row.id,
     domain: row.domain,

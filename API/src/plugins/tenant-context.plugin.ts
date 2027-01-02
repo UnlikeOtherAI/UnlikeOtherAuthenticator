@@ -52,7 +52,12 @@ type PrismaProviders = {
   getAdminPrisma: () => PrismaClient;
 };
 
+type TenantEffectAuthorityModule = typeof import('../services/tenant-effect-authority.service.js');
+type EnterpriseAuthorityTxModule = typeof import('../services/enterprise-authority-transaction.service.js');
+
 let cachedPrismaProviders: PrismaProviders | undefined;
+let cachedTenantEffectAuthority: TenantEffectAuthorityModule | undefined;
+let cachedEnterpriseAuthorityTx: EnterpriseAuthorityTxModule | undefined;
 
 async function loadPrismaProviders(): Promise<PrismaProviders> {
   if (cachedPrismaProviders) return cachedPrismaProviders;
@@ -62,6 +67,16 @@ async function loadPrismaProviders(): Promise<PrismaProviders> {
     getAdminPrisma: mod.getAdminPrisma,
   };
   return cachedPrismaProviders;
+}
+
+async function loadTenantEffectAuthority(): Promise<TenantEffectAuthorityModule> {
+  cachedTenantEffectAuthority ??= await import('../services/tenant-effect-authority.service.js');
+  return cachedTenantEffectAuthority;
+}
+
+async function loadEnterpriseAuthorityTx(): Promise<EnterpriseAuthorityTxModule> {
+  cachedEnterpriseAuthorityTx ??= await import('../services/enterprise-authority-transaction.service.js');
+  return cachedEnterpriseAuthorityTx;
 }
 
 async function requestWithTenantTx<T>(
@@ -85,7 +100,7 @@ async function requestWithTenantTx<T>(
   }
   const [{ getPrisma }, { assertTenantEffectAuthority }] = await Promise.all([
     loadPrismaProviders(),
-    import('../services/tenant-effect-authority.service.js'),
+    loadTenantEffectAuthority(),
   ]);
   // Check out the admin connection for the authority reads before the tenant transaction
   // holds the user epoch lock, and return it before the handler runs: a lock holder that
@@ -201,8 +216,8 @@ export async function runWithOrgAdminEffectTransaction<T>(
   if (!context) throw new Error('Organisation effect transaction requires tenantContext');
   if (!getEnv().DATABASE_URL) return handler(request.adminDb);
   const [{ runEnterpriseAuthorityTransaction }, { assertTenantEffectAuthority }] = await Promise.all([
-    import('../services/enterprise-authority-transaction.service.js'),
-    import('../services/tenant-effect-authority.service.js'),
+    loadEnterpriseAuthorityTx(),
+    loadTenantEffectAuthority(),
   ]);
   return runEnterpriseAuthorityTransaction(request.adminDb, async (tx) => {
     await assertTenantEffectAuthority(request, context, tx as unknown as Prisma.TransactionClient, tx);

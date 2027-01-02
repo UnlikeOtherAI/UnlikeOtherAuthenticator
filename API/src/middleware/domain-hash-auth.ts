@@ -117,8 +117,19 @@ async function domainHashAuth(request: RequestWithConfig) {
 }
 
 const DOMAIN_HASH_TOKEN_PATTERN = /^[a-f0-9]{64}$/i;
+const PRE_VERIFIED_DOMAIN_AUTH = Symbol('uoa.preVerifiedDomainAuth');
 
-async function domainHashAuthForVerifiedConfig(request: RequestWithConfig) {
+type PreVerifiedDomainAuth = {
+  domain: string;
+  token: string;
+  result: domainSecretService.DomainAuthResult;
+};
+
+type RequestWithPreVerified = RequestWithConfig & {
+  [PRE_VERIFIED_DOMAIN_AUTH]?: PreVerifiedDomainAuth;
+};
+
+async function domainHashAuthForVerifiedConfig(request: RequestWithPreVerified) {
   if (!request.config) {
     // Pre-config fast-fail path: reject missing, malformed, or unknown domain-hash bearers
     // before `configVerifier` spends bulkhead slots or performs outbound HTTPS fetches.
@@ -132,16 +143,22 @@ async function domainHashAuthForVerifiedConfig(request: RequestWithConfig) {
       (request.query as { domain?: unknown } | undefined)?.domain,
     );
     if (queryDomain) {
-      await domainSecretService.verifyDomainAuthToken({ domain: queryDomain, token });
+      const result = await domainSecretService.verifyDomainAuthToken({ domain: queryDomain, token });
+      request[PRE_VERIFIED_DOMAIN_AUTH] = { domain: queryDomain, token, result };
       return;
     }
-    if (
-      getEnv().DATABASE_URL &&
-      typeof domainSecretService.hasActiveDomainAuthToken === 'function'
-    ) {
-      const active = await domainSecretService.hasActiveDomainAuthToken(token);
-      if (!active) {
-        throw new AppError('UNAUTHORIZED', 401);
+    if (getEnv().DATABASE_URL) {
+      if (typeof domainSecretService.findActiveDomainAuthToken === 'function') {
+        const result = await domainSecretService.findActiveDomainAuthToken(token);
+        if (!result) {
+          throw new AppError('UNAUTHORIZED', 401);
+        }
+        request[PRE_VERIFIED_DOMAIN_AUTH] = { domain: result.domain, token, result };
+      } else if (typeof domainSecretService.hasActiveDomainAuthToken === 'function') {
+        const active = await domainSecretService.hasActiveDomainAuthToken(token);
+        if (!active) {
+          throw new AppError('UNAUTHORIZED', 401);
+        }
       }
     }
     return;
@@ -155,11 +172,18 @@ async function domainHashAuthForVerifiedConfig(request: RequestWithConfig) {
   await verifyDomainHashAuth(request, domain);
 }
 
-async function verifyDomainHashAuth(request: FastifyRequest, domain: string) {
+async function verifyDomainHashAuth(request: RequestWithPreVerified, domain: string) {
   const token = parseAuthHeader(getAuthorizationToken(request));
 
   if (!token) {
     throw new AppError('UNAUTHORIZED', 401);
+  }
+
+  const preVerified = request[PRE_VERIFIED_DOMAIN_AUTH];
+  if (preVerified && preVerified.token === token && preVerified.domain === domain) {
+    request.domainAuthClientId = preVerified.result.clientId;
+    request.domainAuthClientDomainId = preVerified.result.clientDomainId;
+    return;
   }
 
   const result = await domainSecretService.verifyDomainAuthToken({ domain, token });

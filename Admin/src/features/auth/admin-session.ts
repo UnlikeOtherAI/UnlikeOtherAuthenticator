@@ -22,7 +22,7 @@ import {
   writeStoredAdminSession,
 } from './admin-session-storage';
 
-type AdminUser = {
+export type AdminUser = {
   id?: string;
   email: string;
   domain?: string;
@@ -31,10 +31,15 @@ type AdminUser = {
 
 type AdminSessionContextValue = {
   adminUser: AdminUser | null;
+  pendingIntegrationRequestsCount?: number;
   isLoading: boolean;
   isAuthenticated: boolean;
   sessionExpired: boolean;
-  completeSignIn: (accessToken: string, expiresInSeconds: number) => Promise<AdminUser>;
+  completeSignIn: (
+    accessToken: string,
+    expiresInSeconds: number,
+    preloaded?: { adminUser?: AdminUser; pendingIntegrationRequestsCount?: number },
+  ) => Promise<AdminUser>;
   signOut: () => Promise<void>;
   clearFailedSignIn: () => void;
 };
@@ -43,17 +48,28 @@ const AdminSessionContext = createContext<AdminSessionContextValue | null>(null)
 
 export function AdminSessionProvider({
   children,
+  onBootstrapSessionStart,
   onSessionCleared,
-}: PropsWithChildren<{ onSessionCleared?: () => void }>) {
+}: PropsWithChildren<{
+  onBootstrapSessionStart?: (accessToken: string) => Promise<unknown> | undefined;
+  onSessionCleared?: () => void;
+}>) {
   const [adminUser, setAdminUser] = useState<AdminUser | null>(() =>
     adminEnv.bypassAuth ? { email: 'admin@system.local', role: 'superuser' } : null,
   );
+  const [pendingIntegrationRequestsCount, setPendingIntegrationRequestsCount] = useState<
+    number | undefined
+  >(undefined);
   const [isLoading, setIsLoading] = useState(() => !adminEnv.bypassAuth && Boolean(readStoredAdminSession()));
   const [sessionExpired, setSessionExpired] = useState(false);
   const onSessionClearedRef = useRef(onSessionCleared);
+  const onBootstrapRef = useRef(onBootstrapSessionStart);
   useEffect(() => {
     onSessionClearedRef.current = onSessionCleared;
   }, [onSessionCleared]);
+  useEffect(() => {
+    onBootstrapRef.current = onBootstrapSessionStart;
+  }, [onBootstrapSessionStart]);
 
   useEffect(() => {
     if (adminEnv.bypassAuth || !adminUser) return;
@@ -62,6 +78,7 @@ export function AdminSessionProvider({
       clearStoredAdminSession();
       onSessionClearedRef.current?.();
       setAdminUser(null);
+      setPendingIntegrationRequestsCount(undefined);
       setSessionExpired(true);
       return;
     }
@@ -71,6 +88,7 @@ export function AdminSessionProvider({
       clearStoredAdminSession();
       onSessionClearedRef.current?.();
       setAdminUser(null);
+      setPendingIntegrationRequestsCount(undefined);
       setSessionExpired(true);
     }, msUntilExpiry);
     return () => window.clearTimeout(timer);
@@ -84,6 +102,7 @@ export function AdminSessionProvider({
       clearStoredAdminSession();
       onSessionClearedRef.current?.();
       setAdminUser(null);
+      setPendingIntegrationRequestsCount(undefined);
       setSessionExpired(true);
     });
   }, []);
@@ -97,11 +116,20 @@ export function AdminSessionProvider({
       return;
     }
 
+    // Overlap chunk & initial dashboard prefetch with session validation so authenticated
+    // navigation avoids a sequential waterfall AND avoids React 19 Suspense fallback throttling
+    // once session validation finishes.
+    const preloadPromise = Promise.resolve(onBootstrapRef.current?.(storedSession.accessToken)).catch(
+      () => undefined,
+    );
+
     let cancelled = false;
-    void fetchAdminUser(storedSession.accessToken)
-      .then((nextUser) => {
+    void fetchAdminSession(storedSession.accessToken)
+      .then(async (result) => {
+        await preloadPromise;
         if (cancelled) return;
-        setAdminUser(nextUser);
+        setAdminUser(result.adminUser);
+        setPendingIntegrationRequestsCount(result.pendingIntegrationRequestsCount);
         setIsLoading(false);
       })
       .catch(() => {
@@ -109,6 +137,7 @@ export function AdminSessionProvider({
         clearStoredAdminSession();
         onSessionClearedRef.current?.();
         setAdminUser(null);
+        setPendingIntegrationRequestsCount(undefined);
         setIsLoading(false);
       });
 
@@ -120,21 +149,29 @@ export function AdminSessionProvider({
   const value = useMemo<AdminSessionContextValue>(
     () => ({
       adminUser,
+      pendingIntegrationRequestsCount,
       isAuthenticated: Boolean(adminUser),
       isLoading,
       sessionExpired,
-      async completeSignIn(accessToken, expiresInSeconds) {
-        const nextUser = await fetchAdminUser(accessToken);
+      async completeSignIn(accessToken, expiresInSeconds, preloaded) {
+        const result = preloaded?.adminUser?.email
+          ? {
+              adminUser: preloaded.adminUser,
+              pendingIntegrationRequestsCount: preloaded.pendingIntegrationRequestsCount,
+            }
+          : await fetchAdminSession(accessToken);
         writeStoredAdminSession(accessToken, expiresInSeconds);
         setSessionExpired(false);
-        setAdminUser(nextUser);
-        return nextUser;
+        setAdminUser(result.adminUser);
+        setPendingIntegrationRequestsCount(result.pendingIntegrationRequestsCount);
+        return result.adminUser;
       },
       clearFailedSignIn() {
         clearStoredAdminSession();
         setSessionExpired(false);
         onSessionClearedRef.current?.();
         setAdminUser(null);
+        setPendingIntegrationRequestsCount(undefined);
       },
       async signOut() {
         const stored = readStoredAdminSessionForLogout();
@@ -148,19 +185,24 @@ export function AdminSessionProvider({
         setSessionExpired(false);
         onSessionClearedRef.current?.();
         setAdminUser(null);
+        setPendingIntegrationRequestsCount(undefined);
       },
     }),
-    [adminUser, isLoading, sessionExpired],
+    [adminUser, pendingIntegrationRequestsCount, isLoading, sessionExpired],
   );
 
   return createElement(AdminSessionContext.Provider, { value }, children);
 }
 
-export function useAdminSession(): Pick<AdminSessionContextValue, 'adminUser' | 'isLoading' | 'isAuthenticated' | 'sessionExpired'> {
+export function useAdminSession(): Pick<
+  AdminSessionContextValue,
+  'adminUser' | 'pendingIntegrationRequestsCount' | 'isLoading' | 'isAuthenticated' | 'sessionExpired'
+> {
   const session = useRequiredAdminSessionContext();
 
   return {
     adminUser: session.adminUser,
+    pendingIntegrationRequestsCount: session.pendingIntegrationRequestsCount,
     isLoading: session.isLoading,
     isAuthenticated: session.isAuthenticated,
     sessionExpired: session.sessionExpired,
@@ -182,7 +224,11 @@ export function AdminSessionGuard({ children }: PropsWithChildren) {
   const session = useAdminSession();
 
   if (session.isLoading) {
-    return null;
+    return createElement(
+      'div',
+      { className: 'flex h-full items-center justify-center bg-gray-50' },
+      createElement('p', { role: 'status', className: 'text-sm text-gray-400' }, 'Loading admin...'),
+    );
   }
 
   if (!session.isAuthenticated) {
@@ -211,7 +257,9 @@ function apiUrl(path: string): string {
   return new URL(path, baseUrl).toString();
 }
 
-async function fetchAdminUser(accessToken: string): Promise<AdminUser> {
+async function fetchAdminSession(
+  accessToken: string,
+): Promise<{ adminUser: AdminUser; pendingIntegrationRequestsCount?: number }> {
   const response = await fetch(apiUrl('/internal/admin/session'), {
     headers: {
       Accept: 'application/json',
@@ -223,10 +271,16 @@ async function fetchAdminUser(accessToken: string): Promise<AdminUser> {
     throw new Error('Admin session rejected.');
   }
 
-  const body = (await response.json()) as { adminUser?: AdminUser };
+  const body = (await response.json()) as {
+    adminUser?: AdminUser;
+    pendingIntegrationRequestsCount?: number;
+  };
   if (!body.adminUser?.email) {
     throw new Error('Admin session response was invalid.');
   }
 
-  return body.adminUser;
+  return {
+    adminUser: body.adminUser,
+    pendingIntegrationRequestsCount: body.pendingIntegrationRequestsCount,
+  };
 }

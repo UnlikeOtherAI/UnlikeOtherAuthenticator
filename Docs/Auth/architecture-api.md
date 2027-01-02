@@ -74,6 +74,7 @@ The tree below reflects the current `API/src` layout. It is a snapshot — when 
       pool-checkout-guard.ts — Flags global-client use inside a same-pool interactive transaction
       tenant-context.ts     — RLS tenant-context helpers
     /plugins
+      compression.plugin.ts    — Zero-dependency Brotli/Gzip response compression hook
       tenant-context.plugin.ts — Fastify plugin that wires per-request RLS tenant context
     /middleware
       access-status-enabled.ts      — Server-owned default-off gate before status-proof route work
@@ -248,6 +249,7 @@ The tree below reflects the current `API/src` layout. It is a snapshot — when 
       access-request.service.admin.ts       — Access-request admin operations
       access-request.service.auth.ts        — Access-request auth-flow integration
       access-request.service.base.ts        — Access-request service building blocks
+      access-token-fast-verify.service.ts   — Single-SQL fast path for access-token + superuser verification
       access-token.service.ts               — Access-token issuance and verification
       admin-auth-config.service.ts          — Admin auth config builder
       admin-superusers.service.ts           — Super-user management for the admin domain
@@ -350,6 +352,7 @@ The tree below reflects the current `API/src` layout. It is a snapshot — when 
       confidential-token-exchange.service.ts — Verify source assertions, re-resolve team identity, and issue resource tokens
       domain-email-config.service.ts        — Per-domain email config + SES wiring
       domain-role.service.ts                — Domain role lookups (superuser etc.)
+      domain-secret-verify.service.ts       — Single-SQL domain-hash lookup and per-request deduplication
       domain-secret.service.ts              — Domain shared-secret management
       domain-users.service.ts               — Domain users listing
       email-theme.service.ts                — Email template theming
@@ -370,6 +373,8 @@ The tree below reflects the current `API/src` layout. It is a snapshot — when 
       integration-request-notify.service.ts — Integration request notifications
       integration-request.service.ts        — Integration request orchestration
       integration-status-page.service.ts    — Integration status HTML page
+      internal-admin-list-fast.service.ts   — Single-SQL fast paths for admin users, domains, and teams
+      internal-admin-orgs-fast.service.ts   — Single-SQL fast paths for admin organisations and global search
       internal-admin.service.ts             — Shared logic for /internal/admin/* (orchestration entry point)
       internal-admin.service.apps.ts        — Admin app registration and app summary formatting
       internal-admin.service.base.ts        — Internal-admin service building blocks
@@ -380,7 +385,10 @@ The tree below reflects the current `API/src` layout. It is a snapshot — when 
       jwks-fetch.service.ts                 — JWKS fetch helper
       login-log.service.ts                  — Login log writes
       login-code.service.ts                 — Epoch-bound one-time email login-code issue and consumption
+      org-context-fast.service.ts           — Single-SQL fast path for user org/team context resolution
       org-context.service.ts                — Resolve user org context for JWT enrichment and /org/me
+      org-me-fast.query.ts                  — Single-SQL CTE query for GET /org/me authority and sidebar projection
+      org-me-fast.service.ts                — Single-SQL fast path for GET /org/me authority and sidebar read
       org-placement.service.ts              — Org placement decisions during onboarding
       organisation.service.base.ts          — Organisation service building blocks
       organisation.service.lifecycle.ts     — Org deactivation/reactivation with ordered membership locking
@@ -398,6 +406,7 @@ The tree below reflects the current `API/src` layout. It is a snapshot — when 
       retention-pruning.service.ts          — Retention pruning jobs
       root-page.service.ts                  — Root holding page rendering
       ses-admin.service.ts                  — AWS SES identity admin operations
+      session-assurance-fast.service.ts     — Single-SQL fast path for depth-0 session assurance verification
       signature-evidence.service.ts         — Canonical evidence manifests, dedicated RS256 signatures, and receipt orchestration
       signature-claim-intent.service.ts     — Durable exact-input reservation, evidence-ready recovery, and locked final persistence
       signature-admin-audit.service.ts      — Dual signature-specific and global Admin audit writes
@@ -414,6 +423,8 @@ The tree below reflects the current `API/src` layout. It is a snapshot — when 
       signature-signing.service.ts          — Capability-scoped orchestration with storage/PDF/crypto outside database transactions
       signature-access.service.ts           — Signer/domain status, subject receipts, and public integrity verification
       signature-storage.service.ts          — Private immutable signature-object storage adapters (filesystem/GCS)
+      team-directory-fast.service.ts        — Single-SQL fast paths for sidebar teams and pending invites
+      team-read-fast.service.ts             — Single-SQL RLS-scoped fast path for team detail reads
       team-invite.service.ts                — Team invite orchestration API
       team-invite.service.base.ts           — Team invite service building blocks
       team-invite.service.acceptance.ts     — Team invite acceptance flow
@@ -443,6 +454,7 @@ The tree below reflects the current `API/src` layout. It is a snapshot — when 
       user-team-requirement.service.ts      — Per-domain team-requirement enforcement
       team-scope.service.ts            — Ordered membership locks and exact ACTIVE-scope checks
       team-switch-token.service.ts     — Explicit exact-target refresh-family transition and token issue
+      tenant-effect-authority-fast.service.ts — Single-SQL read consolidation for tenant-effect authority checks
       /social
         apple.service.ts                    — Apple OAuth flow
         facebook.service.ts                 — Facebook OAuth flow

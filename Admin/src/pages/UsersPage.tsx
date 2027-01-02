@@ -15,18 +15,20 @@ import { MethodBadge, StatusBadge } from '../components/ui/Status';
 import { DataTable, PaginationFooter, Td, usePagination } from '../components/ui/Table';
 import { useDomainsQuery, useUsersQuery } from '../features/admin/admin-queries';
 import { UserAvatar } from '../features/admin/UserAvatar';
+import { useDebouncedValue } from '../utils/use-debounced-value';
 
 export function UsersPage() {
   const { data: domains = [] } = useDomainsQuery();
   const { recordState, openRecord } = useDirectoryNavigation('/users');
   const [searchQuery, setSearchQuery] = useDirectoryParam('q');
+  const debouncedSearch = useDebouncedValue(searchQuery, 200);
   const [selectedDomain, setSelectedDomain] = useDirectoryParam('domain', 'all');
   const [selectedStatus, setSelectedStatus] = useDirectoryParam('status', 'all');
   const deletionRequested = selectedStatus === 'deletion-requested';
   const statusFilter = deletionRequested ? undefined : selectedStatus;
   const { data: users = [], isLoading, isError, refetch } = useUsersQuery(
     deletionRequested,
-    searchQuery,
+    debouncedSearch,
     selectedDomain,
     statusFilter,
   );

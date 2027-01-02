@@ -10,6 +10,8 @@ import { buildPublicErrorBody } from '../utils/error-response.js';
 type RouteGroupId =
   | 'billing'
   | 'admin'
+  | 'admin-ui'
+  | 'auth-assets'
   | 'signatures'
   | 'scim'
   | 'machine'
@@ -54,15 +56,28 @@ const GROUP_SPECS: Record<RouteGroupId, RouteGroupSpec> = {
       const [
         { registerInternalAdminRoutes },
         { registerAdminEnterpriseRevocationRoutes },
-        { registerAdminUiRoutes },
       ] = await Promise.all([
         import('./internal/admin/index.js'),
         import('./internal/admin/enterprise-revocations.js'),
-        import('./admin-ui.js'),
       ]);
       registerInternalAdminRoutes(app);
       registerAdminEnterpriseRevocationRoutes(app);
+    },
+  },
+  'admin-ui': {
+    id: 'admin-ui',
+    features: { cookie: false },
+    register: async (app) => {
+      const { registerAdminUiRoutes } = await import('./admin-ui.js');
       registerAdminUiRoutes(app);
+    },
+  },
+  'auth-assets': {
+    id: 'auth-assets',
+    features: { cookie: false },
+    register: async (app) => {
+      const { registerAuthAssetRoutes } = await import('./auth/entrypoint.js');
+      registerAuthAssetRoutes(app);
     },
   },
   signatures: {
@@ -210,7 +225,7 @@ const GROUP_SPECS: Record<RouteGroupId, RouteGroupSpec> = {
         import('./auth/organisation-access.js'),
         import('./auth/enterprise-sso.js'),
       ]);
-      registerAuthRoutes(app, { includeWebsocket: false });
+      registerAuthRoutes(app, { includeWebsocket: false, includeAssets: false });
       registerOrganisationAccessRoutes(app);
       registerEnterpriseSsoRoutes(app);
     },
@@ -240,8 +255,10 @@ function extractPathname(rawUrl: string): string {
  * JWKS, config debug, WebSocket endpoints).
  */
 export function matchLazyRouteGroup(rawUrl: string): RouteGroupId | null {
-  const pathname = extractPathname(rawUrl);
+  return matchLazyRouteGroupPathname(extractPathname(rawUrl));
+}
 
+function matchLazyRouteGroupPathname(pathname: string): RouteGroupId | null {
   // Fast exit for main-app eager routes.
   if (
     pathname === '/' ||
@@ -263,13 +280,15 @@ export function matchLazyRouteGroup(rawUrl: string): RouteGroupId | null {
   if (pathname === '/schemas/machine-enrollment-v1.json') return 'machine';
   if (pathname.startsWith('/schemas/billing-')) return 'billing';
 
-  if (matchesSegment(pathname, '/auth') || matchesSegment(pathname, '/sso') || pathname.startsWith('/i/') || pathname.startsWith('/assets/')) {
+  if (pathname.startsWith('/assets/')) return 'auth-assets';
+  if (matchesSegment(pathname, '/auth') || matchesSegment(pathname, '/sso') || pathname.startsWith('/i/')) {
     return 'auth';
   }
   if (matchesSegment(pathname, '/org')) return 'org';
   if (matchesSegment(pathname, '/oauth') || matchesSegment(pathname, '/embedded')) return 'oauth';
   if (matchesSegment(pathname, '/billing')) return 'billing';
-  if (matchesSegment(pathname, '/internal/admin') || matchesSegment(pathname, '/admin')) return 'admin';
+  if (matchesSegment(pathname, '/internal/admin')) return 'admin';
+  if (matchesSegment(pathname, '/admin')) return 'admin-ui';
   if (matchesSegment(pathname, '/internal/org')) return 'internal-org';
   if (matchesSegment(pathname, '/domain')) return 'domain';
   if (matchesSegment(pathname, '/settings')) return 'settings';
@@ -339,13 +358,16 @@ export function registerLazyRouteGroups(
 
   parentApp.addHook('onRequest', (request, reply, done) => {
     const pathname = extractPathname(request.url);
-    const groupId = matchLazyRouteGroup(pathname);
+    const groupId = matchLazyRouteGroupPathname(pathname);
     if (!groupId) {
       done();
       return;
     }
-    // Preserve any route registered directly on the parent app (e.g. test probes).
-    if (parentApp.hasRoute({ method: request.method as HTTPMethods, url: pathname })) {
+    // Preserve any route registered directly on the parent app after createApp() (e.g. test probes).
+    if (
+      runtime.customRoutesAdded &&
+      parentApp.hasRoute({ method: request.method as HTTPMethods, url: pathname })
+    ) {
       done();
       return;
     }

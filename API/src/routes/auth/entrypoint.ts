@@ -1,6 +1,8 @@
 import type { FastifyInstance } from 'fastify';
 
+import { getEnv } from '../../config/env.js';
 import { AppError } from '../../utils/errors.js';
+import { sendCachedStaticAsset } from '../../utils/static-file.js';
 import { configVerifier } from '../../middleware/config-verifier.js';
 import {
   readAuthUiAsset,
@@ -79,7 +81,23 @@ function stripExternalOnlyParams(rawUrl: string): string {
   return rest ? `${rawUrl.slice(0, qIdx)}?${rest}` : rawUrl.slice(0, qIdx);
 }
 
-export function registerAuthEntrypointRoute(app: FastifyInstance): void {
+export function registerAuthAssetRoutes(app: FastifyInstance): void {
+  // Serve the built Auth app Vite content-hashed assets with immutable caching,
+  // strong ETag / 304 support, and in-memory pre-compressed Brotli/Gzip buffers.
+  app.get('/assets/*', async (request, reply) => {
+    const params = request.params as { '*': string };
+    const rel = params['*'] ?? '';
+    const asset = await readAuthUiAsset({
+      relativePath: pathJoin('assets', rel),
+    });
+    sendCachedStaticAsset(request, reply, asset, 'public, max-age=31536000, immutable');
+  });
+}
+
+export function registerAuthEntrypointRoute(
+  app: FastifyInstance,
+  options?: { includeAssets?: boolean },
+): void {
   // OAuth popup entrypoint. This must start by fetching the config JWT from a URL supplied by the client.
   app.get(
     '/auth',
@@ -116,32 +134,30 @@ export function registerAuthEntrypointRoute(app: FastifyInstance): void {
         requestUrl,
         cspNonce: reply.cspNonce?.script,
       });
-      if (request.method !== 'HEAD' && isFlowStartQuery(request.query)) {
+      const rawQuery = request.query as Record<string, unknown> | undefined;
+      if (rawQuery?.flow === 'signatures' || typeof rawQuery?.signing_token === 'string') {
+        reply.header('Referrer-Policy', 'no-referrer');
+      }
+      const shouldRecordFunnel = request.method !== 'HEAD' && isFlowStartQuery(request.query);
+      if (shouldRecordFunnel && getEnv().NODE_ENV === 'test') {
         await recordAuthFunnelStep(
           { domain: request.config.domain, step: 'flow_started', outcome: 'shown' },
           { prisma: request.adminDb },
         );
       }
-      const rawQuery = request.query as Record<string, unknown> | undefined;
-      if (rawQuery?.flow === 'signatures' || typeof rawQuery?.signing_token === 'string') {
-        reply.header('Referrer-Policy', 'no-referrer');
-      }
       sendAuthHtml(reply, html);
+      if (shouldRecordFunnel && getEnv().NODE_ENV !== 'test') {
+        void recordAuthFunnelStep(
+          { domain: request.config.domain, step: 'flow_started', outcome: 'shown' },
+          { prisma: request.adminDb },
+        ).catch(() => {});
+      }
     },
   );
 
-  // Serve the built Auth app assets needed by `Auth/dist/index.html`.
-  //
-  // Note: we intentionally avoid adding extra Fastify plugins for this simple static
-  // use-case; later tasks can replace this with a more complete static/SSR solution.
-  app.get('/assets/*', async (request, reply) => {
-    const params = request.params as { '*': string };
-    const rel = params['*'] ?? '';
-    const { body, contentType } = await readAuthUiAsset({
-      relativePath: pathJoin('assets', rel),
-    });
-    reply.type(contentType).status(200).send(body);
-  });
+  if (options?.includeAssets !== false) {
+    registerAuthAssetRoutes(app);
+  }
 }
 
 function pathJoin(prefix: string, rest: string): string {

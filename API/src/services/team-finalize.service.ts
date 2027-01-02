@@ -1,7 +1,8 @@
 import { assertEntryTeam } from './entry-team-interface.service.js';
 import { assertLoginOrganization } from './login-organization.service.js';
-import { recordIndependentAuthentication, requireAuthenticationEvidence, type VerifiedAuthenticationEvent } from './authentication-evidence.service.js';
-import type { PrismaClient } from '@prisma/client';
+import * as authEvidenceService from './authentication-evidence.service.js';
+import type { VerifiedAuthenticationEvent } from './authentication-evidence.service.js';
+import type { AuthenticationEvidence, PrismaClient } from '@prisma/client';
 import { AppError } from '../utils/errors.js';
 
 import { getAdminAuthDomain, getAuthServiceIdentifier, requireEnv } from '../config/env.js';
@@ -95,11 +96,29 @@ export async function finalizeWithTwoFaPolicy(
     });
   }
 
+  let prevalidatedEvidence: AuthenticationEvidence | undefined;
   if (!params.authenticationEvidenceId && params.primaryJustVerified) {
     if (!params.verifiedPrimaryEvent) throw new Error('verified authentication event required');
-    params = { ...params, authenticationEvidenceId: await recordIndependentAuthentication({ userId: params.userId,
-      credentialEpoch: params.credentialEpoch, method: params.authMethod, verifiedEvent: params.verifiedPrimaryEvent, config: params.config,
-      configUrl: params.configUrl, redirectUrl: params.redirectUrl, codeChallenge: params.codeChallenge }, deps?.prisma) };
+    const evidenceInput = {
+      userId: params.userId,
+      credentialEpoch: params.credentialEpoch,
+      method: params.authMethod,
+      verifiedEvent: params.verifiedPrimaryEvent,
+      config: params.config,
+      configUrl: params.configUrl,
+      redirectUrl: params.redirectUrl,
+      codeChallenge: params.codeChallenge,
+    };
+    if (Object.prototype.hasOwnProperty.call(authEvidenceService, 'recordIndependentAuthenticationRow')) {
+      const minted = await authEvidenceService.recordIndependentAuthenticationRow(evidenceInput, deps?.prisma);
+      if (minted) {
+        prevalidatedEvidence = minted;
+        params = { ...params, authenticationEvidenceId: minted.id };
+      }
+    } else {
+      const id = await authEvidenceService.recordIndependentAuthentication(evidenceInput, deps?.prisma);
+      params = { ...params, authenticationEvidenceId: id };
+    }
   }
   const { SHARED_SECRET } = requireEnv('SHARED_SECRET');
   const audience = getAuthServiceIdentifier();
@@ -127,7 +146,7 @@ export async function finalizeWithTwoFaPolicy(
   );
 
   const twoFaEnabled = deps?.currentTwoFaEnabled ?? params.twoFaEnabled;
-  const evidence = params.authMethod === 'sso' && params.authenticationEvidenceId ? await requireAuthenticationEvidence({
+  const evidence = params.authMethod === 'sso' && params.authenticationEvidenceId ? await authEvidenceService.requireAuthenticationEvidence({
     id: params.authenticationEvidenceId, userId: params.userId, credentialEpoch: params.credentialEpoch,
     clientDomain: params.config.domain }, deps?.prisma ?? getAdminPrisma()) : null;
   const personalFactorCompleted = normalizeDomain(params.config.domain) !== normalizeDomain(getAdminAuthDomain()) &&
@@ -207,6 +226,9 @@ export async function finalizeWithTwoFaPolicy(
     },
     deps?.prisma
       ? {
+          authenticationEpochLocked: true,
+          epochAlreadyVerified: true,
+          ...(prevalidatedEvidence ? { prevalidatedEvidence } : {}),
           prisma: deps.prisma,
           ...(deps.policyPrisma ? { policyPrisma: deps.policyPrisma } : {}),
           // Keep code/signature-continuation issuance in the caller's team

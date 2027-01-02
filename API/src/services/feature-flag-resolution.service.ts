@@ -52,36 +52,37 @@ async function resolveRoleName(
   subject: Required<Pick<FeatureFlagSubject, 'userId'>> & Pick<FeatureFlagSubject, 'teamId'>,
   prisma: FlagPrisma,
 ): Promise<{ authorized: boolean; roleName: string | null }> {
-  const orgMembership = await prisma.orgMember.findUnique({
-    where: {
-      orgId_userId: {
-        orgId: app.orgId,
-        userId: subject.userId,
+  const [orgMembership, memberships] = await Promise.all([
+    prisma.orgMember.findUnique({
+      where: {
+        orgId_userId: {
+          orgId: app.orgId,
+          userId: subject.userId,
+        },
       },
-    },
-    select: { role: true, status: true },
-  });
+      select: { role: true, status: true },
+    }),
+    prisma.teamMember.findMany({
+      where: {
+        userId: subject.userId,
+        status: MembershipStatus.ACTIVE,
+        team: {
+          orgId: app.orgId,
+          lifecycleStatus: 'ACTIVE',
+          org: { lifecycleStatus: 'ACTIVE' },
+          ...(subject.teamId ? { id: subject.teamId } : {}),
+        },
+      },
+      select: {
+        teamId: true,
+        teamRole: true,
+        createdAt: true,
+      },
+    }),
+  ]);
   if (orgMembership?.status !== MembershipStatus.ACTIVE) {
     return { authorized: false, roleName: null };
   }
-
-  const memberships = await prisma.teamMember.findMany({
-    where: {
-      userId: subject.userId,
-      status: MembershipStatus.ACTIVE,
-      team: {
-        orgId: app.orgId,
-        lifecycleStatus: 'ACTIVE',
-        org: { lifecycleStatus: 'ACTIVE' },
-        ...(subject.teamId ? { id: subject.teamId } : {}),
-      },
-    },
-    select: {
-      teamId: true,
-      teamRole: true,
-      createdAt: true,
-    },
-  });
   if (subject.teamId && memberships.length !== 1) {
     return { authorized: false, roleName: null };
   }
@@ -124,31 +125,37 @@ export async function resolveAppFeatureFlags(
     if (error instanceof AppError && error.message === 'ACCESS_DENIED') return {};
     throw error;
   }
+  const [definitions, roleContext, overrides] = await Promise.all([
+    deps.prisma.featureFlagDefinition.findMany({
+      where: { appId: app.id },
+      orderBy: { createdAt: 'asc' },
+      select: { key: true, defaultState: true },
+    }),
+    subject.userId
+      ? resolveRoleName(app, { userId: subject.userId, teamId: subject.teamId }, deps.prisma)
+      : Promise.resolve(null),
+    subject.userId
+      ? deps.prisma.featureFlagUserOverride.findMany({
+          where: { appId: app.id, userId: subject.userId },
+          select: { flagKey: true, value: true },
+        })
+      : Promise.resolve([]),
+  ]);
 
-  const definitions = await deps.prisma.featureFlagDefinition.findMany({
-    where: { appId: app.id },
-    orderBy: { createdAt: 'asc' },
-    select: { key: true, defaultState: true },
-  });
   const flags = Object.fromEntries(
     definitions.map((definition) => [definition.key, definition.defaultState]),
   );
   if (!subject.userId || definitions.length === 0) return flags;
 
-  const context = await resolveRoleName(
-    app,
-    { userId: subject.userId, teamId: subject.teamId },
-    deps.prisma,
-  );
-  if (!context.authorized) {
+  if (!roleContext?.authorized) {
     return options.unauthorizedSubject === 'defaults' ? flags : {};
   }
 
-  if (app.roleFlagMatrixEnabled && context.roleName) {
+  if (app.roleFlagMatrixEnabled && roleContext.roleName) {
     const roleValues = await deps.prisma.featureFlagRoleValue.findMany({
       where: {
         appId: app.id,
-        roleName: context.roleName,
+        roleName: roleContext.roleName,
         flagKey: { in: definitions.map((definition) => definition.key) },
       },
       select: { flagKey: true, value: true },
@@ -158,16 +165,10 @@ export async function resolveAppFeatureFlags(
     }
   }
 
-  const overrides = await deps.prisma.featureFlagUserOverride.findMany({
-    where: {
-      appId: app.id,
-      userId: subject.userId,
-      flagKey: { in: definitions.map((definition) => definition.key) },
-    },
-    select: { flagKey: true, value: true },
-  });
   for (const override of overrides) {
-    flags[override.flagKey] = override.value;
+    if (Object.hasOwn(flags, override.flagKey)) {
+      flags[override.flagKey] = override.value;
+    }
   }
   return flags;
 }

@@ -58,9 +58,19 @@ function assertAdminConfigPolicy(config: ClientConfig): void {
   assertAdminAuthMethods(config);
 }
 
+let cachedAdminConfigKey = '';
+let cachedAdminConfigJwt = '';
+
 export function readAdminConfigJwt(): string {
   const { ADMIN_CONFIG_JWT } = requireEnv('ADMIN_CONFIG_JWT');
+  const env = getEnv();
+  const key = `${ADMIN_CONFIG_JWT}\0${env.PUBLIC_BASE_URL ?? ''}\0${env.HOST}\0${env.PORT}\0${env.ADMIN_AUTH_DOMAIN ?? ''}`;
+  if (key === cachedAdminConfigKey && cachedAdminConfigJwt) {
+    return cachedAdminConfigJwt;
+  }
   const config = validateConfigFields(decodeJwt(ADMIN_CONFIG_JWT));
   assertAdminConfigPolicy(config);
+  cachedAdminConfigKey = key;
+  cachedAdminConfigJwt = ADMIN_CONFIG_JWT;
   return ADMIN_CONFIG_JWT;
 }

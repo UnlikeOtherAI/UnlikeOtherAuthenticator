@@ -32,6 +32,8 @@ type LoginDeps = {
   prisma?: LoginPrisma;
   verifyPassword?: typeof verifyPassword;
   buildUserIdentity?: typeof buildUserIdentity;
+  /** Run Argon2 verification outside a transaction; caller must re-check hash under epoch lock. */
+  preVerifyOnly?: boolean;
 };
 
 export async function loginWithEmailPassword(
@@ -42,7 +44,7 @@ export async function loginWithEmailPassword(
     adminIdentity?: { id: string; userKey: string };
   },
   deps?: LoginDeps,
-): Promise<{ userId: string; twoFaEnabled: boolean; credentialEpoch: number }> {
+): Promise<{ userId: string; twoFaEnabled: boolean; credentialEpoch: number; verifiedPasswordHash?: string | null }> {
   const env = deps?.env ?? getEnv();
 
   if (!env.DATABASE_URL) {
@@ -76,6 +78,16 @@ export async function loginWithEmailPassword(
   if (!ok || !user || user.lifecycleStatus !== 'ACTIVE') {
     // Brief 22.11 + 11: never reveal whether email exists, password was wrong, etc.
     throw new AppError('UNAUTHORIZED', 401, 'AUTHENTICATION_FAILED');
+  }
+
+  if (deps?.preVerifyOnly) {
+    if (!isActiveUser(user)) throw new AppError('FORBIDDEN', 403, 'ACCOUNT_EXPIRED');
+    return {
+      userId: user.id,
+      twoFaEnabled: user.twoFaEnabled,
+      credentialEpoch: user.tokenVersion,
+      verifiedPasswordHash: user.passwordHash,
+    };
   }
 
   // Password verification discovers the stable lock identity. Re-read and, if

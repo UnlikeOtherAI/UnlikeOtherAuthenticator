@@ -42,11 +42,13 @@ export function registerMemberInvitationRoutes(app: FastifyInstance): void {
       const config = requireVerifiedConfig(request);
 
       setTenantContextFromRequest(request, { orgId, userId: tenantUserId(request) });
-      const result = await request.withTenantTx((tx) =>
-        listInvitationTargets(
-          { orgId, domain, ...orgCaller(request), config, limit, cursor, direction },
-          { prisma: asPrismaClient(tx) },
-        ),
+      const result = await request.withTenantTx(
+        (tx) =>
+          listInvitationTargets(
+            { orgId, domain, ...orgCaller(request), config, limit, cursor, direction },
+            { prisma: asPrismaClient(tx) },
+          ),
+        { userEpochLock: 'shared' },
       );
 
       reply.status(200).send(result);
@@ -70,11 +72,13 @@ export function registerMemberInvitationRoutes(app: FastifyInstance): void {
       const config = requireVerifiedConfig(request);
 
       setTenantContextFromRequest(request, { orgId, userId: tenantUserId(request) });
-      const result = await request.withTenantTx((tx) =>
-        listPendingInvitations(
-          { orgId, domain, ...orgCaller(request), config, limit, cursor, direction },
-          { prisma: asPrismaClient(tx) },
-        ),
+      const result = await request.withTenantTx(
+        (tx) =>
+          listPendingInvitations(
+            { orgId, domain, ...orgCaller(request), config, limit, cursor, direction },
+            { prisma: asPrismaClient(tx) },
+          ),
+        { userEpochLock: 'shared' },
       );
 
       reply.status(200).send(result);

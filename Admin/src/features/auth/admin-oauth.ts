@@ -14,6 +14,13 @@ type AdminTokenResponse = {
   access_token: string;
   expires_in: number;
   token_type: 'Bearer';
+  admin_user?: {
+    id?: string;
+    email: string;
+    domain?: string;
+    role?: 'superuser';
+  };
+  pending_integration_requests_count?: number;
 };
 
 function apiOrigin(): string {

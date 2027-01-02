@@ -17,6 +17,7 @@ import { verifyUserAccessTokenRs256 } from './user-access-token-key.service.js';
 import { isActiveUser, assertEntityAccess } from './entity-lifecycle.service.js';
 import { type AccountRequirement } from './session-assurance.service.js';
 import { authorizeCredentialSurface } from './credential-route-registry.service.js';
+import { tryFastVerifyAccessToken } from './access-token-fast-verify.service.js';
 
 // Both are accepted for the whole transition, and neither can stand in for the
 // other: the branch is chosen by the protected header and each branch pins its
@@ -148,7 +149,16 @@ async function verifySignature(
 
 export async function verifyAccessToken(
   token: string,
-  deps?: { sharedSecret?: string; issuer?: string; prisma?: AccessTokenPrisma; requirement?: AccountRequirement; allowRs256?: boolean },
+  deps?: {
+    sharedSecret?: string;
+    issuer?: string;
+    prisma?: AccessTokenPrisma;
+    requirement?: AccountRequirement;
+    allowRs256?: boolean;
+    requireAdminDomain?: string;
+    includePendingIntegrationCount?: boolean;
+    onFastAdminLookup?: (result: { adminDomainRole: string | null; pendingIntegrationRequestsCount?: number }) => void;
+  },
 ): Promise<AccessTokenClaims> {
   const { SHARED_SECRET } = requireEnv('SHARED_SECRET');
 
@@ -181,32 +191,62 @@ export async function verifyAccessToken(
   // as 5xx so clients do not erase otherwise-valid sessions during outages.
   const artifact = credentialArtifactSource(parsed, 'session');
   const credentialEpoch = parsed.tv ?? 0;
-  if (prisma) {
-    const current = await prisma.user.findUnique({
-      where: { lifecycleStatus: 'ACTIVE', id: userId },
-      select: { tokenVersion: true, lifecycleStatus: true, accountExpiresAt: true },
+  const hasDatabase = Boolean(getEnv().DATABASE_URL);
+  const orgId = parsed.active?.orgId ?? parsed.org?.org_id;
+  const teamId = parsed.active?.teamId;
+  const requiresGlobal = (deps?.requirement ?? 'global_account_control') === 'global_account_control' || !orgId;
+
+  let fastHandled = false;
+  if (prisma && hasDatabase) {
+    const fast = await tryFastVerifyAccessToken(prisma as Partial<PrismaClient>, {
+      userId,
+      clientDomain: parsed.domain,
+      credentialEpoch,
+      artifact,
+      orgId,
+      teamId,
+      assuranceId: parsed.assurance_id,
+      requiresGlobal,
+      requireAdminDomain: deps?.requireAdminDomain,
+      includePendingIntegrationCount: deps?.includePendingIntegrationCount,
     });
-    if (!current || !isActiveUser(current) || current.tokenVersion !== credentialEpoch) {
-      throw new AppError('UNAUTHORIZED', 401, 'INVALID_ACCESS_TOKEN');
+    if (fast.handled) {
+      fastHandled = true;
+      if (deps?.onFastAdminLookup && deps.requireAdminDomain !== undefined) {
+        deps.onFastAdminLookup({
+          adminDomainRole: fast.adminDomainRole ?? null,
+          pendingIntegrationRequestsCount: fast.pendingIntegrationRequestsCount,
+        });
+      }
     }
-    const scope = parsed.active ?? (parsed.org ? { orgId: parsed.org.org_id } : undefined);
-    if (scope) {
-      if (!prisma.organisation || ('teamId' in scope && scope.teamId && !prisma.team)) throw new AppError('INTERNAL', 500, 'LIFECYCLE_STORE_REQUIRED');
-      await assertEntityAccess(scope, prisma as Pick<PrismaClient, 'user' | 'organisation' | 'team'>);
-    }
-  } else if (parsed.tv === undefined) {
-    // Missing-tv compatibility is never an offline signature-only bypass.
-    throw new AppError('UNAUTHORIZED', 401, 'INVALID_ACCESS_TOKEN');
   }
 
-  if (getEnv().DATABASE_URL) {
-    const orgId = parsed.active?.orgId ?? parsed.org?.org_id;
-    const requiresGlobal = (deps?.requirement ?? 'global_account_control') === 'global_account_control' || !orgId;
-    await authorizeCredentialSurface(requiresGlobal ? 'configured_access' : 'organisation_access', { assuranceId: parsed.assurance_id, userId,
-      clientDomain: parsed.domain, credentialEpoch, artifact, method: artifact.method, orgId: parsed.active?.orgId ?? parsed.org?.org_id,
-      teamId: parsed.active?.teamId }, prisma as PrismaClient);
-  } else if (parsed.assurance_id) {
-    throw new AppError('SERVICE_UNAVAILABLE', 503, 'ASSURANCE_STORE_REQUIRED');
+  if (!fastHandled) {
+    if (prisma) {
+      const current = await prisma.user.findUnique({
+        where: { lifecycleStatus: 'ACTIVE', id: userId },
+        select: { tokenVersion: true, lifecycleStatus: true, accountExpiresAt: true },
+      });
+      if (!current || !isActiveUser(current) || current.tokenVersion !== credentialEpoch) {
+        throw new AppError('UNAUTHORIZED', 401, 'INVALID_ACCESS_TOKEN');
+      }
+      const scope = parsed.active ?? (parsed.org ? { orgId: parsed.org.org_id } : undefined);
+      if (scope) {
+        if (!prisma.organisation || ('teamId' in scope && scope.teamId && !prisma.team)) throw new AppError('INTERNAL', 500, 'LIFECYCLE_STORE_REQUIRED');
+        await assertEntityAccess(scope, prisma as Pick<PrismaClient, 'user' | 'organisation' | 'team'>);
+      }
+    } else if (parsed.tv === undefined) {
+      // Missing-tv compatibility is never an offline signature-only bypass.
+      throw new AppError('UNAUTHORIZED', 401, 'INVALID_ACCESS_TOKEN');
+    }
+
+    if (hasDatabase) {
+      await authorizeCredentialSurface(requiresGlobal ? 'configured_access' : 'organisation_access', { assuranceId: parsed.assurance_id, userId,
+        clientDomain: parsed.domain, credentialEpoch, artifact, method: artifact.method, orgId,
+        teamId }, prisma as PrismaClient);
+    } else if (parsed.assurance_id) {
+      throw new AppError('SERVICE_UNAVAILABLE', 503, 'ASSURANCE_STORE_REQUIRED');
+    }
   }
 
   return {

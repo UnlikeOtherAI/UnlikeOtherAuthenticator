@@ -280,8 +280,8 @@ describe('GET /auth', () => {
     await app.ready();
 
     const html = await readAuthDistIndexHtml();
-    const jsPath = extractFirstMatch(/src="(\/assets\/[^"]+)"/, html);
-    const cssPath = extractFirstMatch(/href="(\/assets\/[^"]+)"/, html);
+    const jsPath = extractFirstMatch(/src="(\/assets\/[^"]+\.js)"/, html);
+    const cssPath = extractFirstMatch(/href="(\/assets\/[^"]+\.css)"/, html);
 
     const jsRes = await app.inject({ method: 'GET', url: jsPath });
     expect(jsRes.statusCode).toBe(200);

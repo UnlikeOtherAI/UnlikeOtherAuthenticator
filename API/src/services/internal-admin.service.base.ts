@@ -1,4 +1,4 @@
-import type { Prisma } from '@prisma/client';
+import { Prisma, type PrismaClient } from '@prisma/client';
 
 import { getAdminAuthDomain, getEnv } from '../config/env.js';
 import { getAdminPrisma } from '../db/prisma.js';
@@ -23,9 +23,33 @@ export const SECRET_OLD_MS = 90 * 24 * 60 * 60 * 1000;
 export const adminOrganisationArgs = {
   include: {
     owner: { select: { id: true, name: true, email: true } },
-    teams: { include: { members: { include: { user: true } }, _count: { select: { members: true } } } },
-    members: { include: { user: true } },
-    invites: { include: { team: true } },
+    teams: {
+      include: {
+        members: { select: { userId: true, teamRole: true } },
+        _count: { select: { members: true } },
+      },
+    },
+    members: {
+      include: {
+        user: { select: { id: true, name: true, email: true, twoFaEnabled: true } },
+      },
+    },
+    invites: {
+      select: {
+        id: true,
+        email: true,
+        teamRole: true,
+        orgRole: true,
+        teamId: true,
+        approvalStatus: true,
+        acceptedAt: true,
+        declinedAt: true,
+        revokedAt: true,
+        revokedReason: true,
+        expiresAt: true,
+        createdAt: true,
+      },
+    },
   },
 } satisfies Prisma.OrganisationDefaultArgs;
 
@@ -95,6 +119,55 @@ export function latestLogsByUser(logs: AdminLoginLogRow[]): Map<string, AdminLog
   return latestByUser;
 }
 
+/**
+ * Fetch exactly one latest login row per user via PostgreSQL `CROSS JOIN LATERAL`
+ * index-only skip scan backed by `login_logs_user_created_desc_idx`.
+ * Falls back to Prisma `findMany` on mock clients.
+ */
+export async function fetchLatestLoginsByUser(
+  prisma: PrismaClient,
+  userIds: string[],
+): Promise<Map<string, AdminLoginLogRow>> {
+  if (userIds.length === 0) return new Map();
+  if (typeof prisma.$queryRaw === 'function' && !('mock' in prisma.$queryRaw)) {
+    const rows = await prisma.$queryRaw<
+      Array<{ _fp?: number; user_id: string; auth_method: string; created_at: Date }>
+    >(Prisma.sql`
+      SELECT
+        1 AS _fp,
+        l."user_id",
+        l."auth_method",
+        l."created_at"
+      FROM unnest(${userIds}::text[]) AS u(uid)
+      CROSS JOIN LATERAL (
+        SELECT ll."user_id", ll."auth_method", ll."created_at"
+        FROM "login_logs" ll
+        WHERE ll."user_id" = u.uid
+        ORDER BY ll."created_at" DESC
+        LIMIT 1
+      ) l
+    `);
+    if (Array.isArray(rows) && (rows.length === 0 || rows[0]?._fp === 1)) {
+      const map = new Map<string, AdminLoginLogRow>();
+      for (const row of rows) {
+        map.set(row.user_id, {
+          userId: row.user_id,
+          authMethod: row.auth_method,
+          createdAt: row.created_at instanceof Date ? row.created_at : new Date(row.created_at),
+        });
+      }
+      return map;
+    }
+  }
+  const fallback = await prisma.loginLog.findMany({
+    where: { userId: { in: userIds } },
+    orderBy: { createdAt: 'desc' },
+    take: Math.max(userIds.length * 5, DEFAULT_LIST_LIMIT),
+    select: { userId: true, authMethod: true, createdAt: true },
+  });
+  return latestLogsByUser(fallback);
+}
+
 export type AdminDomainSummary = {
   domain: string;
   label: string;
@@ -136,23 +209,35 @@ export function formatAdminOrganisation(
     avatarImageUrl: adminTeamAvatarImageUrl({ baseUrl, teamId: team.id }),
   }));
 
+  const teamNameById = new Map<string, string>();
+  const teamsByUserId = new Map<string, { teams: string[]; teamRoles: Record<string, string> }>();
+  for (const team of org.teams) {
+    teamNameById.set(team.id, team.name);
+    for (const item of team.members) {
+      let bucket = teamsByUserId.get(item.userId);
+      if (!bucket) {
+        bucket = { teams: [], teamRoles: {} };
+        teamsByUserId.set(item.userId, bucket);
+      }
+      if (!(team.name in bucket.teamRoles)) {
+        bucket.teams.push(team.name);
+      }
+      bucket.teamRoles[team.name] = item.teamRole;
+    }
+  }
+
+  const now = new Date();
   const members = org.members.map((member) => {
     const latestLog = latestByUser.get(member.userId);
-    const teamRows = org.teams.filter((team) => team.members.some((item) => item.userId === member.userId));
+    const membershipInfo = teamsByUserId.get(member.userId);
     return {
       id: member.user.id,
       name: member.user.name ?? member.user.email,
       email: member.user.email,
       avatarImageUrl: adminAvatarImageUrl({ baseUrl, userId: member.user.id }),
       role: member.role,
-      teams: teamRows.map((team) => team.name),
-      teamRoles: Object.fromEntries(
-        teamRows.flatMap((team) =>
-          team.members
-            .filter((item) => item.userId === member.userId)
-            .map((item) => [team.name, item.teamRole]),
-        ),
-      ),
+      teams: membershipInfo ? membershipInfo.teams : [],
+      teamRoles: membershipInfo ? membershipInfo.teamRoles : {},
       twofa: member.user.twoFaEnabled,
       lastLogin: latestLog ? displayTimestamp(latestLog.createdAt) : 'Never',
       status: member.status.toLowerCase(),
@@ -186,11 +271,14 @@ export function formatAdminOrganisation(
       email: invite.email,
       role: invite.teamRole,
       orgRole: invite.orgRole ?? 'member',
-      targetTeam: invite.team.name,
+      targetTeam:
+        (invite as { team?: { name?: string } }).team?.name ??
+        teamNameById.get(invite.teamId) ??
+        '',
       targetTeamId: invite.teamId,
       approvalStatus: invite.approvalStatus.toLowerCase(),
       method: 'ANY',
-      status: deriveInviteStatus(invite, new Date()),
+      status: deriveInviteStatus(invite, now),
       created: displayDate(invite.createdAt),
     })),
   };
@@ -276,6 +364,27 @@ export async function getAdminStats() {
   const prisma = getAdminPrisma();
   const today = new Date();
   today.setUTCHours(0, 0, 0, 0);
+
+  if (typeof prisma.$queryRaw === 'function') {
+    const rows = await prisma.$queryRaw<
+      Array<{ _fp?: number; users: number; orgs: number; domains: number; logins_today: number }>
+    >(Prisma.sql`
+      SELECT
+        1 AS _fp,
+        (SELECT COUNT(*)::int FROM "users") AS users,
+        (SELECT COUNT(*)::int FROM "organisations") AS orgs,
+        (SELECT COUNT(*)::int FROM "client_domains" WHERE "status" = 'active') AS domains,
+        (SELECT COUNT(*)::int FROM "login_logs" WHERE "created_at" >= ${today}) AS logins_today
+    `);
+    if (rows[0]?._fp === 1) {
+      return {
+        users: Number(rows[0].users),
+        domains: Number(rows[0].domains),
+        orgs: Number(rows[0].orgs),
+        loginsToday: Number(rows[0].logins_today),
+      };
+    }
+  }
 
   const [users, orgs, domains, loginsToday] = await Promise.all([
     prisma.user.count(),

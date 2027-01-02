@@ -52,7 +52,7 @@ export const internalAdminEndpoints: EndpointSchema[] = [
       code_verifier: 'string (optional; required when the authorization code used PKCE)',
     },
     query: { config_url: 'string (required)' },
-    response: { 200: '{ access_token, expires_in, token_type }; HttpOnly SameSite=Strict exact-bearer private session cookie' },
+    response: { 200: '{ access_token, expires_in, token_type, admin_user?, pending_integration_requests_count? }; HttpOnly SameSite=Strict exact-bearer private session cookie' },
     notes: 'Two-factor is off for the Admin domain: code issuance needs no TOTP enrollment or code, and the returned access token carries twofa=false. Token exchange and every protected Admin route require an Admin-domain SUPERUSER role.',
   },
   {
@@ -61,7 +61,7 @@ export const internalAdminEndpoints: EndpointSchema[] = [
     description: 'Validate the current admin session access token',
     auth: adminAuth,
     response: {
-      200: '{ ok: true, adminUser: { id, email, domain, role, avatarImageUrl } }',
+      200: '{ ok: true, adminUser: { id, email, domain, role, avatarImageUrl }, pendingIntegrationRequestsCount? }',
       '401/403': authFailures,
     },
     notes: IDENTITY_AVATAR_URL_NOTE,
@@ -71,7 +71,7 @@ export const internalAdminEndpoints: EndpointSchema[] = [
     path: '/internal/admin/dashboard',
     description: 'Admin dashboard aggregate data',
     auth: adminAuth,
-    response: { 200: '{ stats, domains, organisations, users, logs, handshakeErrors, bans, apps }', '401/403': authFailures },
+    response: { 200: '{ stats, domains, organisations, users, logs, handshakeErrors, bans, apps, pendingIntegrationRequestsCount? }', '401/403': authFailures },
   },
   {
     method: 'GET',

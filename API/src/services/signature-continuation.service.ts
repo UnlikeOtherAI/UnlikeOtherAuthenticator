@@ -5,7 +5,7 @@ import { buildMcpClientConfig } from './oauth/config.service.js';
 import { getOAuthClient } from './oauth/client.service.js';
 import { randomBytes } from 'node:crypto';
 
-import type { Prisma, PrismaClient } from '@prisma/client';
+import type { AuthenticationEvidence, Prisma, PrismaClient } from '@prisma/client';
 
 import { getEnv, getPublicBaseUrl, requireEnv, type Env } from '../config/env.js';
 import { getAdminPrisma } from '../db/prisma.js';
@@ -17,7 +17,8 @@ import { lockAuthorizationOriginForDecision } from './authorization-origin-lock.
 import { issueOAuthCode, type IssueOAuthCodeInput } from './oauth/oauth-code.service.js';
 import { assertNotBannedAtLogin } from './ban-policy.service.js';
 import { assertEmailDomainAllowedForLogin } from './login-domain-policy.service.js';
-import { evaluateSignaturePolicy } from './signature-policy.service.js';
+import * as signaturePolicyService from './signature-policy.service.js';
+import { lockSignaturePolicyForDecision } from './signature-policy-lock.service.js';
 import { hashSigningContinuationToken, lockAndRequireSigningContinuationForDecision, type SigningContinuationCapabilityDeps } from './signing-continuation-capability.service.js';
 export { hashSigningContinuationToken, lockAndRequireSigningContinuationForDecision, recordSigningContinuationFailure, requireActiveSigningContinuation, withEpochValidSigningContinuationRead } from './signing-continuation-capability.service.js';
 
@@ -27,6 +28,8 @@ type PublicCodeIssuer = typeof issueOAuthCode;
 export type SignatureContinuationDeps = SigningContinuationCapabilityDeps & {
   issueConfigCode?: ConfigCodeIssuer;
   issuePublicCode?: PublicCodeIssuer;
+  locksAlreadyHeld?: boolean;
+  prevalidatedEvidence?: AuthenticationEvidence;
 };
 
 export type SignatureGateOutcome =
@@ -208,43 +211,25 @@ export async function finalizeConfigAuthorizationWithSignatures(
   const prisma = continuationPrisma(deps);
   return runInTransaction(prisma, async (tx) => {
     await lockAuthorizationOriginForDecision(
-      {
-        userId: input.userId,
-        domain,
-        credentialEpoch: input.credentialEpoch,
-        profile: 'CONFIG_JWT',
-        orgId: input.orgId,
-        teamId: input.teamId,
-      },
-      {
-        prisma: tx,
-        afterAuthenticationEpochLock: deps?.afterAuthenticationEpochLock,
-        crossProductPrisma: deps?.teamPrisma ?? tx,
-        policyPrisma: deps?.teamPrisma ?? tx,
-      },
+      { userId: input.userId, domain, credentialEpoch: input.credentialEpoch, profile: 'CONFIG_JWT', orgId: input.orgId, teamId: input.teamId },
+      { prisma: tx, afterAuthenticationEpochLock: deps?.afterAuthenticationEpochLock, crossProductPrisma: deps?.teamPrisma ?? tx, policyPrisma: deps?.teamPrisma ?? tx, locksAlreadyHeld: deps?.locksAlreadyHeld, skipSignatureLock: true },
     );
-    const policy = await evaluateSignaturePolicy(
-      { domain, userId: input.userId, now: currentTime(deps) },
-      { prisma: tx },
-    );
+    const policy =
+      Object.prototype.hasOwnProperty.call(signaturePolicyService, 'lockAndEvaluateSignaturePolicy')
+        ? await signaturePolicyService.lockAndEvaluateSignaturePolicy(
+            { domain, userId: input.userId, now: currentTime(deps) },
+            { prisma: tx },
+          )
+        : (await lockSignaturePolicyForDecision(tx, domain),
+          await signaturePolicyService.evaluateSignaturePolicy(
+            { domain, userId: input.userId, now: currentTime(deps) },
+            { prisma: tx },
+          ));
     if (policy.complete) {
       if (input.machineIntentId) return finishMachineAuthentication({ ...input, id: input.machineIntentId }, tx);
       const issued = await (deps?.issueConfigCode ?? issueAuthorizationCode)(
-        {
-          ...input,
-          ...pkce,
-          domain,
-          twoFaCompleted: input.twoFaCompleted,
-          authenticationEvidenceId: input.authenticationEvidenceId,
-          credentialEpoch: input.credentialEpoch,
-        },
-        {
-          crossProductPrisma: deps?.teamPrisma ?? tx,
-          policyPrisma: deps?.teamPrisma ?? tx,
-          prisma: tx,
-          now: deps?.now,
-          sharedSecret: sharedSecret(deps),
-        },
+        { ...input, ...pkce, domain, twoFaCompleted: input.twoFaCompleted, authenticationEvidenceId: input.authenticationEvidenceId, credentialEpoch: input.credentialEpoch },
+        { crossProductPrisma: deps?.teamPrisma ?? tx, policyPrisma: deps?.teamPrisma ?? tx, prisma: tx, now: deps?.now, sharedSecret: sharedSecret(deps), locksAlreadyHeld: true, ...(deps?.prevalidatedEvidence ? { prevalidatedEvidence: deps.prevalidatedEvidence } : {}) },
       );
       return {
         status: 'granted',
@@ -302,7 +287,7 @@ export async function finalizePublicOAuthAuthorizationWithSignatures(
       codeChallenge: input.codeChallenge, twoFaCompleted: input.twoFaCompleted }, tx);
     await assertEmailDomainAllowedForLogin({ userId: input.userId, domain }, { prisma: tx as unknown as PrismaClient });
     await assertNotBannedAtLogin({ userId: input.userId, domain, ip: null }, { prisma: tx as unknown as PrismaClient });
-    const policy = await evaluateSignaturePolicy(
+    const policy = await signaturePolicyService.evaluateSignaturePolicy(
       { domain, userId: input.userId, now: currentTime(deps) },
       { prisma: tx },
     );
@@ -368,7 +353,7 @@ export async function completeSigningContinuation(
       ...deps,
       prisma: tx,
     });
-    const policy = await evaluateSignaturePolicy(
+    const policy = await signaturePolicyService.evaluateSignaturePolicy(
       { domain: continuation.domain, userId: continuation.userId, now: currentTime(deps) },
       { prisma: tx },
     );

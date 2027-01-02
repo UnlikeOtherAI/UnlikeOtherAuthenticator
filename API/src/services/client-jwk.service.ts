@@ -126,6 +126,23 @@ type ClientDomainJwkWithDomain = ClientDomainJwkRow & {
   domain: { domain: string; allowedRedirectUrls?: string[] };
 };
 
+const DB_JWK_CACHE_TTL_MS = 15_000;
+const DB_JWK_CACHE_MAX = 256;
+const dbJwkCache = new Map<string, { expiresAt: number; row: ClientDomainJwkWithDomain | null }>();
+
+export function invalidateClientJwkCache(domain?: string): void {
+  if (!domain) {
+    dbJwkCache.clear();
+    return;
+  }
+  const normalized = normalizeDomain(domain);
+  for (const [kid, entry] of dbJwkCache.entries()) {
+    if (!entry.row || normalizeDomain(entry.row.domain.domain) === normalized) {
+      dbJwkCache.delete(kid);
+    }
+  }
+}
+
 export async function listActiveJwks(
   deps?: { prisma?: ClientJwkPrisma },
 ): Promise<ClientDomainJwkRow[]> {
@@ -156,13 +173,28 @@ export async function findJwkByKidDb(
   deps?: { prisma?: ClientJwkPrisma },
 ): Promise<ClientDomainJwkWithDomain | null> {
   if (!kid) return null;
+  const useCache = !deps?.prisma && process.env.NODE_ENV !== 'test';
+  const now = useCache ? Date.now() : 0;
+  if (useCache) {
+    const cached = dbJwkCache.get(kid);
+    if (cached && cached.expiresAt > now) {
+      return cached.row;
+    }
+    if (cached) dbJwkCache.delete(kid);
+  }
   const row = await prismaClient(deps).clientDomainJwk.findUnique({
     where: { kid },
     include: { domain: { select: { domain: true, allowedRedirectUrls: true } } },
   });
-  if (!row) return null;
-  if (!row.active) return null;
-  return row;
+  const activeRow = row && row.active ? row : null;
+  if (useCache) {
+    if (dbJwkCache.size >= DB_JWK_CACHE_MAX) {
+      const oldest = dbJwkCache.keys().next().value;
+      if (oldest !== undefined) dbJwkCache.delete(oldest);
+    }
+    dbJwkCache.set(kid, { expiresAt: now + DB_JWK_CACHE_TTL_MS, row: activeRow });
+  }
+  return activeRow;
 }
 
 export async function addJwkForDomain(
@@ -222,6 +254,9 @@ export async function addJwkForDomain(
     );
 
     return row;
+  }).then((row) => {
+    invalidateClientJwkCache(normalized);
+    return row;
   });
 }
 
@@ -261,6 +296,9 @@ export async function deactivateJwk(
       { prisma: tx as unknown as AuditLogPrisma },
     );
 
+    return row;
+  }).then((row) => {
+    invalidateClientJwkCache(normalized);
     return row;
   });
 }

@@ -92,11 +92,13 @@ export function registerGroupRoutes(app: FastifyInstance): void {
       const orgId = getOrgIdFromParams(request.params);
 
       setTenantContextFromRequest(request, { orgId });
-      const groups = await request.withTenantTx((tx) =>
-        listGroups(
-          { orgId, domain, config, limit, cursor },
-          { prisma: asPrismaClient(tx) },
-        ),
+      const groups = await request.withTenantTx(
+        (tx) =>
+          listGroups(
+            { orgId, domain, config, limit, cursor },
+            { prisma: asPrismaClient(tx) },
+          ),
+        { userEpochLock: 'shared' },
       );
 
       reply.status(200).send(groups);
@@ -125,11 +127,13 @@ export function registerGroupRoutes(app: FastifyInstance): void {
 
       const actorUserId = request.accessTokenClaims?.userId;
       setTenantContextFromRequest(request, { orgId, userId: actorUserId });
-      const group = await request.withTenantTx((tx) =>
-        getGroup(
-          { orgId, groupId, domain, actorUserId, config },
-          { prisma: asPrismaClient(tx) },
-        ),
+      const group = await request.withTenantTx(
+        (tx) =>
+          getGroup(
+            { orgId, groupId, domain, actorUserId, config },
+            { prisma: asPrismaClient(tx) },
+          ),
+        { userEpochLock: 'shared' },
       );
 
       reply.status(200).send(group);

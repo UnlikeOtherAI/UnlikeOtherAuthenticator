@@ -14,10 +14,12 @@ import { PageHeader } from '../components/ui/PageHeader';
 import { DataTable, PaginationFooter, Td, usePagination } from '../components/ui/Table';
 import { useCreateOrganisationMutation, useOrganisationsQuery } from '../features/admin/admin-queries';
 import { NewOrganisationFormSchema, type NewOrganisationFormValues } from '../schemas/admin';
+import { useDebouncedValue } from '../utils/use-debounced-value';
 
 export function OrganisationsPage() {
   const [search, setSearch] = useDirectoryParam('q');
-  const { data = [], isLoading, isError, refetch } = useOrganisationsQuery(search);
+  const debouncedSearch = useDebouncedValue(search, 200);
+  const { data = [], isLoading, isError, refetch } = useOrganisationsQuery(debouncedSearch);
   const { recordState, openRecord } = useDirectoryNavigation('/organisations');
   const [isModalOpen, setIsModalOpen] = useState(false);
   const { pageItems, pagination } = usePagination(

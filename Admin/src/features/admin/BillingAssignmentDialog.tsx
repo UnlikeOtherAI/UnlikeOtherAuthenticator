@@ -30,8 +30,8 @@ export function BillingAssignmentDialog({
   open: boolean;
   service: BillingService;
 }) {
-  const { data: organisations = [] } = useOrganisationsQuery();
-  const { data: teams = [] } = useTeamsQuery();
+  const { data: organisations = [] } = useOrganisationsQuery(undefined, open);
+  const { data: teams = [] } = useTeamsQuery(open);
   const save = useSaveBillingAssignmentMutation(service.id);
   const form = useForm<BillingAssignmentFormValues>({
     resolver: zodResolver(BillingAssignmentFormSchema),

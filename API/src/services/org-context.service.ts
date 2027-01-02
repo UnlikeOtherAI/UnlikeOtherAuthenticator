@@ -4,7 +4,7 @@ import type { PrismaClient, SessionAssurance } from '@prisma/client';
 import { getEnv } from '../config/env.js';
 import { getAdminPrisma, getPrisma } from '../db/prisma.js';
 import { AppError } from '../utils/errors.js';
-import { activeAuthorityUserWhere,activeTeamAuthorityWhere } from './organisation-team-authority.service.js';
+import { activeAuthorityUserWhere } from './organisation-team-authority.service.js';
 import { assertOrgAccessPolicy } from './org-sso-policy.service.js';
 import type { ClientConfig } from './config.service.js';
 import { assertDatabaseEnabled, normalizeDomain } from './organisation.service.base.js';
@@ -15,6 +15,7 @@ import {
   type ProductTeamPolicy,
   type ProductTeamPolicyPrisma,
 } from './product-team-policy.service.js';
+import { tryFastGetActiveUserOrgContext } from './org-context-fast.service.js';
 
 type Settled<T> = { ok: true; value: T } | { ok: false; error: unknown };
 const settle = <T>(p: Promise<T>): Promise<Settled<T>> =>
@@ -84,6 +85,18 @@ export async function getActiveUserOrgContext(
 
   const prisma = deps?.prisma ?? (getPrisma() as unknown as OrgContextPrisma);
 
+  const fast = await tryFastGetActiveUserOrgContext(prisma as Partial<PrismaClient>, {
+    userId,
+    domain,
+    orgId,
+    groupsEnabled: params.groupsEnabled,
+    allowCrossDomain: params.allowCrossDomain,
+    authenticationEvidenceId: params.authenticationEvidenceId,
+    agentGrant: params.agentGrant,
+    prevalidatedAssurance: params.prevalidatedAssurance,
+  });
+  if (fast.handled) return fast.context;
+
   // Lifecycle enforcement (design §4.1): only ACTIVE memberships appear in the token/context.
   // A DEACTIVATED or REMOVED membership disappears from claims within one access-token TTL because
   // org claims are re-resolved on every refresh — no separate revocation machinery needed.
@@ -138,7 +151,7 @@ export async function getActiveUserOrgContext(
     })),
     isOrgManager
       ? settle(prisma.team.findMany({
-          where: { orgId: orgMembership.orgId, AND: [activeTeamAuthorityWhere(userId)] },
+          where: { orgId: orgMembership.orgId, lifecycleStatus: 'ACTIVE' },
           select: { id: true },
           orderBy: { id: 'asc' },
         }))
@@ -229,11 +242,14 @@ export async function getActiveClientOrgContext(
     agentGrant?: AgentGrantEvidence;
     prevalidatedAssurance?: SessionAssurance | null;
     policy?: ProductTeamPolicy;
+    skipSameDomain?: boolean;
   },
   deps?: OrgContextDeps,
 ): Promise<OrgContext | null> {
-  const sameDomain = await getActiveUserOrgContext(params, deps);
-  if (sameDomain) return sameDomain;
+  if (!params.skipSameDomain) {
+    const sameDomain = await getActiveUserOrgContext(params, deps);
+    if (sameDomain) return sameDomain;
+  }
 
   const policy = params.policy ?? await resolveProductTeamPolicy(
     { domain: params.domain },

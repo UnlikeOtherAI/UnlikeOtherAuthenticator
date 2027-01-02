@@ -2,6 +2,13 @@ import React from 'react';
 import { createRoot, hydrateRoot } from 'react-dom/client';
 
 import { App } from './App.js';
+import { readLanguageConfig } from './i18n/I18nProvider.js';
+import {
+  getBuiltInTranslations,
+  isBuiltInLanguage,
+  loadBuiltInTranslations,
+} from './i18n/translations/registry.js';
+import { readClientBootstrap } from './utils/bootstrap.js';
 import './index.css';
 
 const MAX_INITIAL_SEARCH_LENGTH = 4096;
@@ -15,11 +22,36 @@ function hasControlChar(value: string): boolean {
   return false;
 }
 
-const container = document.getElementById('root');
-if (!container) throw new Error('Missing #root element');
+function start(): void {
+  const container = document.getElementById('root');
+  if (!container) throw new Error('Missing #root element');
+  const rootEl = container;
 
-const w = window as unknown as { __UOA_INITIAL_SEARCH__?: string };
-const initialSearch = readInitialSearch(w.__UOA_INITIAL_SEARCH__);
+  const w = window as unknown as { __UOA_INITIAL_SEARCH__?: string };
+  const initialSearch = readInitialSearch(w.__UOA_INITIAL_SEARCH__);
+
+  function mount(): void {
+    const tree = (
+      <React.StrictMode>
+        <App initialSearch={initialSearch} />
+      </React.StrictMode>
+    );
+    // In production, the API injects SSR markup into #root for /auth.
+    // In dev (vite), #root is empty and we use a normal client render.
+    if (rootEl.childNodes.length > 0) {
+      hydrateRoot(rootEl, tree);
+    } else {
+      createRoot(rootEl).render(tree);
+    }
+  }
+
+  const initialLanguage = readLanguageConfig(readClientBootstrap().config).language;
+  if (isBuiltInLanguage(initialLanguage) && !getBuiltInTranslations(initialLanguage)) {
+    void loadBuiltInTranslations(initialLanguage).finally(mount);
+  } else {
+    mount();
+  }
+}
 
 function readInitialSearch(value: unknown): string | undefined {
   if (typeof value !== 'string') return undefined;
@@ -38,19 +70,8 @@ function readInitialSearch(value: unknown): string | undefined {
   }
 }
 
-// In production, the API injects SSR markup into #root for /auth.
-// In dev (vite), #root is empty and we use a normal client render.
-if (container.childNodes.length > 0) {
-  hydrateRoot(
-    container,
-    <React.StrictMode>
-      <App initialSearch={initialSearch} />
-    </React.StrictMode>,
-  );
+if (document.readyState === 'loading') {
+  document.addEventListener('DOMContentLoaded', start, { once: true });
 } else {
-  createRoot(container).render(
-    <React.StrictMode>
-      <App initialSearch={initialSearch} />
-    </React.StrictMode>,
-  );
+  start();
 }

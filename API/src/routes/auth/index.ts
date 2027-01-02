@@ -37,7 +37,7 @@ import { registerFacebookEmailProofRoute } from './facebook-email-proof.js';
 
 export function registerAuthRoutes(
   app: FastifyInstance,
-  options?: { includeWebsocket?: boolean },
+  options?: { includeWebsocket?: boolean; includeAssets?: boolean },
 ): void {
   registerMachineBrowserRoutes(app);
   registerPendingRegistrationRoutes(app);
@@ -49,7 +49,7 @@ export function registerAuthRoutes(
   registerAccountDeletionRequestRoutes(app);
   registerDebugLoginRoutes(app);
   registerSessionBrokerRoutes(app);
-  registerAuthEntrypointRoute(app);
+  registerAuthEntrypointRoute(app, { includeAssets: options?.includeAssets });
   registerAuthCallbackRoute(app);
   registerFacebookEmailProofRoute(app);
   registerAuthEmailResetPasswordRoute(app);

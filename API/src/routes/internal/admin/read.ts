@@ -52,6 +52,7 @@ const sessionSchema = {
   properties: {
     ok: { type: 'boolean' },
     adminUser: objectSchema,
+    pendingIntegrationRequestsCount: { type: 'number' },
   },
 } as const;
 const dashboardSchema = {
@@ -67,6 +68,7 @@ const dashboardSchema = {
     handshakeErrors: arraySchema,
     bans: objectSchema,
     apps: arraySchema,
+    pendingIntegrationRequestsCount: { type: 'number' },
   },
 } as const;
 const settingsSchema = {
@@ -91,7 +93,12 @@ export function registerInternalAdminReadRoutes(app: FastifyInstance): void {
     if (!request.adminAccessTokenClaims) {
       throw new AppError('INTERNAL', 500, 'MISSING_ADMIN_CLAIMS');
     }
-    return getAdminSession(request.adminAccessTokenClaims);
+    return getAdminSession(
+      request.adminAccessTokenClaims,
+      request.adminPendingIntegrationCount !== undefined
+        ? { pendingIntegrationRequestsCount: request.adminPendingIntegrationCount }
+        : undefined,
+    );
   });
 
   app.get('/internal/admin/dashboard', adminRoute(dashboardSchema), async () => getAdminDashboard());

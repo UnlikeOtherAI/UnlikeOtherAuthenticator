@@ -43,12 +43,25 @@ export function resolveMcpOAuthDomain(env = getEnv()): string {
   return configured;
 }
 
+const MCP_CONFIG_CACHE_MAX = 64;
+const mcpConfigCache = new Map<string, ClientConfig>();
+
 /** Build the validated first-party ClientConfig for the MCP profile. `redirectUris`
  *  are the registered client's, so selectRedirectUrl validates against them. */
 export function buildMcpClientConfig(redirectUris: string[], nativeApp?: NativeApp | null): ClientConfig {
   const env = getEnv();
   const domain = resolveMcpOAuthDomain(env);
-  const methods = (env.MCP_OAUTH_ENABLED_AUTH_METHODS ?? 'email_password')
+  const publicBase = getPublicBaseUrl(env);
+  const methodsRaw = env.MCP_OAUTH_ENABLED_AUTH_METHODS ?? 'email_password';
+  const cacheKey = `${domain}\0${publicBase}\0${methodsRaw}\0${redirectUris.join('\x1f')}\0${
+    nativeApp
+      ? `${nativeApp.id}:${nativeApp.revision}:${nativeApp.updatedAt.getTime()}:${nativeApp.iconType ?? ''}`
+      : ''
+  }`;
+  const cached = mcpConfigCache.get(cacheKey);
+  if (cached) return cached;
+
+  const methods = methodsRaw
     .split(',')
     .map((s) => s.trim())
     .filter(Boolean);
@@ -69,6 +82,11 @@ export function buildMcpClientConfig(redirectUris: string[], nativeApp?: NativeA
     session: { remember_me_enabled: false, remember_me_default: false },
   });
   // Trusted server-owned raster path only. Signed client config origin validation is unchanged.
-  if (nativeApp?.iconType) config.ui_theme.logo.url = `${getPublicBaseUrl()}/oauth/apps/${encodeURIComponent(nativeApp.identifier)}/icon`;
+  if (nativeApp?.iconType) config.ui_theme.logo.url = `${publicBase}/oauth/apps/${encodeURIComponent(nativeApp.identifier)}/icon`;
+  if (mcpConfigCache.size >= MCP_CONFIG_CACHE_MAX) {
+    const oldest = mcpConfigCache.keys().next().value;
+    if (oldest !== undefined) mcpConfigCache.delete(oldest);
+  }
+  mcpConfigCache.set(cacheKey, config);
   return config;
 }
