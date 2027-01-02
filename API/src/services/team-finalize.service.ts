@@ -111,8 +111,10 @@ export async function finalizeWithTwoFaPolicy(
     };
     if (Object.prototype.hasOwnProperty.call(authEvidenceService, 'recordIndependentAuthenticationRow')) {
       const minted = await authEvidenceService.recordIndependentAuthenticationRow(evidenceInput, deps?.prisma);
-      prevalidatedEvidence = minted;
-      params = { ...params, authenticationEvidenceId: minted.id };
+      if (minted) {
+        prevalidatedEvidence = minted;
+        params = { ...params, authenticationEvidenceId: minted.id };
+      }
     } else {
       const id = await authEvidenceService.recordIndependentAuthentication(evidenceInput, deps?.prisma);
       params = { ...params, authenticationEvidenceId: id };
