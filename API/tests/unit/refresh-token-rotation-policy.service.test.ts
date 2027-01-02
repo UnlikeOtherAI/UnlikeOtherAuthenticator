@@ -91,8 +91,8 @@ describe('refresh-token team-switch policy guard', () => {
     expect(prisma.$queryRaw).toHaveBeenCalledTimes(4);
     expect(afterTeamLock).toHaveBeenCalledOnce();
     expect(prisma.user.findUnique).toHaveBeenCalledWith({
-      where: { id: row.userId, lifecycleStatus: 'ACTIVE' },
-      select: { twoFaEnabled: true },
+      where: { id: row.userId },
+      select: { lifecycleStatus: true, accountExpiresAt: true, twoFaEnabled: true },
     });
     expect(prisma.$executeRaw).toHaveBeenCalledOnce();
   });

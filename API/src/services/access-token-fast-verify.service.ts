@@ -73,9 +73,16 @@ type FastVerifyRow = {
   pending_integration_count: number | null;
 };
 
+function hasNonAscii(value: string): boolean {
+  for (let i = 0; i < value.length; i += 1) {
+    if (value.charCodeAt(i) > 0x7f) return true;
+  }
+  return false;
+}
+
 function needsJsEmailDomainFallback(email: string | null): boolean {
   if (!email) return false;
-  return /[^\x00-\x7f]/.test(email) || email.indexOf('@') !== email.lastIndexOf('@');
+  return hasNonAscii(email) || email.indexOf('@') !== email.lastIndexOf('@');
 }
 
 function rejectAssurance(): never {

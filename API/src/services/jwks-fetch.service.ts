@@ -11,7 +11,6 @@ import {
   parseHttpsUrl,
   PublicDestinationUnavailableError,
   resolvePublicDestinations,
-  type PublicDestination,
 } from '../utils/ssrf.js';
 import { parsePublicRsaJwks, type PublicRsaJwks } from './client-jwk.service.js';
 

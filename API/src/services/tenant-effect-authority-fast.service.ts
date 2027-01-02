@@ -71,8 +71,9 @@ export async function tryFastAssertTenantEffectReads(
   if (typeof adminDb.$queryRaw !== 'function') return false;
 
   const hasClaims = Boolean(p.userId);
-  const checkDomainAuth = !p.isAdminClaims && Boolean(p.domainAuthClientId);
-  const clientHash = checkDomainAuth ? assertDomainClientHash(p.domainAuthClientId!) : null;
+  const domainAuthToken = !p.isAdminClaims ? p.domainAuthClientId : undefined;
+  const checkDomainAuth = Boolean(domainAuthToken);
+  const clientHash = domainAuthToken ? assertDomainClientHash(domainAuthToken) : null;
   const domainDigest = clientHash ? digestDomainClientHash(clientHash) : null;
   const normalizedDomain = normalizeDomain(p.contextDomain);
 
@@ -191,11 +192,11 @@ export async function tryFastAssertTenantEffectReads(
     }
   }
 
-  if (checkDomainAuth) {
+  if (checkDomainAuth && domainDigest) {
     if (!r.dom_id || r.dom_status === 'disabled' || !r.dom_secret_digests?.length) {
       throw new AppError('UNAUTHORIZED', 401);
     }
-    const matched = r.dom_secret_digests.some((digest) => secureEqualHex(domainDigest!, digest));
+    const matched = r.dom_secret_digests.some((digest) => secureEqualHex(domainDigest, digest));
     if (!matched) throw new AppError('UNAUTHORIZED', 401);
     if (r.dom_id !== p.domainAuthClientDomainId) deny();
   }

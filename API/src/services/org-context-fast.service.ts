@@ -129,11 +129,11 @@ export async function tryFastGetActiveUserOrgContext(
   if (r.policy_enforcement && r.policy_enforcement !== 'off') {
     const pre = params.prevalidatedAssurance;
     const satisfiedByPrevalidated =
-      Boolean(pre) &&
-      pre!.userId === params.userId &&
-      pre!.clientDomain === params.domain &&
-      pre!.orgId === r.org_id &&
-      pre!.method === 'sso';
+      pre !== undefined &&
+      pre.userId === params.userId &&
+      pre.clientDomain === params.domain &&
+      pre.orgId === r.org_id &&
+      pre.method === 'sso';
     if (!satisfiedByPrevalidated) return { handled: false };
   }
 

@@ -100,9 +100,9 @@ export async function assertTenantEffectAuthority(
         checkDomainOrgOwnership: options?.authority === 'domain',
       }),
     ),
-    hasAgentGrant && claims && selectedOrg && selectedTeamId
+    hasAgentGrant && claims?.agentGrant && selectedOrg && selectedTeamId
       ? settle(admitAgentGrantAssertion({
-          handle: claims.agentGrant!.id, sourceDomain: normalizedContextDomain,
+          handle: claims.agentGrant.id, sourceDomain: normalizedContextDomain,
           subjectId: claims.userId, orgId: selectedOrg, teamId: selectedTeamId,
           tokenVersion: claims.tokenVersion, twoFaEnabled: request.config?.['2fa_enabled'] === true,
         }, adminDb))

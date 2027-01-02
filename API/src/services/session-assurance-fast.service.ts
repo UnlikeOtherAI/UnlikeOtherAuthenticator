@@ -173,31 +173,44 @@ export async function tryFastValidateDepth0Assurance(
 
   const r = rows?.[0];
   if (!r || r._fp !== 1) return { handled: false };
-  if (!r.sa_id) reject();
+  if (
+    !r.sa_id ||
+    !r.sa_reference_hash ||
+    !r.sa_user_id ||
+    r.sa_credential_epoch === null ||
+    !r.sa_client_domain ||
+    !r.sa_family_id ||
+    !r.sa_method ||
+    !r.sa_observed_at ||
+    !r.sa_mfa_source ||
+    !r.sa_expires_at
+  ) {
+    reject();
+  }
 
   const assurance: SessionAssurance = {
     id: r.sa_id,
-    referenceHash: r.sa_reference_hash!,
-    userId: r.sa_user_id!,
-    credentialEpoch: r.sa_credential_epoch!,
-    clientDomain: r.sa_client_domain!,
+    referenceHash: r.sa_reference_hash,
+    userId: r.sa_user_id,
+    credentialEpoch: r.sa_credential_epoch,
+    clientDomain: r.sa_client_domain,
     orgId: r.sa_org_id,
     teamId: r.sa_team_id,
-    familyId: r.sa_family_id!,
+    familyId: r.sa_family_id,
     parentId: r.sa_parent_id,
     derivedFromId: r.sa_derived_from_id,
     connectionId: r.sa_connection_id,
     connectionRevision: r.sa_connection_revision,
     connectionGeneration: r.sa_connection_generation,
     externalIdentityId: r.sa_external_identity_id,
-    method: r.sa_method!,
-    observedAt: r.sa_observed_at!,
+    method: r.sa_method,
+    observedAt: r.sa_observed_at,
     authenticatedAt: r.sa_authenticated_at,
-    mfaSource: r.sa_mfa_source!,
+    mfaSource: r.sa_mfa_source,
     amr: r.sa_amr ?? [],
     acr: r.sa_acr,
     policyGeneration: r.sa_policy_generation ?? 0,
-    expiresAt: r.sa_expires_at!,
+    expiresAt: r.sa_expires_at,
     revokedAt: r.sa_revoked_at,
   };
 
@@ -206,8 +219,17 @@ export async function tryFastValidateDepth0Assurance(
   }
 
   const needsMailbox = assurance.method === 'independent' && assurance.mfaSource !== 'uoa_totp' && hasMailboxSource(assurance.amr);
-  if (needsMailbox && r.u_email && (/[^\x00-\x7f]/.test(r.u_email) || r.u_email.indexOf('@') !== r.u_email.lastIndexOf('@'))) {
-    return { handled: false, preloadedRow: assurance };
+  if (needsMailbox && r.u_email) {
+    let nonAscii = false;
+    for (let i = 0; i < r.u_email.length; i += 1) {
+      if (r.u_email.charCodeAt(i) > 0x7f) {
+        nonAscii = true;
+        break;
+      }
+    }
+    if (nonAscii || r.u_email.indexOf('@') !== r.u_email.lastIndexOf('@')) {
+      return { handled: false, preloadedRow: assurance };
+    }
   }
 
   if (

@@ -18,9 +18,9 @@ async function readLegacyEnvJwks(): Promise<PublicRsaJwk[]> {
 
 async function readDbJwks(): Promise<PublicRsaJwk[]> {
   if (!getEnv().DATABASE_URL) return [];
-  cachedClientJwkMod ??= await import('../services/client-jwk.service.js');
-  const rows = await cachedClientJwkMod.listActiveJwks();
-  return rows.map((row) => cachedClientJwkMod!.jwkToPublic(row.jwk));
+  const mod = (cachedClientJwkMod ??= await import('../services/client-jwk.service.js'));
+  const rows = await mod.listActiveJwks();
+  return rows.map((row) => mod.jwkToPublic(row.jwk));
 }
 
 export function registerConfigJwksRoute(app: FastifyInstance): void {

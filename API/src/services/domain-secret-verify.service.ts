@@ -54,12 +54,12 @@ export async function findActiveDomainAuthTokenFast(
       const matched = rows.find(
         (r) => r.domain_id && r.domain && r.secret_digest && r.hash_prefix && secureEqualHex(digest, r.secret_digest),
       );
-      if (!matched) return null;
+      if (!matched?.domain_id || !matched.domain || !matched.hash_prefix) return null;
       return {
         clientId: clientHash,
-        clientDomainId: matched.domain_id!,
-        domain: normalizeDomain(matched.domain!),
-        hashPrefix: matched.hash_prefix!,
+        clientDomainId: matched.domain_id,
+        domain: normalizeDomain(matched.domain),
+        hashPrefix: matched.hash_prefix,
       };
     }
   }
@@ -116,12 +116,12 @@ export async function verifyDomainAuthTokenFast(
       const matched = rows.find(
         (r) => r.secret_digest && r.hash_prefix && secureEqualHex(digest, r.secret_digest),
       );
-      if (!matched) throw new AppError('UNAUTHORIZED', 401);
+      if (!matched?.hash_prefix) throw new AppError('UNAUTHORIZED', 401);
       return {
         clientId: clientHash,
         clientDomainId: first.domain_id,
         domain,
-        hashPrefix: matched.hash_prefix!,
+        hashPrefix: matched.hash_prefix,
       };
     }
   }
