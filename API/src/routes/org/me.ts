@@ -2,7 +2,7 @@ import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 
 import { getEnv } from '../../config/env.js';
-import { isPlatformSuperuser } from '../../services/domain-role.service.js';
+import { isPlatformSuperuser, nativeIsPlatformSuperuser } from '../../services/domain-role.service.js';
 import { requireDomainHashAuthForDomainQuery } from '../../middleware/domain-hash-auth.js';
 import { requireOrgFeaturesEnabled } from '../../middleware/org-features.js';
 import { resolveOrgUserClaims } from '../../middleware/org-role-guard.js';
@@ -22,7 +22,10 @@ import { memberAvatarImageUrl } from '../../services/organisation.service.base.j
 import { admitAgentGrantAssertion } from '../../services/agent-connection-grant-policy.service.js';
 import { assuranceValidationAnswer } from '../../services/confidential-assurance-validation.service.js';
 import { validateSessionAssurance } from '../../services/session-assurance.service.js';
-import { assertTenantEffectAuthority } from '../../services/tenant-effect-authority.service.js';
+import {
+  assertTenantEffectAuthority,
+  nativeAssertTenantEffectAuthority,
+} from '../../services/tenant-effect-authority.service.js';
 import { tryFastGetOrgMe } from '../../services/org-me-fast.service.js';
 import { assertVerifiedDomainMatchesQuery, normalizeDomain } from './domain-context.js';
 
@@ -72,8 +75,8 @@ export function registerOrgMeRoute(app: FastifyInstance): void {
           !claims.agentGrant &&
           request.domainAuthClientId &&
           request.domainAuthClientDomainId &&
-          (assertTenantEffectAuthority as { __native?: boolean }).__native === true &&
-          (isPlatformSuperuser as { __native?: boolean }).__native === true
+          assertTenantEffectAuthority === nativeAssertTenantEffectAuthority &&
+          isPlatformSuperuser === nativeIsPlatformSuperuser
         ) {
           const fast = await tryFastGetOrgMe(prisma, {
             userId: claims.userId,

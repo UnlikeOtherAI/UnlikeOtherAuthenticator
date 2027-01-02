@@ -231,6 +231,6 @@ export async function assertTenantEffectAuthority(
   }
   if (targetAccessRes && !targetAccessRes.ok) throw targetAccessRes.error;
 }
-Object.assign(assertTenantEffectAuthority, { __native: true });
+export const nativeAssertTenantEffectAuthority = assertTenantEffectAuthority;
 
 function deny(): never { throw new AppError('UNAUTHORIZED', 401, 'AUTHENTICATION_FAILED'); }

@@ -216,6 +216,13 @@ describe('/org/me and confidential exchange with production pool limits', () => 
     });
   }
 
+  function readTeam(credential: string) {
+    return app.inject({ method: 'GET', url: `/org/organisations/${orgId}/teams/${teamId}`
+      + `?domain=${DOMAIN}&config_url=${encodeURIComponent(CONFIG_URL)}`,
+      headers: { authorization: `Bearer ${domainHash}`, 'x-uoa-subject-assertion': credential },
+    });
+  }
+
   function updateTeam(credential: string) {
     return app.inject({ method: 'PUT', url: `/org/organisations/${orgId}/teams/${teamId}`
       + `?domain=${DOMAIN}&config_url=${encodeURIComponent(CONFIG_URL)}`,
