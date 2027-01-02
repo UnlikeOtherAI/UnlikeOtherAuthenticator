@@ -122,6 +122,20 @@ describe('requireOrgRole — subject assertion user mode', () => {
     expect(getActiveOrg).not.toHaveBeenCalled();
   });
 
+  it.each([
+    ['GET', '/org/kyc/status', true],
+    ['GET', '/org/organisations/:orgId/contracts/:contractKey', true],
+    ['POST', '/org/kyc/sessions', false],
+    ['POST', '/org/kyc/refresh', false],
+    ['POST', '/org/organisations/:orgId/contracts/:contractKey/sign', false],
+    ['POST', '/org/organisations/:orgId/contracts/:contractKey/ask', false],
+  ])('lets a connected program read its person’s standing but not change it: %s %s', async (method, url, allowAgentGrant) => {
+    const input = Object.assign(request({ assertion: 'program.assertion' }), { method, routeOptions: { url } });
+    verifySubjectAssertion.mockRejectedValueOnce(new Error('INVALID_SUBJECT_TOKEN'));
+    await expect(resolveOrgUserClaims(input)).rejects.toThrow();
+    expect(verifySubjectAssertion).toHaveBeenCalledWith(expect.objectContaining({ allowAgentGrant }));
+  });
+
   it('keeps a different active team as provenance and lets the target service authorize it', async () => {
     verifySubjectAssertion.mockResolvedValueOnce({
       sub: 'user_1', tv: 7, active: { orgId: 'org_1', teamId: 'team_other' },

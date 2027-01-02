@@ -5,7 +5,7 @@ export const orgKycAndContractEndpoints: EndpointSchema[] = [
     method: 'GET',
     path: '/org/kyc/status',
     description: 'Read the acting user Stripe Identity KYC verification state and optional org-member verification states',
-    auth: 'domain hash + verified config + signed subject assertion or UOA access token',
+    auth: 'domain hash + verified config + signed subject assertion (assurance_ref or agent_grant) or UOA access token',
     query: {
       domain: 'registered product domain',
       config_url: 'verified product config URL',
@@ -38,7 +38,7 @@ export const orgKycAndContractEndpoints: EndpointSchema[] = [
     method: 'GET',
     path: '/org/organisations/:orgId/contracts/:contractKey',
     description: 'Read an organisation-level contract document, signing status, and caller KYC standing',
-    auth: 'domain hash + verified config + signed subject assertion or UOA access token (ACTIVE org member)',
+    auth: 'domain hash + verified config + signed subject assertion (assurance_ref or agent_grant) or UOA access token (ACTIVE org member)',
     query: { domain: 'registered product domain', config_url: 'verified product config URL' },
     response: {
       organisation_id: 'organisation ID',
