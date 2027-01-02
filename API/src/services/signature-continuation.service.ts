@@ -215,7 +215,7 @@ export async function finalizeConfigAuthorizationWithSignatures(
       { prisma: tx, afterAuthenticationEpochLock: deps?.afterAuthenticationEpochLock, crossProductPrisma: deps?.teamPrisma ?? tx, policyPrisma: deps?.teamPrisma ?? tx, locksAlreadyHeld: deps?.locksAlreadyHeld, skipSignatureLock: true },
     );
     const policy =
-      typeof signaturePolicyService.lockAndEvaluateSignaturePolicy === 'function'
+      Object.prototype.hasOwnProperty.call(signaturePolicyService, 'lockAndEvaluateSignaturePolicy')
         ? await signaturePolicyService.lockAndEvaluateSignaturePolicy(
             { domain, userId: input.userId, now: currentTime(deps) },
             { prisma: tx },

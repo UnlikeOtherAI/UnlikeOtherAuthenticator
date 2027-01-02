@@ -9,9 +9,13 @@ import {
 } from '../../src/services/signature-continuation.service.js';
 import { evaluateSignaturePolicy } from '../../src/services/signature-policy.service.js';
 
-vi.mock('../../src/services/signature-policy.service.js', () => ({
-  evaluateSignaturePolicy: vi.fn(),
-}));
+vi.mock('../../src/services/signature-policy.service.js', () => {
+  const evaluateSignaturePolicy = vi.fn();
+  return {
+    evaluateSignaturePolicy,
+    lockAndEvaluateSignaturePolicy: (...args: unknown[]) => evaluateSignaturePolicy(...args),
+  };
+});
 
 const SHARED_SECRET = 'test-shared-secret-that-is-at-least-thirty-two-bytes';
 const NOW = new Date('2026-07-15T20:00:00.000Z');

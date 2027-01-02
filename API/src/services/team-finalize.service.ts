@@ -109,7 +109,7 @@ export async function finalizeWithTwoFaPolicy(
       redirectUrl: params.redirectUrl,
       codeChallenge: params.codeChallenge,
     };
-    if (typeof authEvidenceService.recordIndependentAuthenticationRow === 'function') {
+    if (Object.prototype.hasOwnProperty.call(authEvidenceService, 'recordIndependentAuthenticationRow')) {
       const minted = await authEvidenceService.recordIndependentAuthenticationRow(evidenceInput, deps?.prisma);
       prevalidatedEvidence = minted;
       params = { ...params, authenticationEvidenceId: minted.id };
