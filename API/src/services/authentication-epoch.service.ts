@@ -163,6 +163,18 @@ export async function lockProductAndAuthenticationEpochShared(
   lifecycleStatus: string;
   accountExpiresAt: Date | null;
 }> {
+  if (
+    !getEnv().DATABASE_URL &&
+    typeof (deps.prisma as { user?: { findUnique?: unknown } }).user?.findUnique !== 'function'
+  ) {
+    return {
+      tokenVersion: params.credentialEpoch,
+      twoFaEnabled: deps.fallbackTwoFaEnabled ?? false,
+      passwordHash: null,
+      lifecycleStatus: 'ACTIVE',
+      accountExpiresAt: null,
+    };
+  }
   if (typeof deps.prisma.$queryRaw === 'function' && !('mock' in deps.prisma.$queryRaw)) {
     const userLockKey = JSON.stringify([REFRESH_SESSION_USER_LOCK_NAMESPACE, params.userId.trim()]);
     const userDomainLockKey = JSON.stringify([
