@@ -51,7 +51,7 @@ export function AdminSessionProvider({
   onBootstrapSessionStart,
   onSessionCleared,
 }: PropsWithChildren<{
-  onBootstrapSessionStart?: (accessToken: string) => void | Promise<unknown>;
+  onBootstrapSessionStart?: (accessToken: string) => Promise<unknown> | undefined;
   onSessionCleared?: () => void;
 }>) {
   const [adminUser, setAdminUser] = useState<AdminUser | null>(() =>
