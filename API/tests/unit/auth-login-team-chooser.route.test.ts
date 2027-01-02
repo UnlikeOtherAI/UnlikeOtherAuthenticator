@@ -1,6 +1,6 @@
 vi.mock('../../src/services/authentication-evidence.service.js', () => ({
-  recordIndependentAuthentication: vi.fn(async () => 'test-evidence'),
-  recordIndependentAuthenticationRow: vi.fn(async () => ({ id: 'test-evidence' })),
+  recordIndependentAuthentication: vi.fn().mockResolvedValue('test-evidence'),
+  recordIndependentAuthenticationRow: vi.fn().mockResolvedValue({ id: 'test-evidence' }),
   finalizeAuthenticationEvidence: vi.fn(),
 }));
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
