@@ -83,34 +83,34 @@ export function App() {
           </AdminSessionGuard>
         }
       >
-        <Route index element={<Suspense fallback={routeFallback}><DashboardPage /></Suspense>} />
-        <Route path="dashboard" element={<Suspense fallback={routeFallback}><DashboardPage /></Suspense>} />
-        <Route path="apps" element={<Suspense fallback={routeFallback}><NativeAppsPage /></Suspense>} />
-        <Route path="apps/:appId" element={<Suspense fallback={routeFallback}><NativeAppDetailPage /></Suspense>} />
-        <Route path="integrations" element={<Suspense fallback={routeFallback}><IntegrationRequestsPage /></Suspense>} />
-        <Route path="domains" element={<Suspense fallback={routeFallback}><DirectoryDomainsPage /></Suspense>} />
-        <Route path="domains/:domainId" element={<Suspense fallback={routeFallback}><DomainDetailPage /></Suspense>} />
-        <Route path="organisations" element={<Suspense fallback={routeFallback}><OrganisationsPage /></Suspense>} />
-        <Route path="organisations/:orgId" element={<Suspense fallback={routeFallback}><OrganisationDetailPage /></Suspense>} />
-        <Route path="organisations/:orgId/teams/:teamId" element={<Suspense fallback={routeFallback}><TeamDetailPage /></Suspense>} />
-        <Route path="teams" element={<Suspense fallback={routeFallback}><TeamsPage /></Suspense>} />
-        <Route path="onboarding" element={<Suspense fallback={routeFallback}><OnboardingPage /></Suspense>} />
-        <Route path="users" element={<Suspense fallback={routeFallback}><UsersPage /></Suspense>} />
-        <Route path="users/:userId" element={<Suspense fallback={routeFallback}><UserDetailPage /></Suspense>} />
-        <Route path="superusers" element={<Suspense fallback={routeFallback}><SuperUsersPage /></Suspense>} />
-        <Route path="logs" element={<Suspense fallback={routeFallback}><LogsPage /></Suspense>} />
-        <Route path="connection-errors" element={<Suspense fallback={routeFallback}><ConnectionErrorsPage /></Suspense>} />
-        <Route path="signup-funnel" element={<Suspense fallback={routeFallback}><SignupFunnelPage /></Suspense>} />
-        <Route path="feature-flags" element={<Suspense fallback={routeFallback}><FeatureFlagsPage /></Suspense>} />
-        <Route path="feature-flags/:appId/groups/:groupId" element={<Suspense fallback={routeFallback}><FeatureAudienceGroupPage /></Suspense>} />
-        <Route path="feature-flags/:appId" element={<Suspense fallback={routeFallback}><FeatureFlagDetailPage /></Suspense>} />
-        <Route path="api-keys" element={<Suspense fallback={routeFallback}><ApiKeysPage /></Suspense>} />
-        <Route path="billing" element={<Suspense fallback={routeFallback}><BillingPage /></Suspense>} />
-        <Route path="settings" element={<Suspense fallback={routeFallback}><SettingsPage /></Suspense>} />
-        <Route path="bans" element={<Suspense fallback={routeFallback}><BansPage /></Suspense>} />
-        <Route path="deletion-jobs/:jobId" element={<Suspense fallback={routeFallback}><DeletionJobPage /></Suspense>} />
-        <Route path="access-reasons" element={<Suspense fallback={routeFallback}><LifecycleTemplatesPage /></Suspense>} />
-        <Route path="delegations" element={<Suspense fallback={routeFallback}><DelegationsPage /></Suspense>} />
+        <Route index element={<Suspense key="dashboard" fallback={routeFallback}><DashboardPage /></Suspense>} />
+        <Route path="dashboard" element={<Suspense key="dashboard" fallback={routeFallback}><DashboardPage /></Suspense>} />
+        <Route path="apps" element={<Suspense key="apps" fallback={routeFallback}><NativeAppsPage /></Suspense>} />
+        <Route path="apps/:appId" element={<Suspense key="app-detail" fallback={routeFallback}><NativeAppDetailPage /></Suspense>} />
+        <Route path="integrations" element={<Suspense key="integrations" fallback={routeFallback}><IntegrationRequestsPage /></Suspense>} />
+        <Route path="domains" element={<Suspense key="domains" fallback={routeFallback}><DirectoryDomainsPage /></Suspense>} />
+        <Route path="domains/:domainId" element={<Suspense key="domain-detail" fallback={routeFallback}><DomainDetailPage /></Suspense>} />
+        <Route path="organisations" element={<Suspense key="organisations" fallback={routeFallback}><OrganisationsPage /></Suspense>} />
+        <Route path="organisations/:orgId" element={<Suspense key="organisation-detail" fallback={routeFallback}><OrganisationDetailPage /></Suspense>} />
+        <Route path="organisations/:orgId/teams/:teamId" element={<Suspense key="team-detail" fallback={routeFallback}><TeamDetailPage /></Suspense>} />
+        <Route path="teams" element={<Suspense key="teams" fallback={routeFallback}><TeamsPage /></Suspense>} />
+        <Route path="onboarding" element={<Suspense key="onboarding" fallback={routeFallback}><OnboardingPage /></Suspense>} />
+        <Route path="users" element={<Suspense key="users" fallback={routeFallback}><UsersPage /></Suspense>} />
+        <Route path="users/:userId" element={<Suspense key="user-detail" fallback={routeFallback}><UserDetailPage /></Suspense>} />
+        <Route path="superusers" element={<Suspense key="superusers" fallback={routeFallback}><SuperUsersPage /></Suspense>} />
+        <Route path="logs" element={<Suspense key="logs" fallback={routeFallback}><LogsPage /></Suspense>} />
+        <Route path="connection-errors" element={<Suspense key="connection-errors" fallback={routeFallback}><ConnectionErrorsPage /></Suspense>} />
+        <Route path="signup-funnel" element={<Suspense key="signup-funnel" fallback={routeFallback}><SignupFunnelPage /></Suspense>} />
+        <Route path="feature-flags" element={<Suspense key="feature-flags" fallback={routeFallback}><FeatureFlagsPage /></Suspense>} />
+        <Route path="feature-flags/:appId/groups/:groupId" element={<Suspense key="feature-group" fallback={routeFallback}><FeatureAudienceGroupPage /></Suspense>} />
+        <Route path="feature-flags/:appId" element={<Suspense key="feature-flag-detail" fallback={routeFallback}><FeatureFlagDetailPage /></Suspense>} />
+        <Route path="api-keys" element={<Suspense key="api-keys" fallback={routeFallback}><ApiKeysPage /></Suspense>} />
+        <Route path="billing" element={<Suspense key="billing" fallback={routeFallback}><BillingPage /></Suspense>} />
+        <Route path="settings" element={<Suspense key="settings" fallback={routeFallback}><SettingsPage /></Suspense>} />
+        <Route path="bans" element={<Suspense key="bans" fallback={routeFallback}><BansPage /></Suspense>} />
+        <Route path="deletion-jobs/:jobId" element={<Suspense key="deletion-job" fallback={routeFallback}><DeletionJobPage /></Suspense>} />
+        <Route path="access-reasons" element={<Suspense key="access-reasons" fallback={routeFallback}><LifecycleTemplatesPage /></Suspense>} />
+        <Route path="delegations" element={<Suspense key="delegations" fallback={routeFallback}><DelegationsPage /></Suspense>} />
       </Route>
       <Route path="*" element={<Navigate to="/dashboard" replace />} />
     </Routes>

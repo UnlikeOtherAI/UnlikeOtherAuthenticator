@@ -18,7 +18,7 @@ import { issueOAuthCode, type IssueOAuthCodeInput } from './oauth/oauth-code.ser
 import { assertNotBannedAtLogin } from './ban-policy.service.js';
 import { assertEmailDomainAllowedForLogin } from './login-domain-policy.service.js';
 import * as signaturePolicyService from './signature-policy.service.js';
-import { lockSignaturePolicyForDomain } from './signature-policy-lock.service.js';
+import { lockSignaturePolicyForDecision } from './signature-policy-lock.service.js';
 import { hashSigningContinuationToken, lockAndRequireSigningContinuationForDecision, type SigningContinuationCapabilityDeps } from './signing-continuation-capability.service.js';
 export { hashSigningContinuationToken, lockAndRequireSigningContinuationForDecision, recordSigningContinuationFailure, requireActiveSigningContinuation, withEpochValidSigningContinuationRead } from './signing-continuation-capability.service.js';
 
@@ -220,7 +220,7 @@ export async function finalizeConfigAuthorizationWithSignatures(
             { domain, userId: input.userId, now: currentTime(deps) },
             { prisma: tx },
           )
-        : (await lockSignaturePolicyForDomain(domain, { prisma: tx }),
+        : (await lockSignaturePolicyForDecision(tx, domain),
           await signaturePolicyService.evaluateSignaturePolicy(
             { domain, userId: input.userId, now: currentTime(deps) },
             { prisma: tx },
