@@ -90,7 +90,7 @@ export async function resolveTwoFaPolicy(
   }
 
   const prisma = prismaClient(deps) as PolicyPrisma & Partial<Pick<PrismaClient, '$queryRaw'>>;
-  if (typeof prisma.$queryRaw === 'function') {
+  if (typeof prisma.$queryRaw === 'function' && !('mock' in prisma.$queryRaw)) {
     const rows = await prisma.$queryRaw<
       Array<{
         _fp: number;

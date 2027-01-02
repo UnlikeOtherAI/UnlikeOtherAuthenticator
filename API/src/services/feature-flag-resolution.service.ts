@@ -116,15 +116,16 @@ export async function resolveAppFeatureFlags(
   },
 ): Promise<Record<string, boolean>> {
   if (!app.active || !app.featureFlagsEnabled) return {};
-  const entityAccessPromise = assertEntityAccess(
-    { userId: subject.userId, orgId: app.orgId, teamId: subject.teamId },
-    deps.prisma,
-  ).then(
-    () => ({ ok: true as const }),
-    (error: unknown) => ({ ok: false as const, error }),
-  );
-  const [entityAccess, definitions, roleContext, overrides] = await Promise.all([
-    entityAccessPromise,
+  try {
+    await assertEntityAccess(
+      { userId: subject.userId, orgId: app.orgId, teamId: subject.teamId },
+      deps.prisma,
+    );
+  } catch (error) {
+    if (error instanceof AppError && error.message === 'ACCESS_DENIED') return {};
+    throw error;
+  }
+  const [definitions, roleContext, overrides] = await Promise.all([
     deps.prisma.featureFlagDefinition.findMany({
       where: { appId: app.id },
       orderBy: { createdAt: 'asc' },
@@ -140,10 +141,6 @@ export async function resolveAppFeatureFlags(
         })
       : Promise.resolve([]),
   ]);
-  if (!entityAccess.ok) {
-    if (entityAccess.error instanceof AppError && entityAccess.error.message === 'ACCESS_DENIED') return {};
-    throw entityAccess.error;
-  }
 
   const flags = Object.fromEntries(
     definitions.map((definition) => [definition.key, definition.defaultState]),

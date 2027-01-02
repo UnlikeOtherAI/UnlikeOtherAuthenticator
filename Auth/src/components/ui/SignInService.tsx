@@ -4,7 +4,7 @@ import { resolveProductName } from '../../utils/continue-url.js';
 
 export function useSignInService() {
   const { config, configUrl } = usePopup();
-  let url: URL | null = null;
+  let url: URL | null;
   try {
     url = new URL(configUrl);
   } catch {

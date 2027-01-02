@@ -264,7 +264,10 @@ export function formatAdminOrganisation(
       email: invite.email,
       role: invite.teamRole,
       orgRole: invite.orgRole ?? 'member',
-      targetTeam: teamNameById.get(invite.teamId) ?? '',
+      targetTeam:
+        (invite as { team?: { name?: string } }).team?.name ??
+        teamNameById.get(invite.teamId) ??
+        '',
       targetTeamId: invite.teamId,
       approvalStatus: invite.approvalStatus.toLowerCase(),
       method: 'ANY',

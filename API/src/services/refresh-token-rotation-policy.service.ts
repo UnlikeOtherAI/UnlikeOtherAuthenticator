@@ -67,9 +67,12 @@ export function createRefreshTokenRotationPolicyGuard(params: {
         throw error;
       }
     }
+    const needsTwoFa = Boolean(params.twoFa && params.twoFa.config['2fa_enabled'] === true);
     const account = await params.prisma.user.findUnique({
       where: { id: userId },
-      select: { lifecycleStatus: true, accountExpiresAt: true, twoFaEnabled: true },
+      select: needsTwoFa
+        ? { lifecycleStatus: true, accountExpiresAt: true, twoFaEnabled: true }
+        : { lifecycleStatus: true, accountExpiresAt: true },
     });
     if (!isActiveUser(account)) throw new AppError('UNAUTHORIZED', 401, 'INVALID_REFRESH_TOKEN');
     await params.afterTeamLock?.();
@@ -77,7 +80,7 @@ export function createRefreshTokenRotationPolicyGuard(params: {
     const effectiveOrgId = params.targetTeam?.orgId ?? orgId;
     const effectiveTeamId = params.targetTeam?.teamId ?? teamId;
 
-    if (params.twoFa) {
+    if (needsTwoFa && params.twoFa) {
       const policy = await resolveTwoFaPolicy(
         {
           config: params.twoFa.config,
@@ -89,7 +92,7 @@ export function createRefreshTokenRotationPolicyGuard(params: {
       if (
         !isTwoFaAuthenticationSufficient({
           policy,
-          twoFaEnabled: account!.twoFaEnabled,
+          twoFaEnabled: Boolean((account as { twoFaEnabled?: boolean }).twoFaEnabled),
           twoFaCompleted,
         })
       ) {

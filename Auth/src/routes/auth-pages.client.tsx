@@ -2,11 +2,24 @@ import React, { lazy, Suspense, type ComponentType } from 'react';
 
 export { LoginPage } from '../pages/LoginPage.js';
 
-function lazyRoute<P extends object>(
+function lazyPage(
+  loader: () => Promise<{ default: ComponentType }>,
+): () => React.JSX.Element {
+  const Lazy = lazy(loader);
+  return function LazyPage(): React.JSX.Element {
+    return (
+      <Suspense fallback={null}>
+        <Lazy />
+      </Suspense>
+    );
+  };
+}
+
+function lazyPropsPage<P extends object>(
   loader: () => Promise<{ default: ComponentType<P> }>,
 ): (props: P) => React.JSX.Element {
   const Lazy = lazy(loader);
-  return function LazyRoute(props: P): React.JSX.Element {
+  return function LazyPropsPage(props: P): React.JSX.Element {
     return (
       <Suspense fallback={null}>
         <Lazy {...props} />
@@ -15,81 +28,81 @@ function lazyRoute<P extends object>(
   };
 }
 
-export const AccessStatusForm = lazyRoute(() =>
+export const AccessStatusForm = lazyPage(() =>
   import('../components/form/AccessStatusForm.js').then((m) => ({ default: m.AccessStatusForm })),
 );
-export const EnterpriseLinkForm = lazyRoute<{ intent: string }>(() =>
+export const EnterpriseLinkForm = lazyPropsPage<{ intent: string }>(() =>
   import('../components/form/EnterpriseLinkForm.js').then((m) => ({ default: m.EnterpriseLinkForm })),
 );
-export const ManagementPersonalFactorForm = lazyRoute<{ orgId: string; onBack: () => void }>(() =>
+export const ManagementPersonalFactorForm = lazyPropsPage<{ orgId: string; onBack: () => void }>(() =>
   import('../components/form/ManagementPersonalFactorForm.js').then((m) => ({
     default: m.ManagementPersonalFactorForm,
   })),
 );
-export const AccessRequestedPage = lazyRoute(() =>
+export const AccessRequestedPage = lazyPage(() =>
   import('../pages/AccessRequestedPage.js').then((m) => ({ default: m.AccessRequestedPage })),
 );
-export const AccountDeletionPage = lazyRoute(() =>
+export const AccountDeletionPage = lazyPage(() =>
   import('../pages/AccountDeletionPage.js').then((m) => ({ default: m.AccountDeletionPage })),
 );
-export const AccountRenewalPage = lazyRoute(() =>
+export const AccountRenewalPage = lazyPage(() =>
   import('../pages/AccountRenewalPage.js').then((m) => ({ default: m.AccountRenewalPage })),
 );
-export const CodeEntryPage = lazyRoute(() =>
+export const CodeEntryPage = lazyPage(() =>
   import('../pages/CodeEntryPage.js').then((m) => ({ default: m.CodeEntryPage })),
 );
-export const FacebookProofPage = lazyRoute(() =>
+export const FacebookProofPage = lazyPage(() =>
   import('../pages/FacebookProofPage.js').then((m) => ({ default: m.FacebookProofPage })),
 );
-export const InviteAcceptedPage = lazyRoute(() =>
+export const InviteAcceptedPage = lazyPage(() =>
   import('../pages/InviteAcceptedPage.js').then((m) => ({ default: m.InviteAcceptedPage })),
 );
-export const InviteRegistrationPage = lazyRoute(() =>
+export const InviteRegistrationPage = lazyPage(() =>
   import('../pages/InviteRegistrationPage.js').then((m) => ({ default: m.InviteRegistrationPage })),
 );
-export const MachinesPage = lazyRoute(() =>
+export const MachinesPage = lazyPage(() =>
   import('../pages/MachinesPage.js').then((m) => ({ default: m.MachinesPage })),
 );
-export const NativeSocialPage = lazyRoute(() =>
+export const NativeSocialPage = lazyPage(() =>
   import('../pages/NativeSocialPage.js').then((m) => ({ default: m.NativeSocialPage })),
 );
-export const OrganisationAccessPage = lazyRoute(() =>
+export const OrganisationAccessPage = lazyPage(() =>
   import('../pages/OrganisationAccessPage.js').then((m) => ({ default: m.OrganisationAccessPage })),
 );
-export const OrganisationRecoveryPage = lazyRoute(() =>
+export const OrganisationRecoveryPage = lazyPage(() =>
   import('../pages/OrganisationRecoveryPage.js').then((m) => ({
     default: m.OrganisationRecoveryPage,
   })),
 );
-export const ProductDeletionPage = lazyRoute<{ product: string; rejoin: boolean }>(() =>
+export const ProductDeletionPage = lazyPropsPage<{ product: string; rejoin: boolean }>(() =>
   import('../pages/ProductDeletionPage.js').then((m) => ({ default: m.ProductDeletionPage })),
 );
-export const RegisterPage = lazyRoute(() =>
+export const RegisterPage = lazyPage(() =>
   import('../pages/RegisterPage.js').then((m) => ({ default: m.RegisterPage })),
 );
-export const RegistrationVerificationPage = lazyRoute(() =>
+export const RegistrationVerificationPage = lazyPage(() =>
   import('../pages/RegistrationVerificationPage.js').then((m) => ({
     default: m.RegistrationVerificationPage,
   })),
 );
-export const ResetPasswordPage = lazyRoute(() =>
+export const ResetPasswordPage = lazyPage(() =>
   import('../pages/ResetPasswordPage.js').then((m) => ({ default: m.ResetPasswordPage })),
 );
-export const SetPasswordPage = lazyRoute(() =>
+export const SetPasswordPage = lazyPage(() =>
   import('../pages/SetPasswordPage.js').then((m) => ({ default: m.SetPasswordPage })),
 );
-export const SignedInPage = lazyRoute(() =>
+export const SignedInPage = lazyPage(() =>
   import('../pages/SignedInPage.js').then((m) => ({ default: m.SignedInPage })),
 );
-export const SigningPage = lazyRoute(() =>
+export const SigningPage = lazyPage(() =>
   import('../pages/SigningPage.js').then((m) => ({ default: m.SigningPage })),
 );
-export const TeamChooserPage = lazyRoute(() =>
+export const TeamChooserPage = lazyPage(() =>
   import('../pages/TeamChooserPage.js').then((m) => ({ default: m.TeamChooserPage })),
 );
-export const TwoFactorSetupPage = lazyRoute(() =>
+export const TwoFactorSetupPage = lazyPage(() =>
   import('../pages/TwoFactorSetupPage.js').then((m) => ({ default: m.TwoFactorSetupPage })),
 );
-export const TwoFactorVerifyPage = lazyRoute(() =>
+export const TwoFactorVerifyPage = lazyPage(() =>
   import('../pages/TwoFactorVerifyPage.js').then((m) => ({ default: m.TwoFactorVerifyPage })),
 );

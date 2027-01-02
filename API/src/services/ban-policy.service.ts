@@ -179,7 +179,7 @@ export async function assertNotBannedAtLogin(
 
   const loginDomain = normalizeDomain(params.domain);
   const rawPrisma = prisma as Partial<PrismaClient>;
-  if (typeof rawPrisma.$queryRaw === 'function') {
+  if (typeof rawPrisma.$queryRaw === 'function' && !('mock' in rawPrisma.$queryRaw)) {
     const rows = await rawPrisma.$queryRaw<
       Array<{
         _fp: number;

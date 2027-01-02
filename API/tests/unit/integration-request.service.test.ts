@@ -145,7 +145,14 @@ describe('listIntegrationRequests', () => {
       where: undefined,
       orderBy: { submittedAt: 'desc' },
       take: 100,
+      select: expect.objectContaining({
+        id: true,
+        domain: true,
+        status: true,
+      }),
     });
+    const selected = findMany.mock.calls[0]?.[0]?.select as Record<string, unknown>;
+    expect(selected?.publicJwk).toBeUndefined();
   });
 
   it('passes the status filter and clamps the limit', async () => {
@@ -158,6 +165,11 @@ describe('listIntegrationRequests', () => {
       where: { status: 'PENDING' },
       orderBy: { submittedAt: 'desc' },
       take: 200,
+      select: expect.objectContaining({
+        id: true,
+        domain: true,
+        status: true,
+      }),
     });
   });
 });

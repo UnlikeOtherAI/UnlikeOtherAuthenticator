@@ -136,8 +136,12 @@ export async function finalizeAuthenticatedUser(
   };
   const policyDeps = deps?.policyPrisma ? { prisma: deps.policyPrisma } : undefined;
   await Promise.all([
-    assertEmailDomainAllowedForLogin(emailDomainPolicyInput, policyDeps),
-    assertNotBannedAtLogin(banPolicyInput, policyDeps),
+    policyDeps
+      ? assertEmailDomainAllowedForLogin(emailDomainPolicyInput, policyDeps)
+      : assertEmailDomainAllowedForLogin(emailDomainPolicyInput),
+    policyDeps
+      ? assertNotBannedAtLogin(banPolicyInput, policyDeps)
+      : assertNotBannedAtLogin(banPolicyInput),
   ]);
 
   if (params.managementIntentId) return finishManagementIntent({ id: params.managementIntentId,
