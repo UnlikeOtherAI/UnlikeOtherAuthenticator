@@ -314,6 +314,15 @@ export async function installFixtures(page: Page) {
       return json(data.users.find((user) => path === `/users/${user.id}`));
     if (path === '/logs') return json(data.logs.map((log) => ({ ...log, userId: 'u101' })));
     if (path === '/handshake-errors') return json(data.handshakeErrors);
+    if (path === '/auth-funnel')
+      return json({
+        from: '2026-04-01',
+        to: '2026-04-07',
+        domain: null,
+        domains: ['app.acme.com'],
+        totals: [],
+        days: [],
+      });
     if (path === '/settings')
       return json({
         apps: data.apps.map((app) => ({ ...app, audienceGroups: [] })),
