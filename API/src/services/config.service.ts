@@ -2,6 +2,7 @@ import { createRemoteJWKSet, decodeProtectedHeader, jwtVerify, type JWTPayload }
 import { AppError } from '../utils/errors.js';
 import { z } from 'zod';
 import { findJwkByKidDb, importClientJwkKey, jwkToPublic } from './client-jwk.service.js';
+import { findLocalEnvConfigJwkForUrl } from './config-jwks.service.js';
 import { normalizeDomain } from '../utils/domain.js';
 import { getAdminAuthDomain, getEnv } from '../config/env.js';
 import { tryParseHttpUrl, tryParseRedirectUrl } from '../utils/http-url.js';
@@ -375,14 +376,11 @@ function getConfigJwks(jwksUrl: string): ReturnType<typeof createRemoteJWKSet> {
 
   const cacheKey = parsed.toString();
   const now = Date.now();
-  for (const [key, entry] of configJwksCache.entries()) {
-    if (entry.expiresAt <= now) {
-      configJwksCache.delete(key);
-    }
-  }
-
   const cached = configJwksCache.get(cacheKey);
-  if (cached) return cached.jwks;
+  if (cached) {
+    if (cached.expiresAt > now) return cached.jwks;
+    configJwksCache.delete(cacheKey);
+  }
   const jwks = createRemoteJWKSet(parsed, { cacheMaxAge: CONFIG_JWKS_CACHE_TTL_MS });
   while (configJwksCache.size >= CONFIG_JWKS_CACHE_MAX_ENTRIES) {
     const oldest = configJwksCache.keys().next().value;
@@ -441,7 +439,8 @@ export async function verifyConfigJwtSignatureWithKeyDomain(
       }
     }
 
-    const { payload } = await jwtVerify(configJwt, getConfigJwks(jwksUrl), {
+    const localKey = await findLocalEnvConfigJwkForUrl(jwksUrl, kid);
+    const { payload } = await jwtVerify(configJwt, localKey ?? getConfigJwks(jwksUrl), {
       algorithms: [...CONFIG_JWT_ALLOWED_ALGS],
       clockTolerance: 30,
     });

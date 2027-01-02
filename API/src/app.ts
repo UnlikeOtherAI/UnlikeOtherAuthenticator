@@ -95,9 +95,16 @@ export async function createApp(options?: CreateAppOptions): Promise<FastifyInst
     loggerEnabled: loggerConfig !== false,
     loggerInstance: loggerConfig !== false ? app.log : undefined,
     extraHooks: [],
+    customRoutesAdded: false,
   };
 
   const eagerRoutes = options?.eagerRoutes === true;
+  let coreRoutesRegistered = false;
+  app.addHook('onRoute', () => {
+    if (coreRoutesRegistered) {
+      runtime.customRoutesAdded = true;
+    }
+  });
 
   // Register lazy prefix dispatcher FIRST so hijacked sub-app requests keep
   // their raw body stream untouched and avoid duplicate header/hook work.
@@ -123,6 +130,7 @@ export async function createApp(options?: CreateAppOptions): Promise<FastifyInst
   if (eagerRoutes) {
     await registerAllRouteGroupsEagerly(app);
   }
+  coreRoutesRegistered = true;
 
   // Mirror post-createApp() onRequest/onError hooks (e.g. test diagnostics or
   // per-request mocks) onto lazily initialized sub-apps as well.

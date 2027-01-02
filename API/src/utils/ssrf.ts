@@ -2,6 +2,7 @@ import { lookup } from 'node:dns/promises';
 import { isIP } from 'node:net';
 import { Agent } from 'undici';
 
+import { getEnv } from '../config/env.js';
 import { AppError } from './errors.js';
 
 export type PublicDestination = {
@@ -190,6 +191,10 @@ export function isBlockedIpAddress(address: string): boolean {
   return true;
 }
 
+const DNS_CACHE_TTL_MS = 15_000;
+const DNS_CACHE_MAX_ENTRIES = 128;
+const dnsDestinationCache = new Map<string, { expiresAt: number; addresses: PublicDestination[] }>();
+
 export async function resolvePublicDestinations(url: URL): Promise<PublicDestination[]> {
   const hostname = stripIpv6Brackets(url.hostname);
   const ipFamily = isIP(hostname);
@@ -198,6 +203,22 @@ export async function resolvePublicDestinations(url: URL): Promise<PublicDestina
       throw new AppError('BAD_REQUEST', 400);
     }
     return [{ address: hostname, family: ipFamily }];
+  }
+
+  const env = getEnv();
+  const useCache = env.NODE_ENV !== 'test' && env.CONFIG_FETCH_KEEP_ALIVE_SECONDS > 0;
+  const cacheKey = url.hostname.toLowerCase();
+  const now = useCache ? Date.now() : 0;
+  if (useCache) {
+    const cached = dnsDestinationCache.get(cacheKey);
+    if (cached && cached.expiresAt > now) {
+      if (cached.addresses.length && !cached.addresses.some((entry) => isBlockedIpAddress(entry.address))) {
+        return cached.addresses;
+      }
+      dnsDestinationCache.delete(cacheKey);
+    } else if (cached) {
+      dnsDestinationCache.delete(cacheKey);
+    }
   }
 
   let addresses: PublicDestination[];
@@ -218,6 +239,14 @@ export async function resolvePublicDestinations(url: URL): Promise<PublicDestina
 
   if (!addresses.length || addresses.some((entry) => isBlockedIpAddress(entry.address))) {
     throw new AppError('BAD_REQUEST', 400);
+  }
+
+  if (useCache) {
+    if (dnsDestinationCache.size >= DNS_CACHE_MAX_ENTRIES) {
+      const oldest = dnsDestinationCache.keys().next().value;
+      if (oldest !== undefined) dnsDestinationCache.delete(oldest);
+    }
+    dnsDestinationCache.set(cacheKey, { expiresAt: now + DNS_CACHE_TTL_MS, addresses });
   }
 
   return addresses;

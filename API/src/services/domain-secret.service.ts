@@ -27,6 +27,8 @@ import {
 } from './integration-claim.service.js';
 import type { TwoFaPolicyValue } from './twofactor-policy.service.js';
 import { lockProductTeamPolicyExclusive } from './product-team-policy-lock.service.js';
+import { invalidateClientJwkCache } from './client-jwk.service.js';
+import { invalidateDomainRedirectAllowlistCache } from './domain-redirect-allowlist.service.js';
 
 type DomainSecretPrisma = Pick<
   PrismaClient,
@@ -253,6 +255,10 @@ export async function updateAdminDomain(
       );
     }
 
+    return row;
+  }).then((row) => {
+    invalidateClientJwkCache(domain);
+    invalidateDomainRedirectAllowlistCache(domain);
     return row;
   });
 }

@@ -2,13 +2,18 @@
 // Includes negotiated authority v2 and the separate own-team read-only overview.
 // Native app integration includes direct connectivity and same-account local pairing proofs.
 // Cross-device confirmation advances the original flow without code entry.
+import { createHash } from 'node:crypto';
 import type { FastifyInstance } from 'fastify';
 
-let cachedLlmMarkdownBuffer: Promise<Buffer> | undefined;
+let cachedLlmMarkdown: Promise<{ body: Buffer; etag: string }> | undefined;
 
-function getLlmMarkdownBuffer(): Promise<Buffer> {
-  cachedLlmMarkdownBuffer ??= buildLlmMarkdown().then((md) => Buffer.from(md, 'utf-8'));
-  return cachedLlmMarkdownBuffer;
+function getLlmMarkdown(): Promise<{ body: Buffer; etag: string }> {
+  cachedLlmMarkdown ??= buildLlmMarkdown().then((md) => {
+    const body = Buffer.from(md, 'utf-8');
+    const etag = `"${createHash('sha256').update(body).digest('base64url').slice(0, 22)}"`;
+    return { body, etag };
+  });
+  return cachedLlmMarkdown;
 }
 
 async function buildLlmMarkdown(): Promise<string> {
@@ -132,8 +137,15 @@ ${llmBillingMarkdown}\n${llmBillingRegionMarkdown}\n${llmBillingSmsMarkdown}\n${
 }
 
 export function registerLlmRoute(app: FastifyInstance): void {
-  app.get('/llm', async (_request, reply) => {
+  app.get('/llm', async (request, reply) => {
+    const { body, etag } = await getLlmMarkdown();
     reply.header('Cache-Control', 'no-store');
-    reply.type('text/markdown; charset=utf-8').send(await getLlmMarkdownBuffer());
+    reply.header('ETag', etag);
+    const ifNoneMatch = request.headers['if-none-match'];
+    if (typeof ifNoneMatch === 'string' && ifNoneMatch.includes(etag)) {
+      reply.status(304).send();
+      return;
+    }
+    reply.type('text/markdown; charset=utf-8').send(body);
   });
 }

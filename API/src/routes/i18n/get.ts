@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 
@@ -21,6 +22,18 @@ function allowedLanguagesFromConfig(config: ClientConfig): string[] {
   return ['en'];
 }
 
+const serializedTranslationCache = new WeakMap<Record<string, string>, { body: Buffer; etag: string }>();
+
+function serializeTranslations(translations: Record<string, string>): { body: Buffer; etag: string } {
+  const cached = serializedTranslationCache.get(translations);
+  if (cached) return cached;
+  const body = Buffer.from(JSON.stringify(translations), 'utf8');
+  const etag = `"${createHash('sha256').update(body).digest('base64url').slice(0, 22)}"`;
+  const entry = { body, etag };
+  serializedTranslationCache.set(translations, entry);
+  return entry;
+}
+
 export function registerI18nGetRoute(app: FastifyInstance): void {
   // Auth UI i18n: serve a complete translation file for the requested language, generating
   // it via AI and caching permanently when missing.
@@ -40,7 +53,15 @@ export function registerI18nGetRoute(app: FastifyInstance): void {
       }
 
       const translations = await getAuthUiTranslations({ language });
-      reply.status(200).send(translations);
+      const { body, etag } = serializeTranslations(translations);
+      reply.header('Cache-Control', 'public, max-age=86400');
+      reply.header('ETag', etag);
+      const ifNoneMatch = request.headers['if-none-match'];
+      if (typeof ifNoneMatch === 'string' && ifNoneMatch.includes(etag)) {
+        reply.status(304).send();
+        return;
+      }
+      reply.type('application/json; charset=utf-8').status(200).send(body);
     },
   );
 }

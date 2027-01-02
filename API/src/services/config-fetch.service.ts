@@ -87,7 +87,7 @@ async function readResponseTextWithLimit(res: Response): Promise<string> {
         throw new AppError('BAD_REQUEST', 400);
       }
 
-      chunks.push(Buffer.from(value));
+      chunks.push(Buffer.from(value.buffer, value.byteOffset, value.byteLength));
     }
   } finally {
     reader.releaseLock();

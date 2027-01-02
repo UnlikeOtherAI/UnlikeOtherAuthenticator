@@ -63,6 +63,8 @@ export class BulkheadRefused extends Error {
 export type Bulkhead = {
   /** Resolves with the slot's release function; rejects with `BulkheadRefused`. */
   acquire: (signal?: AbortSignal) => Promise<() => void>;
+  /** Synchronous fast path: grabs a slot immediately without Promise/AbortController overhead. */
+  tryAcquireImmediate?: () => (() => void) | null;
   stats: () => { active: number; queued: number };
 };
 
@@ -117,7 +119,12 @@ export function createBulkhead(options: BulkheadOptions): Bulkhead {
     });
   };
 
-  return { acquire, stats: () => ({ active, queued: queue.length }) };
+  const tryAcquireImmediate = (): (() => void) | null => {
+    if (active < options.maxConcurrency) return grant();
+    return null;
+  };
+
+  return { acquire, tryAcquireImmediate, stats: () => ({ active, queued: queue.length }) };
 }
 
 const RETRY_AFTER_SECONDS = '1';
@@ -149,6 +156,16 @@ export function registerProductApiBulkhead(
       done();
       return;
     }
+
+    const immediateRelease = bulkhead.tryAcquireImmediate?.();
+    if (immediateRelease) {
+      slotWaits.set(request, 0);
+      heldSlots.set(request, immediateRelease);
+      reply.raw.once('close', () => releaseSlot(request));
+      done();
+      return;
+    }
+
     const arrivedAt = performance.now();
 
     // A client that drops the connection while queued must not be handed a slot later.
