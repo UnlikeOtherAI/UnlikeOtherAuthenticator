@@ -12,6 +12,7 @@ export async function render(_params: {
   config: unknown;
   configUrl: string;
   accessStatusEnabled?: boolean;
+  initialTranslations?: Record<string, Record<string, string>>;
   // Fastify request URL: "/auth?config_url=...&redirect_url=...".
   url?: string;
 }): Promise<string> {
@@ -23,6 +24,7 @@ export async function render(_params: {
       config={_params.config}
       configUrl={_params.configUrl}
       accessStatusEnabled={_params.accessStatusEnabled}
+      initialTranslations={_params.initialTranslations}
       initialSearch={initialSearch}
       pathname={_params.url?.split('?')[0]}
     />,

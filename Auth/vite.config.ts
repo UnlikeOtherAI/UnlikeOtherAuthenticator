@@ -1,3 +1,4 @@
+import { fileURLToPath } from 'node:url';
 import react from '@vitejs/plugin-react';
 import { defineConfig } from 'vite';
 
@@ -23,8 +24,48 @@ const devHeaders = {
     "default-src 'self'; base-uri 'none'; connect-src 'self' https:; font-src 'self' https: data:; form-action 'self'; frame-ancestors 'none'; frame-src 'self' blob:; img-src 'self' https: data:; object-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline' https:; upgrade-insecure-requests",
 };
 
-export default defineConfig({
+const clientPagesPath = fileURLToPath(new URL('./src/routes/auth-pages.client.tsx', import.meta.url));
+const clientRegistryPath = fileURLToPath(
+  new URL('./src/i18n/translations/registry.client.ts', import.meta.url),
+);
+
+export default defineConfig(({ isSsrBuild, command }) => ({
   plugins: [react()],
+  resolve:
+    !isSsrBuild && command === 'build'
+      ? {
+          alias: [
+            { find: /^(?:\.\.?\/)+routes\/auth-pages(?:\.js)?$/, replacement: clientPagesPath },
+            {
+              find: /^(?:\.\.?\/)+translations\/registry(?:\.js)?$/,
+              replacement: clientRegistryPath,
+            },
+            {
+              find: /^(?:\.\.?\/)+i18n\/translations\/registry(?:\.js)?$/,
+              replacement: clientRegistryPath,
+            },
+          ],
+        }
+      : undefined,
+  build: isSsrBuild
+    ? undefined
+    : {
+        target: 'es2022',
+        rollupOptions: {
+          output: {
+            manualChunks(id) {
+              if (
+                id.includes('node_modules/react/') ||
+                id.includes('node_modules/react-dom/') ||
+                id.includes('node_modules/scheduler/')
+              ) {
+                return 'vendor-react';
+              }
+              return undefined;
+            },
+          },
+        },
+      },
   server: {
     headers: devHeaders,
     port: 5173,
@@ -32,4 +73,4 @@ export default defineConfig({
   preview: {
     headers: previewHeaders,
   },
-});
+}));

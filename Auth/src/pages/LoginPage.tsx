@@ -1,44 +1,47 @@
+import React, { useState } from 'react';
 import { useAccessStatusEnabled } from '../utils/access-status.js';
-import { useMachineTranslation } from '../i18n/machines.js';
-import { AccessStatusForm } from '../components/form/AccessStatusForm.js';
 import { SignInService } from '../components/ui/SignInService.js';
-import React, {useState} from 'react';
 import { NativeAppConsent } from '../components/form/NativeAppConsent.js';
-
-import { EnterpriseLinkForm } from '../components/form/EnterpriseLinkForm.js';
-import { ManagementPersonalFactorForm } from '../components/form/ManagementPersonalFactorForm.js';
 import { Button } from '../components/ui/Button.js';
-import { useEnterpriseTranslation } from '../i18n/enterprise-actions.js';
 import { LoginForm } from '../components/form/LoginForm.js';
 import { SocialButtons } from '../components/form/SocialButtons.js';
-import { useAccessTranslation } from '../hooks/use-access-translation.js';
 import { useTheme } from '../hooks/use-theme.js';
 import { usePopup } from '../hooks/use-popup.js';
+import { useLoginExtraStrings } from '../i18n/login-extra-strings.js';
 import { useTranslation } from '../i18n/use-translation.js';
 import { isEmailPasswordEnabled } from '../utils/auth-config.js';
+import {
+  AccessStatusForm,
+  EnterpriseLinkForm,
+  ManagementPersonalFactorForm,
+} from '../routes/auth-pages.js';
 
 export function LoginPage(): React.JSX.Element {
   const { classNames } = useTheme();
   const { t } = useTranslation();
-  const accessT = useAccessTranslation();
+  const extra = useLoginExtraStrings();
   const { config, notice, managementOrgId, enterpriseLinkIntent, machineRequestId, machineManagement } = usePopup();
-  const machineT = useMachineTranslation();
   const accessStatusEnabled = useAccessStatusEnabled();
   const showEmailPassword = isEmailPasswordEnabled(config);
-  const [personalFactor,setPersonalFactor]=useState(false);
-  const enterpriseT=useEnterpriseTranslation();
+  const [personalFactor, setPersonalFactor] = useState(false);
 
   if (enterpriseLinkIntent) return <EnterpriseLinkForm intent={enterpriseLinkIntent} />;
-  if (managementOrgId&&personalFactor) return <ManagementPersonalFactorForm orgId={managementOrgId}
-    onBack={()=>setPersonalFactor(false)}/>;
+  if (managementOrgId && personalFactor) {
+    return (
+      <ManagementPersonalFactorForm
+        orgId={managementOrgId}
+        onBack={() => setPersonalFactor(false)}
+      />
+    );
+  }
 
   return (
     <div>
       <SignInService />
-      <h1 className={`text-balance ${classNames.title}`}>{managementOrgId ? accessT('managementTitle') : t('auth.login.title')}</h1>
-      {machineRequestId || machineManagement ? <p className="mt-2 text-sm text-[var(--uoa-color-muted)]">{machineT('signIn')}</p> : null}
+      <h1 className={`text-balance ${classNames.title}`}>{managementOrgId ? extra('managementTitle') : t('auth.login.title')}</h1>
+      {machineRequestId || machineManagement ? <p className="mt-2 text-sm text-[var(--uoa-color-muted)]">{extra('machineSignIn')}</p> : null}
       {managementOrgId ? <p className="mt-2 text-sm text-[var(--uoa-color-muted)]">
-        {accessT('managementHint')}
+        {extra('managementHint')}
       </p> : null}
       <NativeAppConsent />
       {notice ? (
@@ -51,8 +54,8 @@ export function LoginPage(): React.JSX.Element {
       ) : null}
       <SocialButtons showDivider={showEmailPassword} />
       {showEmailPassword ? <LoginForm /> : null}
-      {managementOrgId ? <div className="mt-4"><Button variant="secondary" onClick={()=>setPersonalFactor(true)}>
-        {enterpriseT('factor')}</Button></div> : null}
+      {managementOrgId ? <div className="mt-4"><Button variant="secondary" onClick={() => setPersonalFactor(true)}>
+        {extra('enterpriseFactor')}</Button></div> : null}
       {accessStatusEnabled ? <AccessStatusForm /> : null}
     </div>
   );

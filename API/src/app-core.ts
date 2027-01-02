@@ -285,7 +285,7 @@ export async function registerSecurityAndCorePlugins(
     '/.well-known/',
   ];
   const needsCspNonce = (url: string): boolean => {
-    if (url === '/health' || url === '/api' || url === '/llm') return false;
+    if (url === '/health' || url === '/llm') return false;
     for (let i = 0; i < NON_HTML_PREFIXES.length; i += 1) {
       if (url.startsWith(NON_HTML_PREFIXES[i])) return false;
     }
